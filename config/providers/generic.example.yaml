@@ -1,0 +1,81 @@
+# Generic HTTP adapter skeleton.
+# Copy to data/providers/<id>.yaml (this filename is ignored because it ends in .example.yaml).
+#
+# Implement submit / poll / download by pointing at JSON fields. No Python required
+# if the provider is a straightforward async HTTP API.
+
+id: example-generic
+kind: generic_http
+display_name: Example generic provider
+docs_url: https://example.com/docs
+unverified: true
+warnings:
+  - "TEMPLATE ONLY. Fill in real paths from the provider's docs before enabling."
+base_url: https://api.example.com
+timeout_seconds: 60
+auth:
+  env_key: EXAMPLE_API_KEY
+  header: Authorization
+  value_template: "Bearer {{api_key}}"
+  # optional: true   # set if the endpoint needs no key (e.g. a local NIM)
+submit:
+  method: POST
+  path: /v1/videos
+  json_body:
+    model: $model
+    prompt: $prompt
+    duration: $duration
+    resolution: $resolution
+    aspect_ratio: $aspect_ratio
+    size: $size
+    generate_audio: $generate_audio
+    seed: $seed
+  response:
+    job_id: id
+    status: status
+    polling_url: polling_url
+    status_map:
+      queued: pending
+      processing: in_progress
+      succeeded: completed
+      success: completed
+poll:
+  method: GET
+  path: /v1/videos/{{job_id}}
+  prefer_polling_url: true
+  response:
+    status: status
+    result_url: url
+    unsigned_urls: unsigned_urls
+    error: error
+    cost: usage.cost
+    progress: progress
+    status_map:
+      queued: pending
+      in_progress: in_progress
+      completed: completed
+      failed: failed
+      cancelled: cancelled
+      expired: expired
+download:
+  send_auth: true
+  path: /v1/videos/{{job_id}}/content
+cancel:
+  enabled: false
+  # method: DELETE
+  # path: /v1/videos/{{job_id}}
+list_models:
+  mode: manual   # or http
+  # path: /v1/models
+  # items_path: data
+  # id_path: id
+  # name_path: name
+models:
+  - id: example/video-model
+    name: Example video model
+    supported_durations: [4, 5, 8]
+    supported_resolutions: [720p, 1080p]
+    supported_aspect_ratios: ["16:9", "9:16"]
+    supported_sizes: ["1280x720", "1920x1080"]
+    generate_audio: true
+    seed: true

@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from app.schemas import CostEstimate, GenerateRequest, VideoModel
+
+_TOKEN_RE = re.compile(r"token", re.I)
+_CENTS_RE = re.compile(r"cent", re.I)
+_SECOND_RE = re.compile(
+    r"(per[_-]?video[_-]?second|per[_-]?second|output[_-]?second|duration[_-]?seconds?|seconds?)",
+    re.I,
+)
+_RES_TOKEN_RE = re.compile(
+    r"(360p|480p|540p|720p|768p|1080p|1440p|2160p|1k|2k|4k)",
+    re.I,
+)
+
+_RES_ALIASES = {
+    "360p": {"360p", "360"},
+    "480p": {"480p", "480", "sd"},
+    "540p": {"540p", "540"},
+    "720p": {"720p", "720", "hd"},
+    "768p": {"768p", "768"},
+    "1080p": {"1080p", "1080", "fhd", "fullhd"},
+    "1k": {"1k", "1K"},
+    "2k": {"2k", "2K", "1440p"},
+    "4k": {"4k", "4K", "2160p", "uhd"},
+}
+
+
+def estimate_cost(model: VideoModel, request: GenerateRequest) -> CostEstimate:
+    skus = model.pricing_skus or {}
+    if not skus:
+        return CostEstimate(
+            known=False,
+            amount_usd=None,
+            reason="This model has no pricing_skus, so the cost cannot be estimated.",
+        )
+
+    classified = [_classify_sku(name, value) for name, value in skus.items()]
+    estimable = [item for item in classified if item["estimable"]]
+    token_names = [item["name"] for item in classified if item["kind"] == "token"]
+
+    if not estimable:
+        names = ", ".join(token_names or [item["name"] for item in classified])
+        return CostEstimate(
+            known=False,
+            amount_usd=None,
+            reason=(
+                f"Cannot estimate from SKU type(s): {names}. "
+                "Token-based SKUs need usage that is only known after the job finishes."
+            ),
+        )
+
+    chosen = _pick_sku(estimable, request.resolution)
+    if chosen["kind"] == "per_second" and request.duration in (None, -1):
+        return CostEstimate(
+            known=False,
+            amount_usd=None,
+            sku_used=chosen["name"],
+            reason="This SKU is priced per second, but no duration was provided.",
+        )
+
+    amount = chosen["unit_usd"]
+    components = [
+        {
+            "sku": chosen["name"],
+            "unit_usd": chosen["unit_usd"],
+            "kind": chosen["kind"],
+        }
+    ]
+    if chosen["kind"] == "per_second":
+        amount = chosen["unit_usd"] * float(request.duration)
+
+    audio_sku = _pick_audio_sku(estimable) if request.generate_audio else None
+    if audio_sku and audio_sku["name"] != chosen["name"]:
+        extra = audio_sku["unit_usd"]
+        if audio_sku["kind"] == "per_second" and request.duration not in (None, -1):
+            extra *= float(request.duration)
+        amount += extra
+        components.append(
+            {"sku": audio_sku["name"], "unit_usd": extra, "kind": audio_sku["kind"]}
+        )
+
+    return CostEstimate(
+        known=True,
+        amount_usd=round(amount, 6),
+        sku_used=chosen["name"],
+        components=components,
+    )
+
+
+def _classify_sku(name: str, value: Any) -> dict[str, Any]:
+    numeric = _to_float(value)
+    kind = "flat"
+    estimable = numeric is not None
+    if _TOKEN_RE.search(name):
+        kind = "token"
+        estimable = False
+    elif numeric is None:
+        estimable = False
+        kind = "unknown"
+    elif _SECOND_RE.search(name):
+        kind = "per_second"
+    unit = numeric
+    if unit is not None and _CENTS_RE.search(name):
+        unit = unit / 100.0
+    return {
+        "name": name,
+        "kind": kind,
+        "estimable": estimable and unit is not None,
+        "unit_usd": unit,
+        "resolution": _sku_resolution(name),
+    }
+
+
+def _pick_sku(skus: list[dict[str, Any]], resolution: str | None) -> dict[str, Any]:
+    wanted = _normalize_resolution(resolution)
+    if wanted:
+        matched = [s for s in skus if s["resolution"] and s["resolution"] == wanted]
+        if matched:
+            return _prefer_per_second(matched)
+        # SKU names sometimes carry 720p while the UI selected 1280x720 — already normalized.
+    generic = [s for s in skus if not s["resolution"]]
+    pool = generic or skus
+    return _prefer_per_second(pool)
+
+
+def _prefer_per_second(skus: list[dict[str, Any]]) -> dict[str, Any]:
+    per_second = [s for s in skus if s["kind"] == "per_second"]
+    return (per_second or skus)[0]
+
+
+def _pick_audio_sku(skus: list[dict[str, Any]]) -> dict[str, Any] | None:
+    audio = [s for s in skus if "audio" in s["name"].lower()]
+    return audio[0] if audio else None
+
+
+def _sku_resolution(name: str) -> str | None:
+    match = _RES_TOKEN_RE.search(name.replace(" ", "").replace("_", ""))
+    if not match:
+        match = _RES_TOKEN_RE.search(name)
+    if not match:
+        return None
+    return _normalize_resolution(match.group(1))
+
+
+def _normalize_resolution(value: str | None) -> str | None:
+    if not value:
+        return None
+    token = value.strip().lower()
+    for canonical, aliases in _RES_ALIASES.items():
+        if token in {a.lower() for a in aliases} or token == canonical:
+            return canonical
+    return token
+
+
+def _to_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        text = value.strip().replace("$", "").replace(",", "")
+        if not text:
+            return None
+        try:
+            return float(text)
+        except ValueError:
+            return None
+    if isinstance(value, dict):
+        for key in ("usd", "amount", "price", "cents"):
+            if key in value:
+                parsed = _to_float(value[key])
+                if parsed is not None:
+                    if key == "cents":
+                        return parsed / 100.0
+                    return parsed
+    return None

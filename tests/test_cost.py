@@ -1,0 +1,66 @@
+from app.cost import estimate_cost
+from app.schemas import GenerateRequest, VideoModel
+
+
+def _model(skus: dict) -> VideoModel:
+    return VideoModel(id="x", name="x", provider="openrouter", pricing_skus=skus)
+
+
+def _req(**kwargs) -> GenerateRequest:
+    payload = {"provider": "openrouter", "model": "x", "prompt": "a cat", "duration": 5, "resolution": "720p"}
+    payload.update(kwargs)
+    return GenerateRequest(**payload)
+
+
+def test_per_video_second_times_duration():
+    est = estimate_cost(_model({"per-video-second": "0.50"}), _req())
+    assert est.known is True
+    assert est.amount_usd == 2.5
+
+
+def test_resolution_specific_sku_preferred():
+    est = estimate_cost(
+        _model({"per-video-second": "0.50", "per-video-second-720p": "0.10", "per-video-second-1080p": "0.75"}),
+        _req(resolution="720p"),
+    )
+    assert est.known is True
+    assert est.amount_usd == 0.5
+    assert est.sku_used == "per-video-second-720p"
+
+
+def test_duration_seconds_480p():
+    est = estimate_cost(_model({"duration_seconds_480p": "0.08"}), _req(resolution="480p", duration=8))
+    assert est.known is True
+    assert abs(est.amount_usd - 0.64) < 1e-9
+
+
+def test_cents_per_video_output_second():
+    est = estimate_cost(
+        _model({"cents_per_video_output_second_720p": "12"}),
+        _req(resolution="720p", duration=5),
+    )
+    assert est.known is True
+    assert abs(est.amount_usd - 0.60) < 1e-9
+
+
+def test_video_tokens_unknown():
+    est = estimate_cost(_model({"video_tokens": "0.0000024"}), _req())
+    assert est.known is False
+    assert est.amount_usd is None
+    assert "token" in (est.reason or "").lower()
+
+
+def test_flat_generate_sku():
+    est = estimate_cost(_model({"generate": "0.50"}), _req())
+    assert est.known is True
+    assert est.amount_usd == 0.5
+
+
+def test_missing_duration_for_per_second_is_unknown():
+    est = estimate_cost(_model({"per-video-second": "0.50"}), _req(duration=None))
+    assert est.known is False
+
+
+def test_empty_skus_unknown():
+    est = estimate_cost(_model({}), _req())
+    assert est.known is False

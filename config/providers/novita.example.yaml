@@ -1,0 +1,87 @@
+# UNVERIFIED TEMPLATE — Novita AI video
+#
+# Do not enable this file until you have confirmed the submit path, request body,
+# and submit-response job-id field against current Novita docs. Copy to
+# data/providers/novita.yaml only after that review.
+#
+# Confirmed from Novita docs (retrieved 2026-11-13):
+#   - Auth: Authorization: Bearer <API key>
+#   - Poll: GET https://api.novita.ai/v3/async/task-result?task_id=
+#     https://docs.novita.ai/api-reference/model-apis-task-result
+#   - Poll statuses: TASK_STATUS_QUEUED | TASK_STATUS_PROCESSING |
+#     TASK_STATUS_SUCCEED | TASK_STATUS_FAILED
+#   - Result URL path: videos.0.video_url
+#   - Example T2V submit: POST https://api.novita.ai/v3/async/vidu-q3-pro-t2v
+#     mentioned in https://blogs.novita.ai/vidu-q3-pro-on-novita-ai/
+#
+# TODO — verify before spending money:
+#   - Submit response field for the task id (assumed: task_id)
+#   - Request field names (prompt, duration, resolution, aspect_ratio, seed, audio)
+#   - Whether each model uses its own submit path (mapped via models[].endpoint)
+#   - Cancel endpoint (none documented here → disabled)
+#   - Models catalogue endpoint (using manual models below)
+#
+# Docs index: https://docs.novita.ai/llms.txt
+# API base:   https://api.novita.ai
+
+id: novita
+kind: generic_http
+display_name: Novita AI
+docs_url: https://docs.novita.ai/api-reference/model-apis-task-result
+unverified: true
+warnings:
+  - "UNVERIFIED TEMPLATE. Confirm submit path and JSON fields against current Novita docs before using."
+  - "Each Novita video model currently uses its own /v3/async/<slug> path; this maps that via models[].endpoint."
+base_url: https://api.novita.ai
+timeout_seconds: 60
+auth:
+  env_key: NOVITA_API_KEY
+  header: Authorization
+  value_template: "Bearer {{api_key}}"
+submit:
+  method: POST
+  # TODO: confirm that models[].endpoint is the right per-model path.
+  path: "{{model_endpoint}}"
+  json_body:
+    prompt: $prompt
+    duration: $duration
+    resolution: $resolution
+    aspect_ratio: $aspect_ratio
+    seed: $seed
+    audio: $generate_audio
+  response:
+    # TODO: confirm the submit response uses task_id.
+    job_id: task_id
+    status: status
+poll:
+  method: GET
+  path: /v3/async/task-result
+  prefer_polling_url: false
+  query:
+    task_id: $job_id
+  response:
+    status: task.status
+    error: task.reason
+    result_url: videos.0.video_url
+    progress: task.progress_percent
+    status_map:
+      TASK_STATUS_QUEUED: pending
+      TASK_STATUS_PROCESSING: in_progress
+      TASK_STATUS_SUCCEED: completed
+      TASK_STATUS_FAILED: failed
+download:
+  send_auth: false
+cancel:
+  enabled: false
+list_models:
+  mode: manual
+models:
+  - id: vidu-q3-pro-t2v
+    name: Vidu Q3 Pro text-to-video (template)
+    description: "Unverified. Docs: https://blogs.novita.ai/vidu-q3-pro-on-novita-ai/"
+    endpoint: /v3/async/vidu-q3-pro-t2v
+    supported_durations: [4, 5, 8, 16]
+    supported_resolutions: [540p, 720p, 1080p]
+    supported_aspect_ratios: ["16:9", "9:16", "4:3", "3:4", "1:1"]
+    generate_audio: true
+    seed: true

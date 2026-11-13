@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atelier — local video</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+    <header class="top">
+      <div class="brand">
+        <span class="mark">Atelier</span>
+        <span class="sub">Local video · Nikolay &amp; bot</span>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab is-active" data-tab="generate">Generate</button>
+        <button class="tab" data-tab="queue">Queue</button>
+        <button class="tab" data-tab="settings">Settings</button>
+      </nav>
+      <div class="bind-note" id="bind-note">127.0.0.1 only</div>
+    </header>
+
+    <main>
+      <section id="view-generate" class="view is-active">
+        <div class="layout">
+          <form id="generate-form" class="panel">
+            <label>
+              <span>Prompt</span>
+              <textarea id="prompt" rows="6" required placeholder="A slow push-in on a rain-streaked café window at night, neon reflecting on wet pavement…"></textarea>
+            </label>
+
+            <div class="row">
+              <label>
+                <span>Provider</span>
+                <select id="provider"></select>
+              </label>
+              <label class="grow">
+                <span>Model</span>
+                <div class="inline">
+                  <select id="model"></select>
+                  <button type="button" id="refresh-models" class="ghost">Refresh</button>
+                </div>
+              </label>
+            </div>
+            <p class="hint" id="model-meta"></p>
+
+            <div class="row">
+              <label>
+                <span>Duration</span>
+                <select id="duration"></select>
+              </label>
+              <label>
+                <span>Resolution</span>
+                <select id="resolution"></select>
+              </label>
+              <label>
+                <span>Aspect ratio</span>
+                <select id="aspect_ratio"></select>
+              </label>
+            </div>
+
+            <div class="row">
+              <label>
+                <span>Size <em>(optional)</em></span>
+                <select id="size"></select>
+              </label>
+              <label>
+                <span>Seed <em>(optional)</em></span>
+                <input id="seed" type="number" placeholder="e.g. 42" />
+              </label>
+              <label class="check">
+                <input id="generate_audio" type="checkbox" />
+                <span>Generate audio</span>
+              </label>
+            </div>
+
+            <div class="row frames">
+              <label class="file">
+                <span>First frame</span>
+                <input id="first_frame" type="file" accept="image/*" />
+                <small id="first_frame_name">None</small>
+              </label>
+              <label class="file">
+                <span>Last frame</span>
+                <input id="last_frame" type="file" accept="image/*" />
+                <small id="last_frame_name">None</small>
+              </label>
+              <label class="file">
+                <span>Style references</span>
+                <input id="style_refs" type="file" accept="image/*" multiple />
+                <small id="style_refs_name">None</small>
+              </label>
+            </div>
+
+            <details class="advanced">
+              <summary>Provider passthrough JSON</summary>
+              <textarea id="provider_options" rows="5" placeholder='{"options":{"seed":{"watermark":false}}}'></textarea>
+              <p class="hint">Only keys listed in the model’s allowed_passthrough_parameters are forwarded by OpenRouter.</p>
+            </details>
+
+            <div class="actions">
+              <button type="submit" id="submit-btn">Generate</button>
+              <p class="cost" id="cost-box">Cost: —</p>
+            </div>
+            <p class="error" id="form-error" hidden></p>
+          </form>
+
+          <aside class="panel side">
+            <h2>Before you spend</h2>
+            <p id="cap-summary">Spend caps are off.</p>
+            <p class="hint">Estimates come from the model’s <code>pricing_skus</code>. Token SKUs are shown as unknown until the job completes. The billed amount is stored from <code>usage.cost</code>.</p>
+            <div id="live-job" class="live-job" hidden></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="view-queue" class="view">
+        <div class="queue-head">
+          <h2>Jobs</h2>
+          <p class="hint">The server keeps polling after you close this tab.</p>
+        </div>
+        <div id="queue-empty" class="empty">No jobs yet. Generate a clip from the first tab.</div>
+        <div id="queue-list" class="queue"></div>
+      </section>
+
+      <section id="view-settings" class="view">
+        <div class="layout">
+          <form id="settings-form" class="panel">
+            <h2>Local settings</h2>
+            <label>
+              <span>Output folder</span>
+              <input id="output_dir" type="text" />
+            </label>
+            <div class="row">
+              <label>
+                <span>Per-job cap (USD)</span>
+                <input id="per_job_spend_cap_usd" type="number" step="0.01" min="0" placeholder="none" />
+              </label>
+              <label>
+                <span>Daily cap (USD)</span>
+                <input id="daily_spend_cap_usd" type="number" step="0.01" min="0" placeholder="none" />
+              </label>
+            </div>
+            <label class="check">
+              <input id="block_unknown_cost_when_capped" type="checkbox" checked />
+              <span>Block jobs with unknown estimates when a per-job cap is set</span>
+            </label>
+            <div class="row">
+              <label>
+                <span>Poll start (seconds)</span>
+                <input id="poll_interval_seconds" type="number" step="1" min="5" />
+              </label>
+              <label>
+                <span>Poll max (seconds)</span>
+                <input id="poll_max_interval_seconds" type="number" step="1" min="5" />
+              </label>
+              <label>
+                <span>Job timeout (seconds)</span>
+                <input id="job_timeout_seconds" type="number" step="1" min="30" />
+              </label>
+            </div>
+            <button type="submit">Save settings</button>
+            <p class="ok" id="settings-ok" hidden>Saved.</p>
+          </form>
+
+          <div class="panel">
+            <h2>API keys</h2>
+            <p class="hint">Stored only in <code>data/secrets.json</code> or <code>.env</code> on this machine. Masked here. Never logged.</p>
+            <div id="keys-list"></div>
+            <form id="key-form" class="key-form">
+              <label>
+                <span>Provider id</span>
+                <input id="key_provider" type="text" placeholder="openrouter" required />
+              </label>
+              <label>
+                <span>API key</span>
+                <input id="key_value" type="password" autocomplete="off" required />
+              </label>
+              <button type="submit">Save key</button>
+            </form>
+          </div>
+        </div>
+
+        <form id="manual-model-form" class="panel">
+          <h2>Manual model entry</h2>
+          <p class="hint">Use this when a provider has no models endpoint, or you want to pin capabilities locally.</p>
+          <div class="row">
+            <label>
+              <span>Provider</span>
+              <input id="mm_provider" type="text" placeholder="novita" required />
+            </label>
+            <label>
+              <span>Model id</span>
+              <input id="mm_id" type="text" placeholder="vidu-q3-pro-t2v" required />
+            </label>
+            <label>
+              <span>Name</span>
+              <input id="mm_name" type="text" placeholder="Vidu Q3 Pro" />
+            </label>
+          </div>
+          <div class="row">
+            <label>
+              <span>Durations (comma)</span>
+              <input id="mm_durations" type="text" placeholder="4,5,8" />
+            </label>
+            <label>
+              <span>Resolutions</span>
+              <input id="mm_resolutions" type="text" placeholder="720p,1080p" />
+            </label>
+            <label>
+              <span>Aspect ratios</span>
+              <input id="mm_aspects" type="text" placeholder="16:9,9:16" />
+            </label>
+          </div>
+          <button type="submit">Add manual model</button>
+        </form>
+      </section>
+    </main>
+
+    <div id="player-modal" class="modal" hidden>
+      <div class="modal-card">
+        <header>
+          <strong id="player-title">Preview</strong>
+          <button type="button" id="player-close" class="ghost">Close</button>
+        </header>
+        <video id="player" controls playsinline></video>
+      </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

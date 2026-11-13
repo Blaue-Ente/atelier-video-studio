@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import pytest
+
+from app.errors import SpendCapExceeded
+
+
+def test_ui_index_and_static(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Atelier" in page.text
+    assert "/static/app.js" in page.text
+    assert "/static/styles.css" in page.text
+    js = client.get("/static/app.js")
+    assert js.status_code == 200
+    assert "Generate" in page.text
+    css = client.get("/static/styles.css")
+    assert css.status_code == 200
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["ok"] is True
+
+
+def test_models_and_estimate_and_job_flow(client, runtime, fake_provider):
+    models = client.get("/api/models?provider=fake")
+    assert models.status_code == 200
+    ids = [m["id"] for m in models.json()["models"]]
+    assert "fake/demo" in ids
+
+    estimate = client.post(
+        "/api/estimate",
+        json={"provider": "fake", "model": "fake/demo", "prompt": "rain on glass", "duration": 5, "resolution": "720p"},
+    )
+    assert estimate.status_code == 200
+    body = estimate.json()["estimate"]
+    assert body["known"] is True
+    assert body["amount_usd"] == 0.5
+
+    created = client.post(
+        "/api/jobs",
+        json={"provider": "fake", "model": "fake/demo", "prompt": "rain on glass", "duration": 5, "resolution": "720p"},
+    )
+    assert created.status_code == 200
+    job = created.json()["job"]
+    assert job["status"] in {"queued", "pending"}
+    assert job["id"]
+    listed = client.get("/api/jobs")
+    assert any(item["id"] == job["id"] for item in listed.json()["jobs"])
+
+
+@pytest.mark.asyncio
+async def test_worker_completes_and_saves_file(runtime, fake_provider):
+    job = await runtime.service.submit(
+        {"provider": "fake", "model": "fake/demo", "prompt": "a lantern in fog", "duration": 4, "resolution": "720p"}
+    )
+    finished = await runtime.worker.wait_for(job.id, timeout=5)
+    assert finished.status == "completed"
+    assert finished.actual_cost == 0.4
+    assert finished.output_path
+    from pathlib import Path
+
+    assert Path(finished.output_path).read_bytes() == b"fake-mp4-bytes"
+
+
+@pytest.mark.asyncio
+async def test_cancel_and_retry(runtime, fake_provider):
+    job = await runtime.service.submit(
+        {"provider": "fake", "model": "fake/demo", "prompt": "retry me", "duration": 4, "resolution": "720p"}
+    )
+    cancelled = await runtime.service.cancel(job.id)
+    assert cancelled.status == "cancelled"
+    assert fake_provider.cancelled == ["remote-1"]
+    fake_provider.polls = 0
+    retried = await runtime.service.retry(job.id)
+    assert retried.parent_job_id == job.id
+    assert retried.id != job.id
+
+
+def test_settings_masks_keys(client):
+    saved = client.put("/api/settings/keys", json={"provider": "openrouter", "api_key": "sk-or-v1-SUPERSECRETKEY9999"})
+    assert saved.status_code == 200
+    assert "SUPERSECRET" not in saved.text
+    settings = client.get("/api/settings")
+    assert settings.status_code == 200
+    payload = settings.json()
+    assert "SUPERSECRETKEY9999" not in settings.text
+    assert payload["keys"]["openrouter"].startswith("sk-o")
+    assert "SUPERSECRETKEY9999" not in payload["keys"]["openrouter"]
+
+
+def test_validation_error_lists_supported(client):
+    res = client.post(
+        "/api/jobs",
+        json={"provider": "fake", "model": "fake/demo", "prompt": "x", "duration": 99, "resolution": "720p"},
+    )
+    assert res.status_code == 400
+    body = res.json()["error"]
+    assert body["code"] == "validation_error"
+    assert 4 in body["supported"]["durations"]
+
+
+@pytest.mark.asyncio
+async def test_spend_cap_blocks(runtime):
+    runtime.settings.update({"per_job_spend_cap_usd": 0.01, "block_unknown_cost_when_capped": True})
+    with pytest.raises(SpendCapExceeded):
+        await runtime.service.submit(
+            {"provider": "fake", "model": "fake/demo", "prompt": "x", "duration": 8, "resolution": "1080p"}
+        )
+
+
+def test_manual_model_roundtrip(client):
+    res = client.post(
+        "/api/models/manual",
+        json={
+            "provider": "fake",
+            "id": "fake/custom",
+            "name": "Custom",
+            "supported_durations": [3],
+            "supported_resolutions": ["720p"],
+            "supported_aspect_ratios": ["16:9", "9:16"],
+        },
+    )
+    assert res.status_code == 200
+    models = client.get("/api/models?provider=fake").json()["models"]
+    assert any(m["id"] == "fake/custom" for m in models)

@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from app.redact import configure_logging
+from app.runtime import build_runtime
+
+
+def main(argv: list[str] | None = None) -> int:
+    configure_logging()
+    parser = argparse.ArgumentParser(
+        prog="python -m app",
+        description="Atelier — private local AI video studio",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    serve = sub.add_parser("serve", help="Start the local web UI")
+    serve.add_argument("--host", default=os.environ.get("ATELIER_HOST", "127.0.0.1"))
+    serve.add_argument("--port", type=int, default=int(os.environ.get("ATELIER_PORT", "8765")))
+    serve.add_argument("--no-browser", action="store_true")
+
+    gen = sub.add_parser("generate", help="Submit a video job from the terminal")
+    gen.add_argument("--provider", default="openrouter")
+    gen.add_argument("--model", required=True)
+    gen.add_argument("--prompt", required=True)
+    gen.add_argument("--duration", type=int)
+    gen.add_argument("--resolution")
+    gen.add_argument("--aspect-ratio")
+    gen.add_argument("--size")
+    gen.add_argument("--audio", dest="generate_audio", action="store_true", default=None)
+    gen.add_argument("--no-audio", dest="generate_audio", action="store_false")
+    gen.add_argument("--seed", type=int)
+    gen.add_argument("--first-frame", help="Path, http URL, or data URL")
+    gen.add_argument("--last-frame")
+    gen.add_argument("--style-ref", action="append", default=[], dest="style_refs")
+    gen.add_argument("--provider-options", help="JSON object passed through as provider options")
+    gen.add_argument("--wait", action="store_true", help="Poll until the job finishes")
+    gen.add_argument("--json", action="store_true", dest="as_json")
+
+    jobs = sub.add_parser("jobs", help="List local jobs")
+    jobs.add_argument("--status")
+    jobs.add_argument("--json", action="store_true", dest="as_json")
+    jobs.add_argument("--limit", type=int, default=50)
+
+    wait = sub.add_parser("wait", help="Wait for a job to finish")
+    wait.add_argument("job_id")
+    wait.add_argument("--json", action="store_true", dest="as_json")
+
+    cancel = sub.add_parser("cancel", help="Cancel a job if the provider supports it")
+    cancel.add_argument("job_id")
+
+    retry = sub.add_parser("retry", help="Retry a previous job")
+    retry.add_argument("job_id")
+    retry.add_argument("--wait", action="store_true")
+
+    models = sub.add_parser("models", help="List models for a provider")
+    models.add_argument("--provider", default="openrouter")
+    models.add_argument("--refresh", action="store_true")
+    models.add_argument("--json", action="store_true", dest="as_json")
+
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 0
+    if args.command == "serve":
+        return _serve(args)
+    return asyncio.run(_async_cmd(args))
+
+
+def _serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from app.server import create_app
+
+    host = args.host
+    port = args.port
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        print(
+            f"Warning: binding to {host} exposes this app on the network with no login.",
+            file=sys.stderr,
+        )
+    if not args.no_browser:
+        _open_browser(f"http://127.0.0.1:{port}/" if host in {"0.0.0.0", "::"} else f"http://{host}:{port}/")
+    uvicorn.run(create_app(), host=host, port=port, log_level="info")
+    return 0
+
+
+async def _async_cmd(args: argparse.Namespace) -> int:
+    rt = build_runtime()
+    try:
+        if args.command == "generate":
+            payload = _generate_payload(args)
+            job = await rt.service.submit(payload)
+            if args.wait:
+                job = await rt.worker.wait_for(job.id)
+            _print_job(job, as_json=args.as_json)
+            return 0 if job.status == "completed" or not args.wait else 1
+        if args.command == "jobs":
+            items = rt.db.list_jobs(status=args.status, limit=args.limit)
+            if args.as_json:
+                print(json.dumps([j.to_public_dict() for j in items], indent=2))
+            else:
+                if not items:
+                    print("No jobs yet.")
+                    return 0
+                for job in items:
+                    cost = f"${job.actual_cost:.4f}" if job.actual_cost is not None else "-"
+                    print(f"{job.id}\t{job.status:12}\t{job.provider}/{job.model}\t{cost}\t{job.prompt[:60]}")
+            return 0
+        if args.command == "wait":
+            job = await rt.worker.wait_for(args.job_id)
+            _print_job(job, as_json=args.as_json)
+            return 0 if job and job.status == "completed" else 1
+        if args.command == "cancel":
+            job = await rt.service.cancel(args.job_id)
+            _print_job(job, as_json=False)
+            return 0
+        if args.command == "retry":
+            job = await rt.service.retry(args.job_id)
+            if args.wait:
+                job = await rt.worker.wait_for(job.id)
+            _print_job(job, as_json=False)
+            return 0
+        if args.command == "models":
+            items = await rt.registry.list_models(args.provider, force_refresh=args.refresh)
+            if args.as_json:
+                print(json.dumps([m.to_dict() for m in items], indent=2))
+            else:
+                for model in items:
+                    durs = ",".join(str(x) for x in model.supported_durations) or "-"
+                    print(f"{model.id}\t{model.name}\tdurations={durs}")
+            return 0
+        return 1
+    finally:
+        await rt.worker.stop()
+
+
+def _generate_payload(args: argparse.Namespace) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "provider": args.provider,
+        "model": args.model,
+        "prompt": args.prompt,
+        "duration": args.duration,
+        "resolution": args.resolution,
+        "aspect_ratio": args.aspect_ratio,
+        "size": args.size,
+        "generate_audio": args.generate_audio,
+        "seed": args.seed,
+        "first_frame": args.first_frame,
+        "last_frame": args.last_frame,
+        "style_references": args.style_refs,
+    }
+    if args.provider_options:
+        payload["provider_options"] = json.loads(args.provider_options)
+    return payload
+
+
+def _print_job(job: Any, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(job.to_public_dict(), indent=2))
+        return
+    print(f"id        {job.id}")
+    print(f"status    {job.status}")
+    print(f"provider  {job.provider}")
+    print(f"model     {job.model}")
+    if job.estimated_known:
+        print(f"estimate  ${job.estimated_cost}")
+    else:
+        print("estimate  unknown")
+    print(f"actual    {job.actual_cost if job.actual_cost is not None else '-'}")
+    if job.output_path:
+        print(f"output    {job.output_path}")
+    if job.error_message:
+        print(f"error     {job.error_message}")
+
+
+def _open_browser(url: str) -> None:
+    import threading
+    import time
+    import webbrowser
+
+    def _go() -> None:
+        time.sleep(0.8)
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+
+    threading.Thread(target=_go, daemon=True).start()

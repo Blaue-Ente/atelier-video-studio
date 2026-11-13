@@ -1,0 +1,35 @@
+# Secrets and local machine state — never commit
+.env
+.env.local
+.env.*.local
+data/
+output/
+*.db
+*.db-wal
+*.db-shm
+
+# Videos and uploads
+*.mp4
+*.webm
+*.mov
+uploads/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

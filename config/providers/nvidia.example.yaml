@@ -1,0 +1,98 @@
+# UNVERIFIED TEMPLATE — NVIDIA NIM / build.nvidia.com video
+#
+# Two different NVIDIA surfaces exist. This file templates the documented
+# OpenAI-compatible NIM video API for a self-hosted NIM. Hosted
+# build.nvidia.com / NVCF async is a different protocol and is NOT filled in.
+#
+# Confirmed from NVIDIA docs (retrieved 2026-11-13):
+#   - NIM OpenAI-compatible video API:
+#     https://docs.nvidia.com/nim/visual-genai/latest/api/openai-video-generation.html
+#   - List models: GET /v1/models
+#   - Canonical Wan 2.2 model id: wan-ai/wan2.2
+#   - Nearby OpenAI-style usage (Dynamo / SGLang docs, not the NIM page itself):
+#     POST /v1/videos  body: {model, prompt, seconds, size}
+#     GET  /v1/videos/{id}
+#     GET  /v1/videos/{id}/content
+#
+# TODO — verify before using:
+#   - Exact VideoGenerationRequest field names on the NIM you run
+#     (seconds vs duration, size vs resolution, status enum)
+#   - Whether your NIM is async (job id + poll) or returns bytes inline
+#   - Auth header for a self-hosted NIM (often none) vs build.nvidia.com
+#     (Authorization: Bearer nvapi-...)
+#   - Hosted NVCF flow (202 + NVCF-REQID, poll https://api.nvcf.nvidia.com/v2/nvcf/pexec/status)
+#     is intentionally omitted — do not guess those paths in this template.
+#
+# Default base_url points at a local NIM. Change it if yours is elsewhere.
+# Copy to data/providers/nvidia.yaml after you confirm the fields.
+
+id: nvidia
+kind: generic_http
+display_name: NVIDIA NIM (OpenAI-compatible)
+docs_url: https://docs.nvidia.com/nim/visual-genai/latest/api/openai-video-generation.html
+unverified: true
+warnings:
+  - "UNVERIFIED TEMPLATE for a self-hosted NVIDIA Visual GenAI NIM. Confirm request/response fields against your NIM's OpenAPI schema."
+  - "Hosted build.nvidia.com NVCF async video is a different API and is not configured here."
+base_url: http://127.0.0.1:8000
+timeout_seconds: 120
+auth:
+  env_key: NVIDIA_API_KEY
+  header: Authorization
+  value_template: "Bearer {{api_key}}"
+  optional: true
+submit:
+  method: POST
+  path: /v1/videos
+  json_body:
+    model: $model
+    prompt: $prompt
+    seconds: $duration
+    size: $size
+    # TODO: confirm whether this NIM wants input_reference for image-to-video.
+    input_reference: $first_frame
+  response:
+    job_id: id
+    status: status
+    polling_url: polling_url
+    status_map:
+      queued: pending
+      in_progress: in_progress
+      completed: completed
+      failed: failed
+poll:
+  method: GET
+  path: /v1/videos/{{job_id}}
+  prefer_polling_url: true
+  response:
+    status: status
+    result_url: url
+    error: error
+    progress: progress
+    status_map:
+      queued: pending
+      in_progress: in_progress
+      completed: completed
+      failed: failed
+download:
+  send_auth: true
+  path: /v1/videos/{{job_id}}/content
+cancel:
+  enabled: false
+  # TODO: some OpenAI-compatible video servers support DELETE /v1/videos/{id}
+  # method: DELETE
+  # path: /v1/videos/{{job_id}}
+list_models:
+  mode: http
+  path: /v1/models
+  items_path: data
+  id_path: id
+  name_path: id
+models:
+  - id: wan-ai/wan2.2
+    name: Wan 2.2 (NIM canonical id)
+    description: "From NVIDIA NIM docs. Variant (t2v/i2v) is a server setting, not the model field."
+    supported_durations: [4, 5]
+    supported_sizes: ["832x480", "1280x720"]
+    supported_aspect_ratios: ["16:9", "9:16"]
+    seed: true
