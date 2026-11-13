@@ -11,6 +11,7 @@ from app.gallery import Gallery
 from app.image_service import ImageService
 from app.montage import MontageService
 from app.paths import Paths
+from app.llm import JsonLLM
 from app.polish import PolishHelper
 from app.providers.image_registry import ImageRegistry
 from app.providers.registry import ProviderRegistry
@@ -50,6 +51,7 @@ def build_runtime(
     extra_tts=None,
     ffmpeg_runner=None,
     polish_fn=None,
+    llm_fn=None,
 ) -> Runtime:
     paths = Paths.from_env(root)
     if load_env and paths.env_file.is_file():
@@ -79,7 +81,8 @@ def build_runtime(
     tts = TTSRegistry(secrets, extra=extra_tts)
     ffmpeg = Ffmpeg(runner=ffmpeg_runner)
     polish = PolishHelper(secrets, polish_fn=polish_fn)
-    montage = MontageService(paths, db, gallery, tts, ffmpeg, service, image_service, polish)
+    llm = JsonLLM(secrets, chat_fn=llm_fn)
+    montage = MontageService(paths, db, gallery, tts, ffmpeg, service, image_service, polish, llm=llm)
     worker = JobWorker(db, registry, service, settings, gallery=gallery, montage=montage)
     return Runtime(
         paths=paths,

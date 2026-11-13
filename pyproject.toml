@@ -1,6 +1,6 @@
 [project]
 name = "atelier"
-version = "1.2.3"
+version = "1.3.0"
 description = "Private local-only AI video, image, and montage studio"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
@@ -10,6 +10,8 @@ dependencies = [
   "httpx>=0.27",
   "python-dotenv>=1.0",
   "PyYAML>=6.0",
+  "pydantic>=2.0",
+  "pillow>=10.0",
 ]
 
 [project.optional-dependencies]

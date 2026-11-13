@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.beats import flatten_beats
 from app.errors import ValidationFailed
 from app.ffmpeg_util import (
     GRADE_PRESETS,
@@ -13,8 +14,12 @@ from app.ffmpeg_util import (
     size_for,
 )
 from app.gallery import Gallery
+from app.motion import xfade_name, zoompan_filter
+from app.overlays import render_overlay_png
 from app.paths import Paths
-from app.projects import MontageProject, SceneState
+from app.projects import MontageProject
+from app.sfx import ensure_sfx_library, resolve_sfx
+from app.tts.base import WordTimestamp
 from app.wavutil import write_silence_wav
 
 XFADE = 0.4
@@ -54,6 +59,13 @@ class ShotPlan:
     loop: bool = False
     speed: float | None = None
     asset_id: str | None = None
+    motion: str | None = None
+    overlay: dict | None = None
+    overlay_path: str | None = None
+    beat_id: str | None = None
+    sfx: list[dict] = field(default_factory=list)
+    music_cue: str | None = None
+    start: float = 0.0
 
 
 @dataclass
@@ -77,6 +89,10 @@ class RenderPlan:
     subtitles: str | None = None
     commands: list[list[str]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    beat_mode: bool = False
+    sfx_cues: list[dict] = field(default_factory=list)
+    music_stops: list[tuple[float, float]] = field(default_factory=list)
+    music_gain: float = 0.35
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -98,6 +114,11 @@ class Renderer:
         self.gallery = gallery
 
     def build_plan(self, project: MontageProject, *, preview: bool = False, shorts: bool = False) -> RenderPlan:
+        if flatten_beats(project.scenes):
+            return self._build_beat_plan(project, preview=preview, shorts=shorts)
+        return self._build_scene_plan(project, preview=preview, shorts=shorts)
+
+    def _build_scene_plan(self, project: MontageProject, *, preview: bool = False, shorts: bool = False) -> RenderPlan:
         aspect = "9:16" if shorts else (project.aspect or "16:9")
         width, height = size_for(aspect, preview=preview)
         fps = 12 if preview else int(project.fps or 24)
@@ -156,8 +177,126 @@ class Renderer:
             music=self._asset_path(project.music_asset_id) if project.music_asset_id else None,
             subtitles=project.srt_path if project.burn_subs else None,
             notes=notes,
+            beat_mode=False,
+            music_gain=0.35,
         )
         return plan
+
+    def _build_beat_plan(self, project: MontageProject, *, preview: bool = False, shorts: bool = False) -> RenderPlan:
+        aspect = "9:16" if shorts else (project.aspect or "16:9")
+        width, height = size_for(aspect, preview=preview)
+        fps = 12 if preview else int(project.fps or 24)
+        ensure_sfx_library(self.paths)
+        shots: list[ShotPlan] = []
+        notes: list[str] = []
+        sfx_cues: list[dict] = []
+        music_stops: list[tuple[float, float]] = []
+        stamps = _project_stamps(project)
+        beats = flatten_beats(project.scenes)
+        by_id = {beat.id: beat for beat in beats}
+        for index, beat in enumerate(beats):
+            end = beats[index + 1].start if index + 1 < len(beats) else beat.end
+            duration = max(0.4, float(end) - float(beat.start))
+            asset_id = beat.asset_id
+            if not asset_id and beat.reuse_of:
+                source = by_id.get(beat.reuse_of)
+                asset_id = source.asset_id if source else None
+            source, kind = self._beat_source(asset_id)
+            filters, loop, speed = self._shot_filters(
+                scene_id=beat.id,
+                kind=kind,
+                source=source,
+                duration=duration,
+                width=width,
+                height=height,
+                fps=fps,
+                grade=project.grade or "none",
+                grain=bool(project.grain),
+                notes=notes,
+                motion=beat.motion,
+            )
+            overlay_path = None
+            if beat.overlay:
+                overlay_dest = self.paths.render_dir / project.name / "overlays" / f"{beat.id}.png"
+                overlay_path = str(
+                    render_overlay_png(
+                        beat.overlay,
+                        overlay_dest,
+                        width=width,
+                        height=height,
+                        paths=self.paths,
+                    )
+                    or ""
+                ) or None
+            shots.append(
+                ShotPlan(
+                    scene_id=beat.id,
+                    source=source,
+                    kind=kind,
+                    duration=duration,
+                    filters=filters,
+                    transition=beat.transition_in or "cut",
+                    loop=loop,
+                    speed=speed,
+                    asset_id=asset_id,
+                    motion=beat.motion,
+                    overlay=beat.overlay,
+                    overlay_path=overlay_path,
+                    beat_id=beat.id,
+                    sfx=list(beat.sfx or []),
+                    music_cue=beat.music_cue,
+                    start=float(beat.start),
+                )
+            )
+            if beat.music_cue == "stop":
+                music_stops.append((float(beat.start), float(end)))
+            for cue in beat.sfx or []:
+                wav = resolve_sfx(self.paths, str(cue.get("id") or ""))
+                if not wav:
+                    continue
+                at = _sfx_time(cue, beat, stamps)
+                sfx_cues.append(
+                    {
+                        "id": cue.get("id"),
+                        "path": str(wav),
+                        "at": at,
+                        "gain_db": float(cue.get("gain_db") or -6),
+                    }
+                )
+        notes.append(f"beat-mode {len(shots)} shots, hard cuts unless flagged")
+        return RenderPlan(
+            width=width,
+            height=height,
+            fps=fps,
+            preview=preview,
+            aspect=aspect,
+            shots=shots,
+            grade=project.grade or "none",
+            grain=bool(project.grain),
+            burn_subs=bool(project.burn_subs),
+            duck=bool(project.music_asset_id) or True,
+            watermark=project.watermark,
+            intro=None,
+            outro=None,
+            narration=project.narration_path,
+            music=self._asset_path(project.music_asset_id) if project.music_asset_id else _default_bed(self.paths),
+            subtitles=project.srt_path if project.burn_subs else None,
+            notes=notes,
+            beat_mode=True,
+            sfx_cues=sfx_cues,
+            music_stops=music_stops,
+            music_gain=0.10,
+        )
+
+    def _beat_source(self, asset_id: str | None) -> tuple[str, str]:
+        if not asset_id:
+            return "", "image"
+        try:
+            asset = self.gallery.get(asset_id)
+        except Exception:
+            return "", "image"
+        kind = "image" if asset.kind == "image" else "video"
+        return asset.path, kind
 
     def render(
         self,
@@ -192,7 +331,8 @@ class Renderer:
             if progress:
                 progress(10 + int(index / total * 50), f"Shot {shot.scene_id}")
             clip = work / f"{shot.scene_id}.mp4"
-            self._render_shot(plan, shot, clip, hold=xfade_hold(clip_index, n_clips))
+            hold = 0.0 if plan.beat_mode else xfade_hold(clip_index, n_clips)
+            self._render_shot(plan, shot, clip, hold=hold)
             clip_paths.append(clip)
             clip_index += 1
         if plan.outro:
@@ -205,14 +345,20 @@ class Renderer:
         if progress:
             progress(70, "Crossfades")
         visual = work / "visual.mp4"
-        self._concat_xfade(plan, clip_paths, visual)
+        if plan.beat_mode:
+            self._concat_beats(plan, clip_paths, visual)
+        else:
+            self._concat_xfade(plan, clip_paths, visual)
         if progress:
             progress(76, "Pad to narration")
         visual = self._pad_visual_to_narration(plan, visual, work / "visual-padded.mp4")
         if progress:
             progress(82, "Mix audio")
         mixed = work / "mixed.mp4"
-        self._mix_audio(plan, visual, mixed)
+        if plan.beat_mode:
+            self._mix_audio_beats(plan, visual, mixed)
+        else:
+            self._mix_audio(plan, visual, mixed)
         if progress:
             progress(90, "Grade / subs / watermark")
         dest = dest or work / ("preview.mp4" if preview else ("shorts.mp4" if shorts else "final.mp4"))
@@ -253,6 +399,7 @@ class Renderer:
         grade: str,
         grain: bool,
         notes: list[str],
+        motion: str | None = None,
     ) -> tuple[list[str], bool, float | None]:
         filters = [
             f"scale={width}:{height}:force_original_aspect_ratio=increase",
@@ -262,8 +409,10 @@ class Renderer:
         speed = None
         if kind == "image":
             filters.append("zoompan")
+            if motion:
+                filters.append(f"motion={motion}")
             filters.append(f"fps={fps}")
-            notes.append(f"{scene_id}: Ken Burns still")
+            notes.append(f"{scene_id}: Ken Burns still" + (f" ({motion})" if motion else ""))
         else:
             src_dur = self.ffmpeg.probe_duration(Path(source)) if source and Path(source).is_file() else 0.0
             if src_dur > 0.05:
@@ -292,25 +441,29 @@ class Renderer:
     def _render_shot(self, plan: RenderPlan, shot: ShotPlan, dest: Path, *, hold: float = 0.0) -> None:
         duration = shot.duration + hold
         vf = self._shot_filter(plan, shot, duration=duration)
+        overlay = Path(shot.overlay_path) if shot.overlay_path else None
         args: list[str] = []
         if shot.source and Path(shot.source).is_file() and shot.kind == "image":
-            args += ["-loop", "1", "-i", shot.source, "-t", f"{duration:.3f}", "-vf", vf, "-an"]
+            args += ["-loop", "1", "-i", shot.source]
         elif shot.source and Path(shot.source).is_file():
             if shot.loop:
                 args += ["-stream_loop", "-1"]
-            args += ["-i", shot.source, "-t", f"{duration:.3f}", "-vf", vf, "-an"]
+            args += ["-i", shot.source]
         else:
             color = f"color=c=0x12151c:s={plan.width}x{plan.height}:d={duration:.3f}:r={plan.fps}"
-            label = escape_drawtext(shot.scene_id)
-            args += [
-                "-f",
-                "lavfi",
-                "-i",
-                color,
-                "-vf",
-                f"drawtext=text='{label}':x=(w-text_w)/2:y=(h-text_h)/2:fontsize=48:fontcolor=white",
-                "-an",
-            ]
+            args += ["-f", "lavfi", "-i", color]
+            if not overlay:
+                label = escape_drawtext(shot.scene_id)
+                vf = f"drawtext=text='{label}':x=(w-text_w)/2:y=(h-text_h)/2:fontsize=48:fontcolor=white"
+        if overlay and overlay.is_file():
+            args += ["-i", str(overlay)]
+            filter_complex = (
+                f"[0:v]{vf}[base];[1:v]format=rgba,scale={plan.width}:{plan.height}[ov];"
+                f"[base][ov]overlay=0:0[out]"
+            )
+            args += ["-t", f"{duration:.3f}", "-filter_complex", filter_complex, "-map", "[out]", "-an"]
+        else:
+            args += ["-t", f"{duration:.3f}", "-vf", vf, "-an"]
         args += self._encode_args(plan) + [str(dest)]
         self.ffmpeg.ffmpeg(args)
         plan.commands.append(["ffmpeg", *args])
@@ -324,8 +477,13 @@ class Renderer:
         if shot.kind == "image":
             frames = max(1, int(play * plan.fps))
             parts.append(
-                "zoompan=z='min(zoom+0.0008,1.12)':d="
-                f"{frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={plan.width}x{plan.height}:fps={plan.fps}"
+                zoompan_filter(
+                    shot.motion,
+                    frames=frames,
+                    width=plan.width,
+                    height=plan.height,
+                    fps=plan.fps,
+                )
             )
         elif shot.speed:
             parts.append(f"setpts=PTS/{shot.speed}")
@@ -380,6 +538,51 @@ class Renderer:
             cursor = offset
         filter_complex = ";".join(filters)
         args = [*inputs, "-filter_complex", filter_complex, "-map", f"[{last}]", "-an", *self._encode_args(plan), str(dest)]
+        self.ffmpeg.ffmpeg(args)
+        plan.commands.append(["ffmpeg", *args])
+
+    def _concat_beats(self, plan: RenderPlan, clips: list[Path], dest: Path) -> None:
+        if not clips:
+            raise ValidationFailed("No shots to concatenate.")
+        if len(clips) == 1:
+            dest.write_bytes(clips[0].read_bytes())
+            plan.commands.append(["copy", str(clips[0]), str(dest)])
+            return
+        needs_xfade = any(xfade_name(shot.transition) for shot in plan.shots[1:])
+        if not needs_xfade:
+            self._concat_demux(plan, clips, dest)
+            return
+        n = len(clips)
+        inputs: list[str] = []
+        for clip in clips:
+            inputs += ["-i", str(clip)]
+        filters = []
+        last = "0:v"
+        cursor = 0.0
+        durations = [self.ffmpeg.probe_duration(clip) or 3.0 for clip in clips]
+        for index in range(1, n):
+            trans = xfade_name(plan.shots[index].transition if index < len(plan.shots) else "cut")
+            prev = durations[index - 1]
+            if trans:
+                offset = max(0.05, cursor + prev - 0.25)
+                out = f"xf{index}"
+                filters.append(f"[{last}][{index}:v]xfade=transition={trans}:duration=0.25:offset={offset:.3f}[{out}]")
+                last = out
+                cursor = offset
+            else:
+                out = f"c{index}"
+                filters.append(f"[{last}][{index}:v]concat=n=2:v=1:a=0[{out}]")
+                last = out
+                cursor += prev
+        filter_complex = ";".join(filters)
+        args = [*inputs, "-filter_complex", filter_complex, "-map", f"[{last}]", "-an", *self._encode_args(plan), str(dest)]
+        self.ffmpeg.ffmpeg(args)
+        plan.commands.append(["ffmpeg", *args])
+
+    def _concat_demux(self, plan: RenderPlan, clips: list[Path], dest: Path) -> None:
+        lst = dest.with_suffix(".concat.txt")
+        lst.write_text("".join(f"file '{clip.as_posix()}'\n" for clip in clips), encoding="utf-8")
+        args = ["-f", "concat", "-safe", "0", "-i", str(lst), "-an", *self._encode_args(plan), str(dest)]
         self.ffmpeg.ffmpeg(args)
         plan.commands.append(["ffmpeg", *args])
 
@@ -451,6 +654,71 @@ class Renderer:
         self.ffmpeg.ffmpeg(args)
         plan.commands.append(["ffmpeg", *args])
 
+    def _mix_audio_beats(self, plan: RenderPlan, visual: Path, dest: Path) -> None:
+        narration = Path(plan.narration) if plan.narration else None
+        if not narration or not narration.is_file():
+            silent = visual.with_suffix(".silence.wav")
+            total = sum(shot.duration for shot in plan.shots)
+            write_silence_wav(silent, max(1.0, total))
+            narration = silent
+        args = ["-i", str(visual), "-i", str(narration)]
+        filters = ["[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo[narr]"]
+        next_index = 2
+        music = Path(plan.music) if plan.music else None
+        map_voice = "[narr]"
+        if music and music.is_file():
+            args += ["-i", str(music)]
+            mus_label = f"{next_index}:a"
+            next_index += 1
+            vol = plan.music_gain if plan.music_gain else 0.10
+            mus_chain = f"[{mus_label}]aformat=sample_fmts=fltp:channel_layouts=stereo,volume={vol}"
+            if plan.music_stops:
+                enable = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in plan.music_stops)
+                mus_chain += f",volume=0:enable='{enable}'"
+            mus_chain += "[mus]"
+            filters.append(mus_chain)
+            filters.append(
+                "[mus][narr]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
+            )
+            filters.append("[ducked][narr]amix=inputs=2:duration=longest:dropout_transition=2[mix]")
+            map_voice = "[mix]"
+            plan.duck = True
+        sfx_labels = []
+        for cue in plan.sfx_cues:
+            path = Path(cue["path"])
+            if not path.is_file():
+                continue
+            args += ["-i", str(path)]
+            delay = max(0, int(float(cue.get("at") or 0) * 1000))
+            gain = 10 ** (float(cue.get("gain_db") or -6) / 20.0)
+            label = f"sfx{len(sfx_labels)}"
+            filters.append(
+                f"[{next_index}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                f"adelay={delay}|{delay},volume={gain:.3f}[{label}]"
+            )
+            sfx_labels.append(f"[{label}]")
+            next_index += 1
+        mix_in = map_voice
+        if sfx_labels:
+            n = 1 + len(sfx_labels)
+            joined = "".join([mix_in, *sfx_labels])
+            filters.append(f"{joined}amix=inputs={n}:duration=longest:dropout_transition=2[mixsfx]")
+            mix_in = "[mixsfx]"
+        filters.append(f"{mix_in}loudnorm=I={LUFS}:TP=-1.5:LRA=11,aresample={AUDIO_RATE}[aout]")
+        args += [
+            "-filter_complex",
+            ";".join(filters),
+            "-map",
+            "0:v",
+            "-map",
+            "[aout]",
+            *self._audio_encode_args(),
+            *self._encode_args(plan),
+            str(dest),
+        ]
+        self.ffmpeg.ffmpeg(args)
+        plan.commands.append(["ffmpeg", *args])
+
     def _finish(self, plan: RenderPlan, src: Path, dest: Path) -> None:
         vf_parts: list[str] = []
         if plan.subtitles and Path(plan.subtitles).is_file():
@@ -474,3 +742,65 @@ class Renderer:
 
     def _audio_encode_args(self) -> list[str]:
         return ["-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE)]
+
+
+def _project_stamps(project: MontageProject) -> list[WordTimestamp]:
+    out: list[WordTimestamp] = []
+    offset = 0.0
+    for scene in project.scenes:
+        local: list[WordTimestamp] = []
+        for item in scene.timestamps or []:
+            if isinstance(item, dict) and item.get("word"):
+                local.append(
+                    WordTimestamp(
+                        word=str(item["word"]),
+                        start=float(item.get("start") or 0) + offset,
+                        end=float(item.get("end") or 0) + offset,
+                    )
+                )
+        out.extend(local)
+        offset += float(scene.duration or 0)
+    return out
+
+
+def _sfx_time(cue: dict, beat, stamps: list[WordTimestamp]) -> float:
+    word = str(cue.get("at_word") or "").lower()
+    if word:
+        for stamp in stamps:
+            if word in stamp.word.lower() and beat.start - 0.05 <= stamp.start <= beat.end + 0.05:
+                return stamp.start
+        for stamp in stamps:
+            if word in stamp.word.lower():
+                return stamp.start
+    return float(beat.start)
+
+
+def _default_bed(paths: Paths) -> str | None:
+    ensure_sfx_library(paths)
+    wav = resolve_sfx(paths, "bed_tension_low")
+    return str(wav) if wav else None
+
+
+def legacy_plan_fingerprint(plan: RenderPlan) -> dict:
+    """Stable subset used to prove old (no-beat) projects still plan the v1.2.2 path."""
+    return {
+        "width": plan.width,
+        "height": plan.height,
+        "grade": plan.grade,
+        "grain": plan.grain,
+        "intro": plan.intro,
+        "outro": plan.outro,
+        "beat_mode": plan.beat_mode,
+        "music_gain": plan.music_gain,
+        "shots": [
+            {
+                "scene_id": shot.scene_id,
+                "kind": shot.kind,
+                "duration": round(shot.duration, 3),
+                "transition": shot.transition,
+                "filters": list(shot.filters),
+                "motion": shot.motion,
+            }
+            for shot in plan.shots
+        ],
+    }

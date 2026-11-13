@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.beats import Beat
 from app.errors import AtelierError, ValidationFailed
 from app.paths import Paths
 from app.scriptsplit import ScriptScene, split_script
@@ -28,12 +29,21 @@ class SceneState:
     duration: float | None = None
     narration_path: str | None = None
     timestamps: list[dict] = field(default_factory=list)
+    beats: list[Beat] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        payload["beats"] = [beat.to_dict() if hasattr(beat, "to_dict") else beat for beat in self.beats]
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SceneState:
+        beats = []
+        for item in data.get("beats") or []:
+            if isinstance(item, Beat):
+                beats.append(item)
+            elif isinstance(item, dict):
+                beats.append(Beat.from_dict(item))
         return cls(
             id=str(data.get("id") or "s01"),
             title=str(data.get("title") or "Scene"),
@@ -43,6 +53,7 @@ class SceneState:
             duration=float(data["duration"]) if data.get("duration") not in (None, "") else None,
             narration_path=data.get("narration_path"),
             timestamps=list(data.get("timestamps") or []),
+            beats=beats,
         )
 
     @classmethod
@@ -74,6 +85,8 @@ class MontageProject:
     video_provider: str = "openrouter"
     video_model: str | None = None
     polish_model: str | None = None
+    storyboard_model: str | None = None
+    vision_model: str | None = None
     narration_path: str | None = None
     srt_path: str | None = None
     last_render_path: str | None = None

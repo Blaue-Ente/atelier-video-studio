@@ -106,6 +106,26 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--no-wait", dest="wait", action="store_false")
     render.add_argument("--json", action="store_true", dest="as_json")
 
+    storyboard = sub.add_parser("storyboard", help="Split a project into beats (Grok JSON + rules)")
+    storyboard.add_argument("project")
+    storyboard.add_argument("--model", default=None)
+    storyboard.add_argument("--json", action="store_true", dest="as_json")
+
+    hook = sub.add_parser("hook", help="Propose three cold-open variants")
+    hook.add_argument("project")
+    hook.add_argument("--title", required=True)
+    hook.add_argument("--thumbnail", default="")
+    hook.add_argument("--model", default=None)
+    hook.add_argument("--apply", type=int, default=None, help="Apply variant index after proposing")
+    hook.add_argument("--json", action="store_true", dest="as_json")
+
+    review = sub.add_parser("review", help="Lint beats; optionally run vision match")
+    review.add_argument("project")
+    review.add_argument("--lint-only", action="store_true")
+    review.add_argument("--confirm", action="store_true")
+    review.add_argument("--model", default=None)
+    review.add_argument("--json", action="store_true", dest="as_json")
+
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
@@ -250,6 +270,52 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                 job = await rt.worker.wait_for(job.id)
             _print_job(job, as_json=args.as_json)
             return 0 if job.status == "completed" or not args.wait else 1
+        if args.command == "storyboard":
+            result = await rt.montage.storyboard(args.project, model=args.model, regenerate=True)
+            if args.as_json:
+                print(json.dumps({k: v for k, v in result.items() if k != "project"}, indent=2))
+            else:
+                print(f"beats     {result['meta']['beats']}")
+                print(f"source    {result['meta']['source']}")
+                if result["meta"].get("note"):
+                    print(f"note      {result['meta']['note']}")
+                print(result.get("markdown") or "")
+            return 0
+        if args.command == "hook":
+            result = await rt.montage.hook_propose(
+                args.project, title=args.title, thumbnail=args.thumbnail, model=args.model
+            )
+            if args.apply is not None:
+                project = rt.montage.hook_apply(args.project, args.apply)
+                result["applied"] = args.apply
+                result["project"] = project.to_dict()
+            if args.as_json:
+                print(json.dumps({k: v for k, v in result.items() if k != "project"}, indent=2))
+            else:
+                for index, variant in enumerate(result.get("variants") or []):
+                    print(f"[{index}] {variant.get('kind')}  score {variant.get('score')}/{variant.get('max')}")
+                    print(variant.get("text", ""))
+                    print(f"pivot: {variant.get('pivot')}")
+                    print("---")
+            return 0
+        if args.command == "review":
+            result = await rt.montage.review(
+                args.project,
+                model=args.model,
+                confirm=bool(args.confirm),
+                lint_only=bool(args.lint_only),
+            )
+            if args.as_json:
+                print(json.dumps({k: v for k, v in result.items() if k != "project"}, indent=2))
+            else:
+                lint = result.get("lint") or {}
+                print(f"lint      {'pass' if lint.get('ok') else 'flags'}")
+                for flag in lint.get("flags") or []:
+                    print(f"  {flag.get('code')}  {flag.get('beat_id')}  {flag.get('detail')}")
+                if result.get("confirm_required"):
+                    est = (result.get("estimate") or {}).get("amount_usd")
+                    print(f"vision    confirm required (estimate ${est})")
+            return 0
         if args.command == "gallery":
             items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
             if args.as_json:

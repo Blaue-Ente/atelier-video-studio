@@ -66,6 +66,18 @@ class Paths:
     def render_dir(self) -> Path:
         return self.data_dir / "render"
 
+    @property
+    def bundled_media_dir(self) -> Path:
+        return self.root / "assets"
+
+    @property
+    def sfx_dir(self) -> Path:
+        return self.data_dir / "sfx"
+
+    @property
+    def fonts_dir(self) -> Path:
+        return self.bundled_media_dir / "fonts"
+
     def ensure(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -77,4 +89,8 @@ class Paths:
         self.projects_dir.mkdir(parents=True, exist_ok=True)
         self.tts_cache_dir.mkdir(parents=True, exist_ok=True)
         self.render_dir.mkdir(parents=True, exist_ok=True)
+        self.sfx_dir.mkdir(parents=True, exist_ok=True)
         (self.data_dir / "uploads").mkdir(parents=True, exist_ok=True)
+        from app.sfx import ensure_sfx_library
+
+        ensure_sfx_library(self)

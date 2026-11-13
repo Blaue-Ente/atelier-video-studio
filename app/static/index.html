@@ -231,7 +231,12 @@
         <div class="layout">
           <div class="panel">
             <h2>Montage / Render studio</h2>
-            <p class="hint">Script → narration → timeline. Target is a 10–12 minute 16:9 1080p YouTube episode; Shorts export is 9:16. ffmpeg is required for the final cut. TTS engines are optional extras — the app starts without them.</p>
+            <p class="hint">Script → narration → storyboard beats → timeline. Target is a 10–12 minute 16:9 1080p YouTube episode; Shorts export is 9:16. ffmpeg is required for the final cut. TTS engines are optional extras — the app starts without them.</p>
+            <details class="help">
+              <summary>Storyboard workflow</summary>
+              <p>After Narrate, split into <strong>beats</strong> (one shot per sentence). Hook Builder writes the cold open. Stills are estimated before any paid call. Match Review lints pacing; vision is optional and confirmed. Packaging checks title / thumbnail / frame 1 / first line.</p>
+              <p>Method: <a href="/static/storytelling_method.md" target="_blank" rel="noopener">storytelling_method.md</a>. Sample: <code>config/samples/episode1-excerpt.md</code>.</p>
+            </details>
             <p class="hint" id="montage-ffmpeg">Checking ffmpeg…</p>
             <div class="row">
               <label>
@@ -332,9 +337,27 @@ The radio clicks. A job uptown, cash only.</textarea>
               </label>
               <label>
                 <span>Polish text model</span>
-                <input id="mt_polish_model" type="text" placeholder="openai/gpt-4.1-mini" />
+                <input id="mt_polish_model" type="text" placeholder="x-ai/grok-4-fast" />
               </label>
             </div>
+            <div class="row">
+              <label>
+                <span>Storyboard text model</span>
+                <input id="mt_storyboard_model" type="text" placeholder="x-ai/grok-4-fast" />
+              </label>
+              <label>
+                <span>Match Review vision model</span>
+                <input id="mt_vision_model" type="text" placeholder="x-ai/grok-2-vision-1212" />
+              </label>
+              <label>
+                <span>YouTube title</span>
+                <input id="mt_yt_title" type="text" placeholder="Apartment 3008" />
+              </label>
+            </div>
+            <label>
+              <span>Thumbnail concept</span>
+              <input id="mt_thumbnail" type="text" placeholder="EJ Bailey, dark phone, three words max" />
+            </label>
             <div class="actions wrap" id="montage-actions">
               <button type="button" id="mt_save" class="ghost">Save project</button>
               <button type="button" id="mt_split" class="ghost">Split scenes</button>
@@ -347,8 +370,19 @@ The radio clicks. A job uptown, cash only.</textarea>
             <p class="ok" id="mt-ok" hidden></p>
           </div>
           <aside class="panel side">
-            <h2>Auto-fill &amp; polish</h2>
-            <p class="hint">Empty scenes can pull a still from Images (character/style prepended). Cost is shown first. Nothing spends until you click confirm. AI polish only runs when you click it.</p>
+            <h2>Storyboard, hook, stills</h2>
+            <p class="hint">Beats after Narrate. Empty scenes can still auto-fill. Paid image, i2v, and vision calls show a cost first. Nothing spends until you confirm. AI polish only runs when you click it.</p>
+            <div class="actions wrap">
+              <button type="button" id="mt_storyboard" class="ghost">Storyboard</button>
+              <button type="button" id="mt_hook" class="ghost">Hook Builder</button>
+              <button type="button" id="mt_apply_hook" class="ghost" disabled>Apply hook</button>
+              <button type="button" id="mt_frames_est" class="ghost">Estimate stills</button>
+              <button type="button" id="mt_frames" class="ghost" disabled>Confirm stills</button>
+              <button type="button" id="mt_review_lint" class="ghost">Lint beats</button>
+              <button type="button" id="mt_review" class="ghost">Match Review</button>
+              <button type="button" id="mt_packaging" class="ghost">Packaging check</button>
+              <a class="ghost btn-link" id="mt_csv" href="#">Export CSV</a>
+            </div>
             <div class="actions wrap">
               <button type="button" id="mt_estimate" class="ghost">Estimate auto-fill</button>
               <button type="button" id="mt_autofill" class="ghost" disabled>Confirm auto-fill</button>
@@ -356,11 +390,16 @@ The radio clicks. A job uptown, cash only.</textarea>
               <button type="button" id="mt_apply_polish" class="ghost" disabled>Apply polish</button>
             </div>
             <p class="cost" id="mt-cost-box">Auto-fill cost: —</p>
+            <p class="cost" id="mt-frame-cost">Beat stills: —</p>
+            <p class="cost" id="mt-review-cost">Match Review: —</p>
             <div id="mt-polish" class="hint"></div>
+            <div id="mt-hooks" class="hint"></div>
+            <div id="mt-packaging" class="hint"></div>
             <div id="mt-live" class="live-job" hidden></div>
           </aside>
         </div>
         <div id="mt-scenes" class="scene-list"></div>
+        <div id="mt-beats" class="beat-list"></div>
       </section>
 
       <section id="view-consistency" class="view">

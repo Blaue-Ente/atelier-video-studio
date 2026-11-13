@@ -117,7 +117,7 @@ Engines are optional extras. Atelier starts without them and the Montage tab sho
 | **VibeVoice** | optional | GPU package *or* `VIBEVOICE_URL` | **Research-only license, needs GPU, max ~10 min.** Unverified in this build. Prefer Kokoro for long episodes. |
 | **ElevenLabs** | no | API key (`ELEVENLABS_API_KEY` or Settings id `elevenlabs`) | Cloud. Same key pattern as video providers. |
 
-Script input is plain text or markdown. A leading `# title` is the document title, not a scene — scenes start at `s01` from `##` headings, `---` rules, or `Scene:` labels, otherwise paragraphs. A 10–12 minute episode is narrated **scene by scene** on CPU (long scenes are chunked to ~90 words) so Kokoro never has to speak the whole cut in one call. Each chunk is cached under `data/cache/tts/` by text hash, then concatenated. Word timestamps come from the engine when it provides them, otherwise from duration estimates, or **faster-whisper** alignment if you `pip install faster-whisper`. An `.srt` is written next to the WAV.
+Script input is plain text or markdown. A leading `# title` is the document title, not a scene — scenes start at `s01` from `##` headings, `---` rules, or `Scene:` labels, otherwise paragraphs. A 10–12 minute episode is narrated **scene by scene** on CPU (long scenes are chunked to ~90 words) so Kokoro never has to speak the whole cut in one call. Each chunk is cached under `data/cache/tts/` by text hash, then concatenated. Word timestamps come from **Kokoro `Result.tokens` start_ts/end_ts** (offsets accumulate across chunks). If tokens are missing, Atelier tries local **faster-whisper** (`pip install faster-whisper`), then even spreading with a warning flag. An `.srt` is written next to the WAV.
 
 A starter script with character **EJ Bailey** is at `config/samples/ej-bailey-night-shift.md`.
 
@@ -128,6 +128,25 @@ Each scene is fitted to its narration length: stills get a Ken Burns pan/zoom; c
 **Auto-fill:** empty scenes can generate a still via the Images step (character/style consistency). Optionally animate that still with a video model. The cost estimate is shown first; nothing spends until you click **Confirm auto-fill**.
 
 **AI polish** (OpenRouter text model you pick) suggests scene splits, shot/image prompts, and a YouTube title/description. It runs only when you click **AI polish**, and does not rewrite the project until **Apply polish**.
+
+### Storyboard workflow
+
+After Narrate, the unit of picture is a **beat** (one sentence or clause), not a scene. Old projects without `beats` still render with the v1.2 Ken Burns + xfade path.
+
+1. **Storyboard** — deterministic split from word timestamps (merge < 1.2 s, split > 6 s at a comma or conjunction), then an OpenRouter **Grok** text model (`x-ai/grok-4-fast` by default) fills shot type, motion, overlay, SFX, and prompt as strict JSON. Invalid JSON is retried once, then a deterministic fallback is kept. A rule engine then forbids two identical shot sizes in a row, static holds over 8 s, and phone/screen copy inside the image prompt (that copy is an overlay).
+2. **Hook Builder** — three cold-open variants (flash-forward, in medias res, contradiction), scored against the checklist in `docs/storytelling_method.md`. Apply one to prepend scene `s00-hook` with 1.5–3 s punch-in beats. The “A fictional story” disclaimer is a lower-third overlay, not spoken.
+3. **Stills** — one new image about every two beats (`reuse_of` + a different crop/motion). Estimate → confirm. Negative prompt: `text, letters, watermark, logo, extra fingers, photoreal skin`. i2v is only for hero beats (`motion=i2v` or a hero flag), also estimate → confirm. Preview never runs i2v.
+4. **Match Review** — a non-LLM linter plus optional Grok vision (`x-ai/grok-2-vision-1212`). Vision is paid: estimate first. Flags `match<3`, identity drift, and generated letters. A contact sheet PNG is written for the mute test.
+5. **Beat render** — hard cuts snapped 0.15 s before word starts, motion presets (push-in, pan, punch-in, shake…), Pillow overlays (phone / time / day / lower third) using the bundled OFL font, CC0 SFX on the word (`adelay` + amix), music bed ducked about −20 dB with a `stop` cue for silence. Loudnorm stays **−14 LUFS**.
+6. **Packaging check** — title, thumbnail concept, frame 1, and first spoken line, pass/fail.
+
+Sample: `config/samples/episode1-excerpt.md` (about 76 s). Method: [`docs/storytelling_method.md`](docs/storytelling_method.md) (also linked from the Montage help).
+
+```bash
+python -m app storyboard night-shift-12
+python -m app hook night-shift-12 --title "Apartment 3008" --thumbnail "phone on a dark nightstand"
+python -m app review night-shift-12 --lint-only
+```
 
 Preview is a low-res quick render; Final is 1080p. Progress appears in the **Queue**. Outputs are saved to the Gallery with metadata.
 
@@ -200,6 +219,9 @@ python -m app narrate --text-file ./config/samples/ej-bailey-night-shift.md --en
 python -m app render --project night-shift-12
 python -m app render --project night-shift-12 --preview
 python -m app render --project night-shift-12 --shorts
+python -m app storyboard night-shift-12
+python -m app hook night-shift-12 --title "Apartment 3008" --thumbnail "phone on a dark nightstand"
+python -m app review night-shift-12 --lint-only
 python -m app jobs
 python -m app wait JOB_ID
 python -m app cancel JOB_ID
@@ -258,7 +280,10 @@ You can also add **manual model entries** per video provider from Settings (id, 
 | `data/cache/` | Cached OpenRouter catalogues |
 | `data/cache/tts/` | Narration WAV cache (engine/voice/hash) |
 | `data/projects/` | Montage project JSON (`<name>.json`) |
-| `data/render/` | Working files for an episode (WAV, SRT, preview/final MP4) |
+| `data/render/` | Working files for an episode (WAV, SRT, preview/final MP4, contact sheet) |
+| `data/sfx/` | Runtime copies of CC0 procedural SFX (phone buzz, knock, bed) |
+| `assets/sfx/` | Bundled CC0 SFX metadata; WAVs are synthesized on first run |
+| `assets/fonts/` | OFL Atkinson Hyperlegible for overlays |
 | `data/providers/*.yaml` | Extra enabled providers |
 | `data/manual_models.json` | Manual video model entries |
 | `data/uploads/` | Copies of first/last/style frames for retries |
@@ -307,7 +332,7 @@ Tests mock HTTP, TTS, and ffmpeg. They do not call OpenRouter, Novita, NVIDIA, o
 
 **Галерия.** Всички генерирани кадри и видеа; качване на свои снимки; бутони „първи кадр / последен кадр / референс“.
 
-**Монтаж.** Таб Montage: скрипт → глас (Kokoro `am_fenrir` по подразбиране, скорост 1.0; резерва `bm_george` и Piper `en_US-bryce-medium`) → ffmpeg 16:9 1080p или Shorts 9:16. Епизод 10–12 мин се чете **по сцени** на CPU. Герой в примера: **EJ Bailey**. Auto-fill и AI polish харчат само след бутон.
+**Монтаж.** Таб Montage: скрипт → глас (Kokoro `am_fenrir` по подразбиране, скорост 1.0; резерва `bm_george` и Piper `en_US-bryce-medium`) → **storyboard по beats** → ffmpeg 16:9 1080p или Shorts 9:16. Епизод 10–12 мин се чете **по сцени** на CPU. Герой в примера: **EJ Bailey**. Auto-fill, кадри по beats, vision review и AI polish харчат само след бутон. Метод: `docs/storytelling_method.md`.
 
 ```bash
 python -m app narrate --text-file ./config/samples/ej-bailey-night-shift.md --engine kokoro --voice am_fenrir --project night-shift-12

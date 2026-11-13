@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.errors import AtelierError
@@ -518,6 +518,72 @@ def create_app(
         payload = await _json_or_empty(request)
         project = _rt(request).montage.apply_polish(name, payload.get("suggestions"))
         return {"project": project.to_dict(), "applied": True}
+
+    @app.post("/api/montage/{name}/storyboard")
+    @app.post("/api/projects/{name}/storyboard")
+    async def storyboard_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).montage.storyboard(
+            name,
+            model=payload.get("model"),
+            regenerate=bool(payload.get("regenerate", True)),
+        )
+
+    @app.get("/api/montage/{name}/storyboard.csv")
+    @app.get("/api/projects/{name}/storyboard.csv")
+    async def storyboard_csv(request: Request, name: str) -> Response:
+        body = _rt(request).montage.storyboard_csv(name)
+        return Response(content=body, media_type="text/csv")
+
+    @app.post("/api/montage/{name}/hook")
+    @app.post("/api/projects/{name}/hook")
+    async def hook_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).montage.hook_propose(
+            name,
+            title=str(payload.get("title") or name),
+            thumbnail=str(payload.get("thumbnail") or ""),
+            model=payload.get("model"),
+        )
+
+    @app.post("/api/montage/{name}/hook/apply")
+    @app.post("/api/projects/{name}/hook/apply")
+    async def hook_apply_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        project = _rt(request).montage.hook_apply(name, int(payload.get("index") or 0))
+        return {"project": project.to_dict(), "applied": True}
+
+    @app.post("/api/montage/{name}/review")
+    @app.post("/api/projects/{name}/review")
+    async def review_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).montage.review(
+            name,
+            model=payload.get("model"),
+            confirm=bool(payload.get("confirm")),
+            lint_only=bool(payload.get("lint_only")),
+        )
+
+    @app.post("/api/montage/{name}/frames/estimate")
+    @app.post("/api/projects/{name}/frames/estimate")
+    async def frames_estimate(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).montage.estimate_beat_frames(name, animate=bool(payload.get("animate")))
+
+    @app.post("/api/montage/{name}/frames")
+    @app.post("/api/projects/{name}/frames")
+    async def frames_generate(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).montage.generate_beat_frames(
+            name,
+            confirm=bool(payload.get("confirm")),
+            animate=bool(payload.get("animate")),
+        )
+
+    @app.get("/api/montage/{name}/packaging")
+    @app.get("/api/projects/{name}/packaging")
+    async def packaging_project(request: Request, name: str) -> dict[str, Any]:
+        return _rt(request).montage.packaging(name)
 
     @app.get("/")
     async def index() -> FileResponse:

@@ -10,7 +10,7 @@ const state = {
   settings: null,
   files: { first_frame: null, last_frame: null, style_refs: [], img_refs: [] },
   pendingFrame: { first: null, last: null },
-  montage: { engines: [], projects: [], estimate: null, polish: null, defaults: { engine: "kokoro", voice: "am_fenrir", speed: 1.0 } },
+  montage: { engines: [], projects: [], estimate: null, polish: null, frames: null, hooks: [], hookIndex: 0, project: null, defaults: { engine: "kokoro", voice: "am_fenrir", speed: 1.0 } },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -788,20 +788,57 @@ async function addManualModel(ev) {
   alert("Manual model saved.");
 }
 
+function sceneIdFromBeat(id) {
+  return String(id || "").replace(/b\d+$/, "");
+}
+
+function collectBeats() {
+  return [...document.querySelectorAll(".beat-row")].map((row) => {
+    const prev = (state.montage.project?.scenes || [])
+      .flatMap((s) => s.beats || [])
+      .find((b) => b.id === row.dataset.id) || {};
+    return {
+      ...prev,
+      id: row.dataset.id,
+      text: row.querySelector(".beat-text").value,
+      key_visual: row.querySelector(".beat-visual").value,
+      shot_type: row.querySelector(".beat-shot").value,
+      motion: row.querySelector(".beat-motion").value,
+      overlay: row.querySelector(".beat-overlay").value
+        ? { ...(prev.overlay || { kind: "phone_msg" }), text: row.querySelector(".beat-overlay").value }
+        : prev.overlay || null,
+    };
+  });
+}
+
 function montagePayload() {
-  const scenes = [...document.querySelectorAll(".scene-card")].map((card) => ({
-    id: card.dataset.id,
-    title: card.querySelector(".scene-title").value,
-    text: card.querySelector(".scene-text").value,
-    shot_prompt: card.querySelector(".scene-prompt").value,
-    asset_ids: [...card.querySelector(".scene-asset").selectedOptions]
-      .map((opt) => opt.value)
-      .filter(Boolean),
-  }));
+  const collected = collectBeats();
+  const prevScenes = state.montage.project?.scenes || [];
+  const scenes = [...document.querySelectorAll(".scene-card")].map((card) => {
+    const old = prevScenes.find((s) => s.id === card.dataset.id) || {};
+    const beats = collected.filter((b) => sceneIdFromBeat(b.id) === card.dataset.id);
+    return {
+      id: card.dataset.id,
+      title: card.querySelector(".scene-title").value,
+      text: card.querySelector(".scene-text").value,
+      shot_prompt: card.querySelector(".scene-prompt").value,
+      asset_ids: [...card.querySelector(".scene-asset").selectedOptions]
+        .map((opt) => opt.value)
+        .filter(Boolean),
+      duration: old.duration,
+      timestamps: old.timestamps,
+      narration_path: old.narration_path,
+      beats: beats.length ? beats : (old.beats || []),
+    };
+  });
+  const extra = { ...(state.montage.project?.extra || {}) };
+  extra.youtube_title = $("mt_yt_title").value || extra.youtube_title;
+  extra.thumbnail = $("mt_thumbnail").value || extra.thumbnail;
   return {
     name: $("mt_name").value.trim() || "untitled",
     script: $("mt_script").value,
     scenes,
+    extra,
     engine: $("mt_engine").value || (state.montage.defaults && state.montage.defaults.engine) || "kokoro",
     voice: $("mt_voice").value || (state.montage.defaults && state.montage.defaults.voice) || "am_fenrir",
     aspect: "16:9",
@@ -820,11 +857,14 @@ function montagePayload() {
     video_provider: $("provider").value || "openrouter",
     video_model: $("mt_video_model").value || null,
     polish_model: $("mt_polish_model").value || null,
+    storyboard_model: $("mt_storyboard_model").value || null,
+    vision_model: $("mt_vision_model").value || null,
   };
 }
 
 function applyProject(project) {
   if (!project) return;
+  state.montage.project = project;
   $("mt_name").value = project.name || "";
   $("mt_script").value = project.script || "";
   $("mt_engine").value = project.engine || $("mt_engine").value;
@@ -842,7 +882,14 @@ function applyProject(project) {
   $("mt_image_model").value = project.image_model || "";
   $("mt_video_model").value = project.video_model || "";
   $("mt_polish_model").value = project.polish_model || "";
+  $("mt_storyboard_model").value = project.storyboard_model || $("mt_storyboard_model").value;
+  $("mt_vision_model").value = project.vision_model || $("mt_vision_model").value;
+  $("mt_yt_title").value = (project.extra && project.extra.youtube_title) || $("mt_yt_title").value;
+  $("mt_thumbnail").value = (project.extra && project.extra.thumbnail) || $("mt_thumbnail").value;
   renderScenes(project.scenes || []);
+  renderBeats((project.scenes || []).flatMap((s) => s.beats || []));
+  const csv = $("mt_csv");
+  if (csv && project.name) csv.href = `/api/montage/${encodeURIComponent(project.name)}/storyboard.csv`;
 }
 
 function renderScenes(scenes) {
@@ -878,6 +925,38 @@ function renderScenes(scenes) {
     `;
     box.appendChild(card);
   }
+}
+
+function renderBeats(beats) {
+  const box = $("mt-beats");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!beats.length) {
+    box.innerHTML = `<div class="empty">Run Storyboard after Narrate to get one shot per sentence, timed to Kokoro words.</div>`;
+    return;
+  }
+  const table = document.createElement("table");
+  table.className = "beat-table";
+  table.innerHTML = `<thead><tr><th>id</th><th>t</th><th>line</th><th>key visual</th><th>shot</th><th>motion</th><th>overlay</th></tr></thead>`;
+  const body = document.createElement("tbody");
+  for (const beat of beats) {
+    const tr = document.createElement("tr");
+    tr.className = "beat-row" + ((beat.flags || []).length ? " is-flag" : "");
+    tr.dataset.id = beat.id;
+    const overlay = (beat.overlay && beat.overlay.text) || "";
+    tr.innerHTML = `
+      <td>${escapeHtml(beat.id)}</td>
+      <td>${Number(beat.start).toFixed(1)}–${Number(beat.end).toFixed(1)}</td>
+      <td><textarea class="beat-text" rows="2">${escapeHtml(beat.text || "")}</textarea></td>
+      <td><input class="beat-visual" type="text" value="${escapeHtml(beat.key_visual || "")}" /></td>
+      <td><input class="beat-shot" type="text" value="${escapeHtml(beat.shot_type || "")}" /></td>
+      <td><input class="beat-motion" type="text" value="${escapeHtml(beat.motion || "")}" /></td>
+      <td><input class="beat-overlay" type="text" value="${escapeHtml(overlay)}" /></td>
+    `;
+    body.appendChild(tr);
+  }
+  table.appendChild(body);
+  box.appendChild(table);
 }
 
 function fillEngines(engines) {
@@ -1136,6 +1215,114 @@ async function applyPolish() {
   $("mt_apply_polish").disabled = true;
 }
 
+async function runStoryboard() {
+  const project = await saveMontage();
+  const data = await api(`/api/montage/${encodeURIComponent(project.name)}/storyboard`, {
+    method: "POST",
+    body: JSON.stringify({ model: $("mt_storyboard_model").value || null, regenerate: true }),
+  });
+  applyProject(data.project);
+  $("mt-ok").hidden = false;
+  $("mt-ok").textContent = `${(data.beats || []).length} beats (${data.meta && data.meta.source})`;
+}
+
+async function runHook() {
+  const project = await saveMontage();
+  const data = await api(`/api/montage/${encodeURIComponent(project.name)}/hook`, {
+    method: "POST",
+    body: JSON.stringify({
+      title: $("mt_yt_title").value || project.name,
+      thumbnail: $("mt_thumbnail").value || "",
+      model: $("mt_storyboard_model").value || null,
+    }),
+  });
+  state.montage.hooks = data.variants || [];
+  $("mt_apply_hook").disabled = !state.montage.hooks.length;
+  $("mt-hooks").innerHTML = (state.montage.hooks || []).map((v, i) =>
+    `<article class="hook-card"><label class="check"><input type="radio" name="hook-pick" value="${i}" ${i === 0 ? "checked" : ""}/> <strong>${escapeHtml(v.kind)}</strong> score ${v.score}/${v.max} · ${v.seconds}s</label><p>${escapeHtml(v.text || "")}</p><p class="hint">${escapeHtml(v.pivot || "")}</p></article>`
+  ).join("");
+}
+
+async function applyHook() {
+  const name = $("mt_name").value.trim();
+  const picked = document.querySelector("input[name=hook-pick]:checked");
+  const index = picked ? Number(picked.value) : 0;
+  const data = await api(`/api/montage/${encodeURIComponent(name)}/hook/apply`, {
+    method: "POST",
+    body: JSON.stringify({ index }),
+  });
+  applyProject(data.project);
+  $("mt-ok").hidden = false;
+  $("mt-ok").textContent = `Hook variant ${index} prepended as s00-hook.`;
+}
+
+async function estimateFrames() {
+  const project = await saveMontage();
+  const data = await api(`/api/montage/${encodeURIComponent(project.name)}/frames/estimate`, {
+    method: "POST",
+    body: JSON.stringify({ animate: $("mt_animate").checked }),
+  });
+  state.montage.frames = data;
+  $("mt_frames").disabled = false;
+  const est = data.estimate || {};
+  $("mt-frame-cost").textContent = est.known
+    ? `Beat stills: $${est.amount_usd} for ${data.needed} unique image(s). Confirm to spend.`
+    : `Beat stills: unknown SKU (${data.needed} stills). Confirm still required.`;
+}
+
+async function confirmFrames() {
+  if (!state.montage.frames) {
+    await estimateFrames();
+  }
+  const name = $("mt_name").value.trim();
+  const data = await api(`/api/montage/${encodeURIComponent(name)}/frames`, {
+    method: "POST",
+    body: JSON.stringify({ confirm: true, animate: $("mt_animate").checked }),
+  });
+  applyProject(data.project);
+  $("mt-ok").hidden = false;
+  $("mt-ok").textContent = `Filled ${(data.filled || []).length} beat still(s).`;
+}
+
+async function runLint() {
+  const project = await saveMontage();
+  const data = await api(`/api/montage/${encodeURIComponent(project.name)}/review`, {
+    method: "POST",
+    body: JSON.stringify({ lint_only: true }),
+  });
+  const flags = (data.lint && data.lint.flags) || [];
+  $("mt-review-cost").textContent = flags.length ? `${flags.length} lint flag(s)` : "Lint pass";
+}
+
+async function runReview() {
+  const project = await saveMontage();
+  const preview = await api(`/api/montage/${encodeURIComponent(project.name)}/review`, {
+    method: "POST",
+    body: JSON.stringify({ model: $("mt_vision_model").value || null, confirm: false }),
+  });
+  const est = preview.estimate || {};
+  $("mt-review-cost").textContent = est.known
+    ? `Match Review: $${est.amount_usd}. Confirm in the next click.`
+    : "Match Review estimate unknown.";
+  if (!window.confirm("Run paid vision Match Review? " + (est.known ? `About $${est.amount_usd}.` : "Cost unknown."))) {
+    return;
+  }
+  const data = await api(`/api/montage/${encodeURIComponent(project.name)}/review`, {
+    method: "POST",
+    body: JSON.stringify({ model: $("mt_vision_model").value || null, confirm: true }),
+  });
+  applyProject(data.project);
+  $("mt-ok").hidden = false;
+  $("mt-ok").textContent = `${(data.reviews || []).length} beat(s) scored.`;
+}
+
+async function runPackaging() {
+  const project = await saveMontage();
+  const data = await api(`/api/montage/${encodeURIComponent(project.name)}/packaging`);
+  const rows = (data.checks || []).map((c) => `${c.ok ? "pass" : "fail"} — ${c.label}`).join("<br>");
+  $("mt-packaging").innerHTML = `<strong>${data.pass ? "Packaging pass" : "Packaging flags"}</strong><p>${rows}</p><p>Title: ${escapeHtml(data.title || "")}<br>First line: ${escapeHtml(data.first_line || "")}</p>`;
+}
+
 function wireMontage() {
   $("mt_engine").addEventListener("change", () => { fillVoices(); describeEngine(); });
   $("mt_save").addEventListener("click", () => saveMontage().catch(showMontageError));
@@ -1149,6 +1336,14 @@ function wireMontage() {
   $("mt_autofill").addEventListener("click", () => confirmAutofill().catch(showMontageError));
   $("mt_polish").addEventListener("click", () => runPolish().catch(showMontageError));
   $("mt_apply_polish").addEventListener("click", () => applyPolish().catch(showMontageError));
+  $("mt_storyboard").addEventListener("click", () => runStoryboard().catch(showMontageError));
+  $("mt_hook").addEventListener("click", () => runHook().catch(showMontageError));
+  $("mt_apply_hook").addEventListener("click", () => applyHook().catch(showMontageError));
+  $("mt_frames_est").addEventListener("click", () => estimateFrames().catch(showMontageError));
+  $("mt_frames").addEventListener("click", () => confirmFrames().catch(showMontageError));
+  $("mt_review_lint").addEventListener("click", () => runLint().catch(showMontageError));
+  $("mt_review").addEventListener("click", () => runReview().catch(showMontageError));
+  $("mt_packaging").addEventListener("click", () => runPackaging().catch(showMontageError));
 }
 
 function showMontageError(err) {

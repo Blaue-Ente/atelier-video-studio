@@ -7,7 +7,8 @@ from typing import Any
 from app.tts.base import TTSResult, WordTimestamp
 from app.tts.common import engine_public_info
 from app.tts.defaults import DEFAULT_SPEED, DEFAULT_VOICE, KOKORO_FALLBACK_VOICE
-from app.tts.timestamps import estimate_word_times, timestamps_from_alignment
+from app.tts.kokoro_tokens import timestamps_from_kokoro_results
+from app.tts.timestamps import align_with_whisper, estimate_word_times, timestamps_from_alignment
 from app.wavutil import write_float_wav, wav_duration
 
 _PIPELINES: dict[str, Any] = {}
@@ -120,7 +121,11 @@ class KokoroEngine:
             generator = pipeline(text, voice=voice, speed=DEFAULT_SPEED)
         except TypeError:
             generator = pipeline(text, voice=voice)
-        for _gs, _ps, audio in generator:
+        results = list(generator)
+        for item in results:
+            audio = _audio_from_item(item)
+            if audio is None:
+                continue
             chunks.append(audio)
             rate = int(getattr(audio, "samplerate", None) or getattr(pipeline, "sample_rate", rate) or 24000)
         if not chunks:
@@ -129,13 +134,26 @@ class KokoroEngine:
         dest.parent.mkdir(parents=True, exist_ok=True)
         write_float_wav(dest, samples, rate=rate)
         duration = wav_duration(dest)
-        stamps = _maybe_stamps(chunks, text, duration)
-        return TTSResult(
-            path=dest,
-            duration=duration,
-            timestamps=stamps,
-            extra={"engine": self.id, "voice": voice, "speed": DEFAULT_SPEED, "language": "en"},
-        )
+        stamps = timestamps_from_kokoro_results(results, sample_rate=rate)
+        timing = "kokoro_tokens"
+        if not stamps:
+            whisper = align_with_whisper(dest, text)
+            if whisper:
+                stamps = whisper
+                timing = "whisper"
+            else:
+                stamps = _maybe_stamps(chunks, text, duration)
+                timing = "estimate"
+        extra = {
+            "engine": self.id,
+            "voice": voice,
+            "speed": DEFAULT_SPEED,
+            "language": "en",
+            "timing_source": timing,
+        }
+        if timing == "estimate":
+            extra["timing_warning"] = "Kokoro tokens missing; word times are evenly spread."
+        return TTSResult(path=dest, duration=duration, timestamps=stamps, extra=extra)
 
 
 def _concat_audio(chunks: list):
@@ -149,6 +167,14 @@ def _concat_audio(chunks: list):
         for chunk in chunks:
             out.extend(float(x) for x in list(chunk))
         return out
+
+
+def _audio_from_item(item) -> Any:
+    if hasattr(item, "audio") and getattr(item, "audio") is not None:
+        return item.audio
+    if isinstance(item, (tuple, list)) and len(item) >= 3:
+        return item[2]
+    return None
 
 
 def _maybe_stamps(chunks: list, text: str, duration: float) -> list[WordTimestamp]:

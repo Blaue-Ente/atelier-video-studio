@@ -1,0 +1,7 @@
+{
+  "license": "CC0-1.0",
+  "spdx": "CC0-1.0",
+  "author": "Atelier (procedural)",
+  "note": "WAV files are synthesized on first run (tones and noise). No third-party samples.",
+  "files": ["phone_buzz", "knock", "power_down", "whoosh", "bed_tension_low"]
+}

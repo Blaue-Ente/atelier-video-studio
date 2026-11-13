@@ -5,19 +5,32 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from app.beats import flatten_beats
 from app.db import Database, dump_params, utcnow
 from app.errors import ValidationFailed
 from app.ffmpeg_util import Ffmpeg, GRADE_PRESETS
 from app.gallery import Gallery
+from app.hook import apply_hook, propose_hooks
 from app.image_service import ImageService
+from app.llm import DEFAULT_STORYBOARD_MODEL, DEFAULT_VISION_MODEL, JsonLLM
 from app.narration import NarrationService
+from app.packaging import packaging_check
 from app.paths import Paths
 from app.polish import PolishHelper
 from app.projects import MontageProject, ProjectStore, SceneState, slugify
 from app.render import Renderer
+from app.review import contact_sheet, review_project
 from app.schemas import CostEstimate, JobRecord
 from app.scriptsplit import split_script
 from app.service import JobService
+from app.storyboard import (
+    NEGATIVE_STILL,
+    apply_reuse_assets,
+    beats_to_csv,
+    beats_to_markdown,
+    build_storyboard,
+    unique_image_beats,
+)
 from app.tts.defaults import tts_defaults_public
 from app.tts.registry import TTSRegistry
 
@@ -33,6 +46,7 @@ class MontageService:
         jobs: JobService,
         images: ImageService,
         polish: PolishHelper,
+        llm: JsonLLM | None = None,
     ) -> None:
         self.paths = paths
         self.db = db
@@ -42,6 +56,7 @@ class MontageService:
         self.jobs = jobs
         self.images = images
         self.polish = polish
+        self.llm = llm or JsonLLM(polish.secrets)
         self.store = ProjectStore(paths)
         self.narration = NarrationService(paths, tts)
         self.renderer = Renderer(paths, ffmpeg, gallery)
@@ -53,6 +68,11 @@ class MontageService:
             "tts_defaults": tts_defaults_public(),
             "grades": list(GRADE_PRESETS),
             "aspects": ["16:9", "9:16"],
+            "storyboard": {
+                "default_model": DEFAULT_STORYBOARD_MODEL,
+                "vision_model": DEFAULT_VISION_MODEL,
+                "negative_prompt": NEGATIVE_STILL,
+            },
             "target": {
                 "youtube": {"aspect": "16:9", "resolution": "1080p", "minutes": "10-12"},
                 "shorts": {"aspect": "9:16", "resolution": "1080x1920"},
@@ -76,7 +96,18 @@ class MontageService:
                 "No scenes found. A # title is not a scene — use ## headings, Scene: labels, "
                 "or paragraphs. The grey placeholder text is not the script; type or keep the sample."
             )
-        payload = {"name": slug, "script": script, "scenes": [s.to_dict() for s in scenes]}
+        hook = []
+        current_extra = {}
+        if self.store.path_for(slug).is_file():
+            current = self.store.load(slug)
+            hook = [s.to_dict() for s in current.scenes if s.id == "s00-hook"]
+            current_extra = dict(current.extra or {})
+        payload = {
+            "name": slug,
+            "script": script,
+            "scenes": hook + [s.to_dict() for s in scenes],
+            "extra": current_extra,
+        }
         if self.store.path_for(slug).is_file():
             current = self.store.load(slug).to_dict()
             current.update(payload)
@@ -240,6 +271,179 @@ class MontageService:
             filled.append({"scene_id": scene.id, "asset_ids": scene.asset_ids})
         self.store.save(project)
         return {"project": project.to_dict(), "filled": filled, "spent_usd": spent, "estimate": preview["estimate"]}
+
+    async def storyboard(self, name: str, *, model: str | None = None, regenerate: bool = False) -> dict[str, Any]:
+        project = self.store.load(name)
+        project, meta = await build_storyboard(project, self.llm, model=model, regenerate=regenerate)
+        self.store.save(project)
+        beats = flatten_beats(project.scenes)
+        return {
+            "project": project.to_dict(),
+            "meta": meta,
+            "beats": [b.to_dict() for b in beats],
+            "markdown": beats_to_markdown(beats),
+        }
+
+    def storyboard_csv(self, name: str) -> str:
+        project = self.store.load(name)
+        return beats_to_csv(flatten_beats(project.scenes))
+
+    async def hook_propose(self, name: str, *, title: str, thumbnail: str, model: str | None = None) -> dict[str, Any]:
+        project = self.store.load(name)
+        result = await propose_hooks(project, self.llm, title=title, thumbnail=thumbnail, model=model)
+        self.store.save(project)
+        return {**result, "project": project.to_dict()}
+
+    def hook_apply(self, name: str, index: int = 0) -> MontageProject:
+        project = self.store.load(name)
+        try:
+            project = apply_hook(project, index)
+        except ValueError as exc:
+            raise ValidationFailed(str(exc)) from exc
+        return self.store.save(project)
+
+    async def estimate_beat_frames(self, name: str, *, animate: bool = False) -> dict[str, Any]:
+        project = self.store.load(name)
+        beats = unique_image_beats(flatten_beats(project.scenes))
+        needed = [b for b in beats if not b.asset_id]
+        if not needed:
+            return {
+                "needed": 0,
+                "estimate": CostEstimate(known=True, amount_usd=0.0, reason="All unique beats already have stills.").to_dict(),
+                "beats": [],
+                "confirm_required": True,
+                "note": "Stills are not generated until you confirm.",
+            }
+        if not project.image_model:
+            raise ValidationFailed("Pick an image model before generating beat stills.")
+        components = []
+        total = 0.0
+        known = True
+        for beat in needed:
+            payload = self._beat_image_payload(project, beat)
+            _req, _model, cost = await self.images.prepare(payload)
+            amount = cost.amount_usd if cost.known and cost.amount_usd is not None else None
+            if amount is None:
+                known = False
+            else:
+                total += amount
+            item: dict[str, Any] = {"beat_id": beat.id, "kind": "image", "prompt": payload["prompt"], "estimate": cost.to_dict()}
+            if animate or beat.motion == "i2v" or "hero" in (beat.flags or []):
+                if not project.video_model:
+                    raise ValidationFailed("Pick a video model to animate hero beats.")
+                duration = int(max(4, min(8, round(beat.duration or 5))))
+                video_payload = {
+                    "provider": project.video_provider,
+                    "model": project.video_model,
+                    "prompt": beat.prompt or beat.text,
+                    "duration": duration,
+                    "aspect_ratio": project.aspect or "16:9",
+                    "character_id": project.character_id if beat.subject else None,
+                    "style_id": project.style_id,
+                }
+                _vreq, _vmodel, vcost = await self.jobs.prepare_request(video_payload)
+                item["animate"] = {"duration": duration, "estimate": vcost.to_dict()}
+                if vcost.known and vcost.amount_usd is not None:
+                    total += vcost.amount_usd
+                else:
+                    known = False
+            components.append(item)
+        estimate = CostEstimate(
+            known=known,
+            amount_usd=round(total, 4) if known else None,
+            reason=None if known else "One or more models have unknown SKUs.",
+            components=components,
+        )
+        return {
+            "needed": len(needed),
+            "estimate": estimate.to_dict(),
+            "beats": components,
+            "confirm_required": True,
+            "note": "Cheap stills first. Confirm before any paid image or i2v call.",
+        }
+
+    async def generate_beat_frames(self, name: str, *, confirm: bool = False, animate: bool = False) -> dict[str, Any]:
+        preview = await self.estimate_beat_frames(name, animate=animate)
+        if not confirm:
+            raise ValidationFailed(
+                "Beat stills can spend money. Review the estimate and call again with confirm=true.",
+                supported={"estimate": preview},
+            )
+        project = self.store.load(name)
+        beats = flatten_beats(project.scenes)
+        filled = []
+        spent = 0.0
+        for beat in unique_image_beats(beats):
+            if beat.asset_id:
+                continue
+            image = await self.images.generate(self._beat_image_payload(project, beat))
+            assets = image.get("assets") or []
+            if assets:
+                beat.asset_id = assets[0]["id"]
+            spent += float(image.get("actual_cost") or 0)
+            hero = animate or beat.motion == "i2v" or "hero" in (beat.flags or [])
+            if hero and project.video_model and assets:
+                duration = int(max(4, min(8, round(beat.duration or 5))))
+                job = await self.jobs.submit(
+                    {
+                        "provider": project.video_provider,
+                        "model": project.video_model,
+                        "prompt": beat.prompt or beat.text,
+                        "duration": duration,
+                        "aspect_ratio": project.aspect or "16:9",
+                        "character_id": project.character_id if beat.subject else None,
+                        "style_id": project.style_id,
+                        "first_frame_asset_id": assets[0]["id"],
+                    }
+                )
+                extra = dict(project.extra or {})
+                animate_jobs = dict(extra.get("animate_jobs") or {})
+                animate_jobs[beat.id] = job.id
+                extra["animate_jobs"] = animate_jobs
+                project.extra = extra
+            filled.append({"beat_id": beat.id, "asset_id": beat.asset_id})
+        apply_reuse_assets(beats)
+        self.store.save(project)
+        return {"project": project.to_dict(), "filled": filled, "spent_usd": spent, "estimate": preview["estimate"]}
+
+    def _beat_image_payload(self, project: MontageProject, beat) -> dict[str, Any]:
+        refs = []
+        bible = (project.extra or {}).get("bible") or {}
+        loc = (bible.get("locations") or {}).get(beat.location_id or "")
+        if isinstance(loc, dict) and loc.get("asset_id"):
+            refs.append(loc["asset_id"])
+        return {
+            "provider": project.image_provider,
+            "model": project.image_model,
+            "prompt": beat.prompt or beat.text,
+            "negative_prompt": NEGATIVE_STILL,
+            "n": 1,
+            "aspect_ratio": project.aspect or "16:9",
+            "character_id": project.character_id if beat.subject else None,
+            "style_id": project.style_id,
+            "reference_asset_ids": refs,
+        }
+
+    async def review(self, name: str, *, model: str | None = None, confirm: bool = False, lint_only: bool = False) -> dict[str, Any]:
+        project = self.store.load(name)
+        result = await review_project(
+            project, self.llm, self.gallery, model=model, confirm=confirm, lint_only=lint_only
+        )
+        sheet = None
+        if not lint_only:
+            dest = self.paths.render_dir / project.name / "contact-sheet.png"
+            path = contact_sheet(project, self.gallery, dest)
+            if path:
+                sheet = str(path)
+                extra = dict(project.extra or {})
+                extra["contact_sheet"] = sheet
+                project.extra = extra
+        self.store.save(project)
+        return {**result, "contact_sheet": sheet, "project": project.to_dict()}
+
+    def packaging(self, name: str) -> dict[str, Any]:
+        project = self.store.load(name)
+        return packaging_check(project)
 
     def render(
         self,
