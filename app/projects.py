@@ -156,8 +156,13 @@ class ProjectStore:
             current = self.load(name).to_dict()
             current.update({k: v for k, v in payload.items() if v is not None})
             current["name"] = name
-            if "scenes" in payload and payload["scenes"] is not None:
-                current["scenes"] = payload["scenes"]
+            scenes_in = payload.get("scenes")
+            if payload.get("script") and not scenes_in:
+                current["scenes"] = [
+                    SceneState.from_script(s).to_dict() for s in split_script(str(payload["script"]))
+                ]
+            elif scenes_in is not None:
+                current["scenes"] = scenes_in
             project = MontageProject.from_dict(current)
         else:
             payload = dict(payload)

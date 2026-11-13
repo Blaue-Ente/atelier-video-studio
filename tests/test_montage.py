@@ -55,7 +55,11 @@ def test_tts_not_installed_on_default_client(client, monkeypatch):
     page = client.get("/")
     assert "EJ Bailey" in page.text
     assert "Jonas" not in page.text
+    assert "## Alley" in page.text
     assert "am_fenrir" in client.get("/static/app.js").text
+    js = client.get("/static/app.js").text
+    assert "ensureMontageScript" in js
+    assert "SAMPLE_SCRIPT" in js
 
 
 @pytest.mark.asyncio
@@ -147,6 +151,46 @@ def test_split_api(montage_client):
     res = montage_client.post("/api/script/split", json={"text": SCRIPT})
     assert res.status_code == 200
     assert len(res.json()["scenes"]) == 2
+
+
+def test_save_with_empty_scene_list_splits_script(montage_client):
+    created = montage_client.post(
+        "/api/projects",
+        json={"name": "from-ui", "script": SCRIPT, "scenes": []},
+    )
+    assert created.status_code == 200
+    scenes = created.json()["project"]["scenes"]
+    assert len(scenes) == 2
+    assert scenes[0]["id"] == "s01"
+    assert scenes[0]["title"] == "Alley"
+
+    again = montage_client.post(
+        "/api/projects",
+        json={"name": "from-ui", "script": SCRIPT, "scenes": []},
+    )
+    assert len(again.json()["project"]["scenes"]) == 2
+
+
+def test_split_empty_script_returns_error(montage_client):
+    montage_client.post("/api/projects", json={"name": "blank-ep", "script": ""})
+    res = montage_client.post("/api/projects/blank-ep/split", json={"script": ""})
+    assert res.status_code == 400
+    assert "no scenes" in res.json()["error"]["message"].lower()
+
+
+def test_split_sample_markdown_starts_at_s01(montage_client):
+    sample = (Path(__file__).resolve().parents[1] / "config/samples/ej-bailey-night-shift.md").read_text(
+        encoding="utf-8"
+    )
+    res = montage_client.post("/api/script/split", json={"text": sample})
+    assert res.status_code == 200
+    scenes = res.json()["scenes"]
+    assert scenes[0]["id"] == "s01"
+    assert scenes[0]["title"] == "Alley"
+    split = montage_client.post("/api/projects/night-shift-demo/split", json={"script": sample})
+    assert split.status_code == 200
+    project = split.json()["project"]
+    assert [s["id"] for s in project["scenes"]] == ["s01", "s02"]
 
 
 def test_still_without_asset_renders_title_card(montage_runtime, fake_ffmpeg):

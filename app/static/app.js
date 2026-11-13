@@ -1019,14 +1019,38 @@ async function saveMontage() {
   return project.project;
 }
 
+const SAMPLE_SCRIPT = `# Night Shift — episode 12
+
+Character: EJ Bailey
+
+## Alley
+Rain needles the brick. EJ Bailey waits under the awning.
+
+## Dispatch
+The radio clicks. A job uptown, cash only.`;
+
+function ensureMontageScript() {
+  if ($("mt_script").value.trim()) return $("mt_script").value;
+  $("mt_script").value = SAMPLE_SCRIPT;
+  if (!$("mt_name").value.trim()) $("mt_name").value = "night-shift-12";
+  return SAMPLE_SCRIPT;
+}
+
 async function splitMontage() {
-  const name = $("mt_name").value.trim() || "untitled";
-  await saveMontage();
-  const data = await api(`/api/projects/${encodeURIComponent(name)}/split`, {
+  ensureMontageScript();
+  const saved = await saveMontage();
+  const data = await api(`/api/projects/${encodeURIComponent(saved.name)}/split`, {
     method: "POST",
     body: JSON.stringify({ script: $("mt_script").value }),
   });
   applyProject(data.project);
+  const count = (data.project.scenes || []).length;
+  if (!count) {
+    throw new Error("No scenes found. Use ## headings, Scene: labels, or paragraphs — a # title is not a scene.");
+  }
+  $("mt-ok").hidden = false;
+  $("mt-ok").textContent = `${count} scene(s) ready.`;
+  setTimeout(() => { $("mt-ok").hidden = true; }, 2500);
 }
 
 async function loadSavedProject() {
@@ -1038,6 +1062,10 @@ async function loadSavedProject() {
 
 async function enqueueMontage(path, body) {
   $("mt-error").hidden = true;
+  ensureMontageScript();
+  if (!document.querySelector(".scene-card")) {
+    await splitMontage();
+  }
   const project = await saveMontage();
   const data = await api(`/api/projects/${encodeURIComponent(project.name)}${path}`, {
     method: "POST",

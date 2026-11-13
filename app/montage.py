@@ -71,6 +71,11 @@ class MontageService:
     def split_into_project(self, name: str, script: str) -> MontageProject:
         slug = slugify(name)
         scenes = [SceneState.from_script(s) for s in split_script(script)]
+        if not scenes:
+            raise ValidationFailed(
+                "No scenes found. A # title is not a scene — use ## headings, Scene: labels, "
+                "or paragraphs. The grey placeholder text is not the script; type or keep the sample."
+            )
         payload = {"name": slug, "script": script, "scenes": [s.to_dict() for s in scenes]}
         if self.store.path_for(slug).is_file():
             current = self.store.load(slug).to_dict()
