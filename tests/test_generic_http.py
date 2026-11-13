@@ -101,3 +101,87 @@ async def test_nvidia_template_uses_seconds_and_size(tmp_path, monkeypatch):
     assert submitted.status == "pending"
     polled = await provider.poll(remote_id="vid_1", polling_url=None)
     assert polled.status == "completed"
+
+
+def _h3_spec() -> dict:
+    raw = Path("config/providers/novita.yaml").read_text(encoding="utf-8")
+    return yaml.safe_load(raw)
+
+
+@pytest.mark.asyncio
+async def test_novita_h3_submit_poll_download(tmp_path, monkeypatch):
+    monkeypatch.setenv("ATELIER_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ATELIER_OUTPUT_DIR", str(tmp_path / "out"))
+    monkeypatch.setenv("NOVITA_API_KEY", "novita-test-key")
+    rt = build_runtime(skip_disk_providers=True, include_openrouter=False, load_env=False)
+    rt.secrets.set("novita", "novita-test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "POST" and path.endswith("/v2/video_generation"):
+            assert request.headers.get("Authorization") == "Bearer novita-test-key"
+            body = json.loads(request.content)
+            assert body["model"] == "MiniMax-H3-Max"
+            assert body["content"][0]["text"] == "a red apple on a table"
+            assert body["resolution"] == "480P"
+            assert body["duration"] == 5
+            assert body["ratio"] == "16:9"
+            return httpx.Response(200, json={"task_id": "427916141998479"})
+        if request.method == "GET" and path.endswith("/query/video_generation/427916141998479"):
+            return httpx.Response(
+                200,
+                json={
+                    "task": {
+                        "id": "427916141998479",
+                        "status": "succeeded",
+                        "content": {"url": "https://cdn.example/h3.mp4"},
+                        "resolution": "480P",
+                        "duration": 5,
+                        "usage": {"output_seconds": 5, "input_seconds": 0},
+                    }
+                },
+            )
+        if request.method == "GET" and "cdn.example" in str(request.url):
+            assert "Authorization" not in request.headers
+            return httpx.Response(200, content=b"h3-bytes")
+        return httpx.Response(500, json={"error": "unexpected"})
+
+    provider = GenericHttpProvider(
+        _h3_spec(),
+        rt.secrets,
+        rt.paths.cache_dir,
+        transport=httpx.MockTransport(handler),
+    )
+    models = await provider.list_models()
+    assert [m.id for m in models] == ["MiniMax-H3-Max", "MiniMax-H3"]
+    submitted = await provider.submit(
+        GenerateRequest(
+            provider="novita",
+            model="MiniMax-H3-Max",
+            prompt="a red apple on a table",
+            duration=5,
+            resolution="480P",
+            aspect_ratio="16:9",
+        )
+    )
+    assert submitted.remote_id == "427916141998479"
+    polled = await provider.poll(remote_id="427916141998479", polling_url=None)
+    assert polled.status == "completed"
+    assert polled.unsigned_urls[0].endswith("/h3.mp4")
+    dest = tmp_path / "clip.mp4"
+    await provider.download(
+        remote_id="427916141998479",
+        polling_url=None,
+        dest=dest,
+        urls=polled.unsigned_urls,
+    )
+    assert dest.read_bytes() == b"h3-bytes"
+
+
+def test_bundled_novita_is_verified_h3():
+    spec = yaml.safe_load(Path("config/providers/novita.yaml").read_text(encoding="utf-8"))
+    assert spec["unverified"] is False
+    assert spec["id"] == "novita"
+    assert spec["download"]["send_auth"] is False
+    retired = Path("config/providers/novita.example.yaml").read_text(encoding="utf-8")
+    assert "RETIRED" in retired

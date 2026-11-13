@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.errors import AtelierError
 from app.folder import open_folder
+from app.images import sniff_image_mime
 from app.providers.registry import delete_manual_model, save_manual_model
 from app.runtime import Runtime, build_runtime
 from app.schemas import VideoModel
@@ -23,6 +24,7 @@ def create_app(
     *,
     start_worker: bool = True,
     extra_providers=None,
+    extra_image_providers=None,
     skip_disk_providers: bool = False,
     include_openrouter: bool = True,
 ) -> FastAPI:
@@ -34,6 +36,7 @@ def create_app(
         if rt is None:
             rt = build_runtime(
                 extra_providers=extra_providers,
+                extra_image_providers=extra_image_providers,
                 skip_disk_providers=skip_disk_providers,
                 include_openrouter=include_openrouter,
             )
@@ -59,13 +62,19 @@ def create_app(
             "ok": True,
             "bind_note": "This server is intended for 127.0.0.1. Do not expose it to the internet.",
             "providers": current.registry.ids(),
+            "image_providers": current.image_registry.ids(),
             "output_dir": str(current.settings.output_dir()),
         }
 
     @app.get("/api/providers")
-    async def providers(request: Request) -> dict[str, Any]:
+    async def providers(request: Request, modality: str | None = None) -> dict[str, Any]:
         current = _rt(request)
-        return {"providers": current.registry.list_public()}
+        if modality == "image":
+            return {"providers": current.image_registry.list_public()}
+        return {
+            "providers": current.registry.list_public(),
+            "image_providers": current.image_registry.list_public(),
+        }
 
     @app.get("/api/models")
     async def models(
@@ -233,6 +242,175 @@ def create_app(
         current = _rt(request)
         deleted = delete_manual_model(current.paths, provider_id, model_id)
         return {"ok": deleted}
+
+    @app.get("/api/image-models")
+    async def image_models(
+        request: Request,
+        provider: str | None = None,
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        current = _rt(request)
+        items = await current.image_registry.list_models(provider, force_refresh=refresh)
+        return {"models": [m.to_dict() for m in items], "cached": not refresh}
+
+    @app.post("/api/images/estimate")
+    async def estimate_image(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        gen, model, cost = await current.image_service.prepare(payload)
+        return {
+            "model": model.to_dict(),
+            "request": gen.to_public_dict(),
+            "estimate": cost.to_dict(),
+        }
+
+    @app.post("/api/images")
+    async def create_image(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        return await current.image_service.generate(payload)
+
+    @app.get("/api/assets")
+    async def list_assets(
+        request: Request,
+        kind: str | None = None,
+        tag: str | None = None,
+        character_id: str | None = None,
+        style_id: str | None = None,
+        q: str | None = Query(default=None),
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        current = _rt(request)
+        items = current.gallery.list(
+            kind=kind,
+            tag=tag,
+            character_id=character_id,
+            style_id=style_id,
+            query=q,
+            limit=min(limit, 500),
+        )
+        return {"assets": [a.to_public_dict() for a in items]}
+
+    @app.get("/api/assets/{asset_id}")
+    async def get_asset(request: Request, asset_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        return {"asset": current.gallery.get(asset_id).to_public_dict()}
+
+    @app.get("/api/assets/{asset_id}/file")
+    async def asset_file(request: Request, asset_id: str):
+        current = _rt(request)
+        asset = current.gallery.get(asset_id)
+        path = Path(asset.path)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Asset file missing on disk")
+        mime = "video/mp4" if asset.kind == "video" else sniff_image_mime(path.read_bytes())
+        return FileResponse(path, media_type=mime)
+
+    @app.get("/api/assets/{asset_id}/download")
+    async def asset_download(request: Request, asset_id: str):
+        current = _rt(request)
+        asset = current.gallery.get(asset_id)
+        path = Path(asset.path)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Asset file missing on disk")
+        return FileResponse(path, filename=path.name)
+
+    @app.patch("/api/assets/{asset_id}")
+    async def patch_asset(request: Request, asset_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        updated = current.gallery.update(
+            asset_id,
+            title=payload.get("title"),
+            tags=payload.get("tags"),
+        )
+        return {"asset": updated.to_public_dict()}
+
+    @app.delete("/api/assets/{asset_id}")
+    async def delete_asset(request: Request, asset_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        current.gallery.delete(asset_id)
+        return {"ok": True}
+
+    @app.post("/api/assets/upload")
+    async def upload_asset(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        data_url = payload.get("data_url") or payload.get("image")
+        if not data_url:
+            raise HTTPException(status_code=400, detail="data_url is required")
+        asset = current.gallery.upload_data_url(
+            str(data_url),
+            title=str(payload.get("title") or payload.get("filename") or ""),
+            tags=list(payload.get("tags") or ["upload"]),
+        )
+        return {"asset": asset.to_public_dict()}
+
+    @app.get("/api/characters")
+    async def list_characters(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        return {"characters": [c.to_public_dict() for c in current.consistency.list_characters()]}
+
+    @app.post("/api/characters")
+    async def save_character(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        entity = current.consistency.save_character(payload)
+        return {"character": entity.to_public_dict()}
+
+    @app.delete("/api/characters/{entity_id}")
+    async def delete_character(request: Request, entity_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        current.consistency.delete_character(entity_id)
+        return {"ok": True}
+
+    @app.post("/api/characters/{entity_id}/images")
+    async def add_character_image(request: Request, entity_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        entity = current.consistency.add_image("character", entity_id, str(payload.get("data_url") or ""))
+        return {"character": entity.to_public_dict()}
+
+    @app.get("/api/styles")
+    async def list_styles(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        return {"styles": [s.to_public_dict() for s in current.consistency.list_styles()]}
+
+    @app.post("/api/styles")
+    async def save_style(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        entity = current.consistency.save_style(payload)
+        return {"style": entity.to_public_dict()}
+
+    @app.delete("/api/styles/{entity_id}")
+    async def delete_style(request: Request, entity_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        current.consistency.delete_style(entity_id)
+        return {"ok": True}
+
+    @app.post("/api/styles/{entity_id}/images")
+    async def add_style_image(request: Request, entity_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        entity = current.consistency.add_image("style", entity_id, str(payload.get("data_url") or ""))
+        return {"style": entity.to_public_dict()}
+
+    @app.get("/api/consistency/{kind}/{entity_id}/images/{index}")
+    async def consistency_image(request: Request, kind: str, entity_id: str, index: int):
+        current = _rt(request)
+        if kind in {"character", "characters"}:
+            entity = current.consistency.get_character(entity_id)
+        elif kind in {"style", "styles"}:
+            entity = current.consistency.get_style(entity_id)
+        else:
+            raise HTTPException(status_code=404, detail="Unknown consistency kind")
+        if index < 0 or index >= len(entity.image_paths):
+            raise HTTPException(status_code=404, detail="Reference image not found")
+        path = Path(entity.image_paths[index])
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Reference image missing on disk")
+        return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
 
     @app.get("/")
     async def index() -> FileResponse:

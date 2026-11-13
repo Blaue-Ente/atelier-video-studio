@@ -1,11 +1,14 @@
 # Atelier
 
-A small, private, **local-only** web app for AI video generation. It is meant for two users on Nikolay’s machines: Nikolay in a browser, and an assistant bot on the Linux box via the CLI.
+A small, private, **local-only** web app for AI **video and still-image** generation. It is meant for two users on Nikolay’s machines: Nikolay in a browser, and an assistant bot on the Linux box via the CLI.
 
 Nothing is deployed to the cloud. The server binds to `127.0.0.1` by default. There are no accounts. API keys never leave this computer except as an `Authorization` header to the provider they belong to.
 
-Default provider: **OpenRouter Video API**
+Default video provider: **OpenRouter Video API**
 <https://openrouter.ai/docs/guides/overview/multimodal/video-generation>
+
+Default image provider: **OpenRouter Image API** (chat completions with `modalities: ["image","text"]` as fallback)
+<https://openrouter.ai/docs/guides/overview/multimodal/image-generation>
 
 ## Requirements
 
@@ -68,7 +71,33 @@ OPENROUTER_API_KEY=sk-or-v1-...
 
 Keys are stored in `.env` and/or `data/secrets.json` (both gitignored). The UI only shows a mask such as `sk-o…9f2a`.
 
-Then open Generate, click **Refresh** on the model list, pick a model, and submit. The server polls in the background, so you can close the tab.
+Then open **Video**, click **Refresh** on the model list, pick a model, and submit. The server polls in the background, so you can close the tab.
+
+Still images use the same OpenRouter key. Open **Images**, refresh the catalogue (models that **output images**), and generate.
+
+## Images
+
+The **Images** tab and `python -m app image` generate stills.
+
+- Catalogue: `GET /api/v1/models?output_modalities=image` (plus `/images/models` when present).
+- Generate: `POST /api/v1/images` with `n`, `aspect_ratio` / `size`, `seed`, `negative_prompt`, and `input_references`. If that endpoint is missing (404), Atelier falls back to chat completions with `modalities: ["image","text"]`.
+- Options: prompt, negative prompt (when the model allows it), aspect ratio/size, count, seed.
+- Estimated cost is shown before generate when `pricing.image` or `pricing_skus` exist; billed cost is stored from `usage.cost` when the provider returns it.
+
+Pluggable image backends use the same YAML generic-HTTP idea as video (`kind: generic_http_image`). Copy `config/providers/novita-image.example.yaml` to `data/providers/novita-image.yaml` after you confirm the Novita image fields. Image provider keys are per id (Novita image reuses `NOVITA_API_KEY`).
+
+## Consistency (Постоянство)
+
+Reusable **Characters** and **Styles**: name, description, optional fixed seed, and 1…N reference photos. Stored under `data/characters/` and `data/styles/` (YAML + files).
+
+When one is selected on Video or Images, Atelier prepends `[Character: …]` / `[Style: …]` to the prompt and sends the reference photos as input images to models that accept them, so the same hero/look stays consistent across stills (and as style references on video).
+
+## Gallery
+
+Every generated image and video is copied into `data/assets/` with metadata (prompt, model, provider, seed, character/style, cost, created_at, tags). The **Gallery** tab shows thumbnails with filter by type/tag/character, rename, tag, delete, download, upload of your own stills, and:
+
+- **Use as first frame** / **Use as last frame** — prefills the Video form (`first_frame` for models such as tbc/mischief-1 that need an image)
+- **Use as reference** — prefills the Images form as an input image
 
 ## CLI (assistant bot)
 
@@ -76,45 +105,52 @@ Then open Generate, click **Refresh** on the model list, pick a model, and submi
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 
 python -m app models --provider openrouter
+python -m app models --images --provider openrouter
 python -m app generate --model google/veo-3.1 --prompt "Rain on a café window at night" --duration 8 --resolution 720p --aspect-ratio 16:9 --wait
+python -m app image --model google/gemini-2.5-flash-image --prompt "The same hero in a doorway" --n 2 --aspect-ratio 16:9 --character mira --style wet-neon
+python -m app gallery
 python -m app jobs
 python -m app wait JOB_ID
 python -m app cancel JOB_ID
 python -m app retry JOB_ID
 ```
 
-`--wait` polls until the file is on disk and prints the output path and billed cost. `--json` is available on `generate`, `jobs`, `wait`, and `models`.
+`--wait` polls until the video file is on disk and prints the output path and billed cost. `--json` is available on `generate`, `image`, `jobs`, `wait`, `models`, and `gallery`.
 
 First/last frames:
 
 ```bash
 python -m app generate --model alibaba/wan-2.7 --prompt "The character walks into the trees" --first-frame ./frame.png --wait
+python -m app generate --model alibaba/wan-2.7 --prompt "…" --first-frame-asset ASSET_ID --wait
 ```
 
 ## Add a new provider
 
-Architecture: every backend implements the same adapter (`submit`, `poll`, `download`, `list_models`, `estimate_cost`, `cancel`). OpenRouter is a real Python adapter. Most other HTTP APIs can be added **without code** via a YAML file.
+Architecture: every video backend implements the same adapter (`submit`, `poll`, `download`, `list_models`, `estimate_cost`, `cancel`). Image backends implement `list_models`, `estimate_cost`, `generate`. OpenRouter has real Python adapters. Most other HTTP APIs can be added **without code** via a YAML file.
 
 1. Copy a template:
 
 ```bash
 mkdir -p data/providers
 cp config/providers/generic.example.yaml data/providers/myprovider.yaml
-# or the Novita / NVIDIA templates — they are unverified
+# verified Novita video is already shipped as config/providers/novita.yaml
+# NVIDIA is an unverified local-NIM template only
 ```
 
-2. Edit `id`, `base_url`, auth header, submit/poll paths, and JSON field mapping (`job_id`, `status`, `result_url`).
+2. Edit `id`, `base_url`, auth header, submit/poll paths, and JSON field mapping (`job_id`, `status`, `result_url`). For downloads of signed CDN URLs set `download.send_auth: false` — Atelier then **omits** the `Authorization` header.
 3. Put the API key in Settings (provider id = YAML `id`) or in `.env`.
 4. Restart Atelier. The new provider appears in the picker.
 
-Shipped templates (clearly marked **unverified** — read the TODOs before spending money):
+Shipped provider files:
 
-| File | What is confirmed | What is not |
-|------|-------------------|-------------|
-| `config/providers/novita.example.yaml` | Poll URL and status names from [Novita task-result docs](https://docs.novita.ai/api-reference/model-apis-task-result); example T2V path from a Novita blog post | Submit response field names, every model’s path, cancel |
-| `config/providers/nvidia.example.yaml` | Self-hosted NIM has an [OpenAI-compatible video API](https://docs.nvidia.com/nim/visual-genai/latest/api/openai-video-generation.html) at `/v1/videos` | Exact request fields on *your* NIM; hosted NVCF on build.nvidia.com (different protocol, left as TODO) |
+| File | Status | Notes |
+|------|--------|-------|
+| `config/providers/novita.yaml` | **Verified** (2026-11-13) | MiniMax-H3-Max / MiniMax-H3. `POST /v3/minimax-en/v2/video_generation`, poll `GET /v3/minimax-en/v2/query/video_generation/{task_id}`, result `task.content.url`. CDN download sends **no** auth header. |
+| `config/providers/novita.example.yaml` | Retired | Old `/v3/async/<slug>` T2V models (Wan 2.2, Vidu Q3, Seedance 1.5, Kling v2.5, …) now return `FUSION_MODEL_NOT_FOUND`. Kept only so the old mapping can be unit-tested. Do not copy into `data/providers/`. |
+| `config/providers/novita-image.example.yaml` | Unverified template | Still-image Novita mapping. Copy to `data/providers/` after you confirm fields. |
+| `config/providers/nvidia.example.yaml` | Unverified **local NIM** template | Hosted `build.nvidia.com` video does **not** work with a normal `nvapi-` key (`cosmos3-nano` 404, NVCF status 410). Do not point this file at NVIDIA’s hosted APIs expecting Cosmos/Edify to succeed. Use it only for a self-hosted Visual GenAI NIM after you confirm the schema. |
 
-You can also add **manual model entries** per provider from Settings (id, durations, resolutions, aspect ratios including 16:9 and 9:16).
+You can also add **manual model entries** per video provider from Settings (id, durations, resolutions, aspect ratios including 16:9 and 9:16).
 
 ## Where files live
 
@@ -123,16 +159,24 @@ You can also add **manual model entries** per provider from Settings (id, durati
 | `.env` | Optional keys (gitignored) |
 | `data/secrets.json` | Keys saved from the Settings page (gitignored, mode 0600) |
 | `data/settings.json` | Output folder, spend caps, poll interval |
-| `data/atelier.db` | Job history (SQLite) |
+| `data/atelier.db` | Job history + gallery metadata (SQLite) |
 | `data/output/` | Downloaded MP4s (configurable) |
-| `data/cache/` | Cached OpenRouter model catalogue |
-| `data/providers/*.yaml` | Enabled extra providers |
-| `data/manual_models.json` | Manual model entries |
+| `data/assets/` | Gallery copies of generated images/videos plus uploads |
+| `data/characters/` | Consistency characters (YAML + reference photos) |
+| `data/styles/` | Consistency styles |
+| `data/cache/` | Cached OpenRouter catalogues |
+| `data/providers/*.yaml` | Extra enabled providers |
+| `data/manual_models.json` | Manual video model entries |
 | `data/uploads/` | Copies of first/last/style frames for retries |
 
 ## Cost estimates and spend caps
 
-Before submit, Atelier reads the model’s `pricing_skus` and tries to compute a USD estimate (per-second × duration, resolution-specific SKUs, cents → dollars). SKUs whose names contain `token` (for example `video_tokens`) are shown as **unknown** — those cannot be estimated without usage that only exists after the job. After completion, the billed amount is stored from `usage.cost` when the provider returns it.
+Before submit, Atelier tries to compute a USD estimate:
+
+- Video: `pricing_skus` (per-second × duration, resolution-specific SKUs, cents → dollars). SKUs whose names contain `token` are **unknown**.
+- Images: `architecture.pricing.image` × `n`, or image `pricing_skus`.
+
+Token SKUs and missing price tables stay **unknown** until the job completes. After completion, the billed amount is stored from `usage.cost` when the provider returns it. Novita MiniMax H3 has no official per-second SKU in the API docs — the estimate stays unknown; prefer the post-job balance delta.
 
 Optional per-job and daily USD caps in Settings block submission when the estimate would exceed them. If a cap is set and the estimate is unknown, submission is blocked by default.
 
@@ -159,14 +203,23 @@ Tests mock HTTP. They do not call OpenRouter, Novita, or NVIDIA and they do not 
 
 **Linux (и macOS).** `chmod +x start.sh && ./start.sh`. На сървър без монитор: `./start.sh --no-browser`.
 
-**Ключ за OpenRouter.** В Settings залепете ключа, или в `.env` сложете `OPENROUTER_API_KEY=...`. Файлът е само на тази машина и е в `.gitignore`.
+**Ключ за OpenRouter.** В Settings залепете ключа, или в `.env` сложете `OPENROUTER_API_KEY=...`. Същият ключ важи и за картини. Файлът е само на тази машина и е в `.gitignore`.
 
-**Нов провайдър.** Копирайте `config/providers/generic.example.yaml` като `data/providers/ime.yaml`, попълнете URL и полетата от документацията, рестартирайте. Шаблоните за Novita и NVIDIA са **непроверени** — има TODO вътре.
+**Видео.** Таб Video — промпт, модел, кадри. Novita MiniMax H3 е включен като проверен адаптер (`config/providers/novita.yaml`). NVIDIA hosted (build.nvidia.com) **не работи** с обикновен ключ — шаблонът е само за локален NIM.
+
+**Картини.** Таб Images или `python -m app image --model … --prompt "…"`.
+
+**Постоянство.** Таб със същия надпис: герои и стилове (име, описание, снимки, seed). Избраните се дописват към промпта.
+
+**Галерия.** Всички генерирани кадри и видеа; качване на свои снимки; бутони „първи кадр / последен кадр / референс“.
+
+**Нов провайдър.** Копирайте YAML от `config/providers/` в `data/providers/`, попълнете URL и полетата, рестартирайте. Старият Novita `/v3/async` е пенсиониран.
 
 **CLI за бота.**
 
 ```bash
 python -m app generate --model google/veo-3.1 --prompt "..." --wait
+python -m app image --model google/gemini-2.5-flash-image --prompt "..." --n 1
 ```
 
-**Къде са файловете.** Ключове: `.env` и `data/secrets.json`. История: `data/atelier.db`. Готовите видеа: `data/output/`.
+**Къде са файловете.** Ключове: `.env` и `data/secrets.json`. История: `data/atelier.db`. Готовите видеа: `data/output/`. Галерия: `data/assets/`.

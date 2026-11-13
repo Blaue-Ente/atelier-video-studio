@@ -1,0 +1,54 @@
+# UNVERIFIED TEMPLATE — Novita still-image APIs.
+#
+# Copy to data/providers/novita-image.yaml after you confirm the request body
+# against https://docs.novita.ai (FLUX / txt2img). This file is skipped until
+# copied because of the .example. filename.
+#
+# The video Novita adapter is config/providers/novita.yaml (MiniMax H3). This
+# template is a separate provider id so it can keep its own image models.
+
+id: novita-image
+kind: generic_http_image
+modality: image
+display_name: Novita AI (images)
+docs_url: https://docs.novita.ai
+unverified: true
+warnings:
+  - "UNVERIFIED image template. Confirm path and field names against current Novita image docs before spending."
+base_url: https://api.novita.ai
+timeout_seconds: 120
+auth:
+  env_key: NOVITA_API_KEY
+  header: Authorization
+  value_template: "Bearer {{api_key}}"
+submit:
+  method: POST
+  path: /v3/flux-1-schnell
+  json_body:
+    prompt: $prompt
+    image_num: $n
+    width: $width
+    height: $height
+    seed: $seed
+    response_image_type: jpeg
+  response:
+    images: images
+    item_b64: image_base64
+    item_url: image_url
+    cost: usage.cost
+download:
+  send_auth: false
+cancel:
+  enabled: false
+list_models:
+  mode: manual
+models:
+  - id: flux-1-schnell
+    name: FLUX.1 schnell (template)
+    description: "UNVERIFIED Novita FLUX mapping. Confirm before use."
+    supported_aspect_ratios: ["1:1", "16:9", "9:16", "4:3", "3:4"]
+    supported_sizes: ["1024x1024", "1280x720", "720x1280"]
+    max_n: 4
+    seed: true
+    negative_prompt: false
+    input_images: false

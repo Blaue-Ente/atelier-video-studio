@@ -83,24 +83,24 @@ class GenericHttpProvider:
                 return value
         return self.secrets.get(self.id)
 
-    def _headers(self, *, require_key: bool = True) -> dict[str, str]:
+    def _headers(self, *, require_key: bool = True, send_auth: bool = True) -> dict[str, str]:
         headers = dict(self.auth.get("headers") or {})
         header_name = self.auth.get("header", "Authorization")
         template = self.auth.get("value_template") or self.auth.get("prefix", "Bearer ") + "{{api_key}}"
         key = self._api_key()
         if not key and require_key and not self.auth.get("optional"):
             raise MissingApiKey(self.id)
-        if key and header_name:
+        if send_auth and key and header_name:
             headers[header_name] = interpolate(template, {"api_key": key})
         if "Content-Type" not in headers:
             headers["Content-Type"] = "application/json"
         return headers
 
-    def _client(self, *, require_key: bool = True) -> httpx.AsyncClient:
+    def _client(self, *, require_key: bool = True, send_auth: bool = True) -> httpx.AsyncClient:
         timeout = float(self.spec.get("timeout_seconds") or 60)
         return make_client(
             timeout=timeout,
-            headers=self._headers(require_key=require_key),
+            headers=self._headers(require_key=require_key, send_auth=send_auth),
             transport=self._transport,
             base_url=self.base_url,
         )
@@ -253,7 +253,7 @@ class GenericHttpProvider:
         if not candidates:
             raise ProviderError(f"{self.display_name} did not return a video URL to download.", kind="provider")
         last_error: Exception | None = None
-        async with self._client(require_key=send_auth) as client:
+        async with self._client(require_key=send_auth, send_auth=send_auth) as client:
             for url in candidates:
                 try:
                     async with client.stream("GET", url) as response:
@@ -293,23 +293,31 @@ class GenericHttpProvider:
         return CancelResult(ok=True, supported=True, status="cancelled", message="Cancel requested.")
 
 
-def load_generic_specs(bundled_dir: Path, user_dir: Path) -> list[tuple[dict[str, Any], Path]]:
+def is_image_spec(spec: dict[str, Any]) -> bool:
+    kind = str(spec.get("kind") or "").lower()
+    modality = str(spec.get("modality") or "").lower()
+    return kind in {"generic_http_image", "image"} or modality == "image"
+
+
+def load_generic_specs(
+    bundled_dir: Path,
+    user_dir: Path,
+    *,
+    images: bool = False,
+) -> list[tuple[dict[str, Any], Path]]:
     specs: list[tuple[dict[str, Any], Path]] = []
     for folder in (bundled_dir, user_dir):
         if not folder.is_dir():
             continue
-        for path in sorted(folder.glob("*.yaml")):
-            if path.name.endswith(".example.yaml"):
+        for path in sorted(list(folder.glob("*.yaml")) + list(folder.glob("*.yml"))):
+            if ".example." in path.name:
                 continue
             spec = _load_yaml(path)
-            if spec:
-                specs.append((spec, path))
-        for path in sorted(folder.glob("*.yml")):
-            if path.name.endswith(".example.yml"):
+            if not spec:
                 continue
-            spec = _load_yaml(path)
-            if spec:
-                specs.append((spec, path))
+            if is_image_spec(spec) != images:
+                continue
+            specs.append((spec, path))
     return specs
 
 

@@ -14,6 +14,9 @@ def test_ui_index_and_static(client):
     js = client.get("/static/app.js")
     assert js.status_code == 200
     assert "Generate" in page.text
+    assert "Images" in page.text
+    assert "Gallery" in page.text
+    assert "Постоянство" in page.text
     css = client.get("/static/styles.css")
     assert css.status_code == 200
     health = client.get("/api/health")
@@ -60,6 +63,9 @@ async def test_worker_completes_and_saves_file(runtime, fake_provider):
     from pathlib import Path
 
     assert Path(finished.output_path).read_bytes() == b"fake-mp4-bytes"
+    gallery = runtime.gallery.list(kind="video")
+    assert gallery
+    assert gallery[0].job_id == finished.id
 
 
 @pytest.mark.asyncio

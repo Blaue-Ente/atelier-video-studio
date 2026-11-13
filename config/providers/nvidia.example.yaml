@@ -1,8 +1,13 @@
-# UNVERIFIED TEMPLATE — NVIDIA NIM / build.nvidia.com video
+# UNVERIFIED TEMPLATE — self-hosted NVIDIA NIM video only.
 #
-# Two different NVIDIA surfaces exist. This file templates the documented
-# OpenAI-compatible NIM video API for a self-hosted NIM. Hosted
-# build.nvidia.com / NVCF async is a different protocol and is NOT filled in.
+# Hosted build.nvidia.com video does NOT work with a normal nvapi- key:
+# cosmos3-nano returned 404 and NVCF status polling returned 410 (checked 2026-11-13).
+# Do not point this file at integrate.api.nvidia.com / ai.api.nvidia.com expecting
+# hosted Cosmos/Edify generation to succeed.
+#
+# This file templates the documented OpenAI-compatible video API for a
+# self-hosted Visual GenAI NIM. Copy to data/providers/nvidia.yaml only after
+# you confirm fields against YOUR NIM.
 #
 # Confirmed from NVIDIA docs (retrieved 2026-11-13):
 #   - NIM OpenAI-compatible video API:
@@ -33,7 +38,7 @@ docs_url: https://docs.nvidia.com/nim/visual-genai/latest/api/openai-video-gener
 unverified: true
 warnings:
   - "UNVERIFIED TEMPLATE for a self-hosted NVIDIA Visual GenAI NIM. Confirm request/response fields against your NIM's OpenAPI schema."
-  - "Hosted build.nvidia.com NVCF async video is a different API and is not configured here."
+  - "Hosted build.nvidia.com video is not supported here: a build.nvidia.com key hit cosmos3-nano 404 and NVCF 410."
 base_url: http://127.0.0.1:8000
 timeout_seconds: 120
 auth:

@@ -5,7 +5,17 @@ from pathlib import Path
 import pytest
 
 from app.runtime import build_runtime
-from app.schemas import CancelResult, CostEstimate, PollResult, SubmitResult, VideoModel
+from app.schemas import (
+    CancelResult,
+    CostEstimate,
+    ImageBytes,
+    ImageGenerateResult,
+    ImageModel,
+    PollResult,
+    SubmitResult,
+    VideoModel,
+)
+from app.cost import estimate_image_cost as sku_image_estimate
 from app.server import create_app
 from app.cost import estimate_cost as sku_estimate
 from fastapi.testclient import TestClient
@@ -89,13 +99,79 @@ class FakeProvider:
         return CancelResult(ok=True, supported=True, status="cancelled", message="cancelled")
 
 
+TINY_PNG = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+    b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+class FakeImageProvider:
+    id = "fake-image"
+    display_name = "Fake Image"
+    docs_url = "https://example.invalid/images"
+    unverified = False
+
+    def __init__(self) -> None:
+        self.submitted: list = []
+        self.model = ImageModel(
+            id="fake/image",
+            name="Fake Image",
+            provider="fake-image",
+            supported_aspect_ratios=["1:1", "16:9", "9:16"],
+            supported_sizes=["1024x1024"],
+            max_n=4,
+            negative_prompt=True,
+            seed=True,
+            input_images=True,
+            extra={"pricing": {"image": "0.02"}},
+            source="live",
+        )
+
+    def has_key(self) -> bool:
+        return True
+
+    def public_info(self) -> dict:
+        return {
+            "id": self.id,
+            "display_name": self.display_name,
+            "docs_url": self.docs_url,
+            "unverified": False,
+            "kind": "fake_image",
+            "modality": "image",
+            "has_key": True,
+        }
+
+    async def list_models(self, *, force_refresh: bool = False) -> list[ImageModel]:
+        return [self.model]
+
+    async def get_model(self, model_id: str, *, force_refresh: bool = False) -> ImageModel | None:
+        return self.model if model_id == self.model.id else None
+
+    def estimate_cost(self, model: ImageModel, request) -> CostEstimate:
+        return sku_image_estimate(model, request)
+
+    async def generate(self, request) -> ImageGenerateResult:
+        self.submitted.append(request)
+        images = [
+            ImageBytes(data=TINY_PNG, mime="image/png", seed=request.seed)
+            for _ in range(max(1, int(request.n or 1)))
+        ]
+        return ImageGenerateResult(images=images, cost_usd=0.02 * len(images), raw={"ok": True})
+
+
 @pytest.fixture
 def fake_provider() -> FakeProvider:
     return FakeProvider()
 
 
 @pytest.fixture
-def runtime(tmp_path, monkeypatch, fake_provider):
+def fake_image_provider() -> FakeImageProvider:
+    return FakeImageProvider()
+
+
+@pytest.fixture
+def runtime(tmp_path, monkeypatch, fake_provider, fake_image_provider):
     monkeypatch.setenv("ATELIER_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("ATELIER_OUTPUT_DIR", str(tmp_path / "out"))
     for name in (
@@ -108,11 +184,13 @@ def runtime(tmp_path, monkeypatch, fake_provider):
         monkeypatch.delenv(name, raising=False)
     rt = build_runtime(
         extra_providers=[fake_provider],
+        extra_image_providers=[fake_image_provider],
         skip_disk_providers=True,
         include_openrouter=False,
         load_env=False,
     )
     rt.secrets.set("fake", "test-key-not-real")
+    rt.secrets.set("fake-image", "test-key-not-real")
     rt.settings.update({"poll_interval_seconds": 0.05, "poll_max_interval_seconds": 0.1, "job_timeout_seconds": 30})
     return rt
 

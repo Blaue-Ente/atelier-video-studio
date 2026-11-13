@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import base64
+import json
+
+import httpx
+import pytest
+
+from app.providers.openrouter_images import OpenRouterImageProvider
+from app.runtime import build_runtime
+from app.schemas import ImageGenerateRequest
+from tests.conftest import TINY_PNG
+
+TINY_B64 = base64.b64encode(TINY_PNG).decode("ascii")
+
+IMAGE_MODELS = {
+    "data": [
+        {
+            "id": "google/gemini-2.5-flash-image",
+            "name": "Gemini flash image",
+            "architecture": {
+                "input_modalities": ["text", "image"],
+                "output_modalities": ["image", "text"],
+                "pricing": {"prompt": "0", "completion": "0", "image": "0.03"},
+            },
+            "supported_parameters": {
+                "aspect_ratio": {"type": "enum", "values": ["1:1", "16:9", "9:16"]},
+                "n": {"type": "range", "min": 1, "max": 4},
+                "seed": True,
+            },
+        }
+    ]
+}
+
+
+def _runtime(tmp_path, monkeypatch):
+    monkeypatch.setenv("ATELIER_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ATELIER_OUTPUT_DIR", str(tmp_path / "out"))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    rt = build_runtime(skip_disk_providers=True, include_openrouter=True, load_env=False)
+    rt.secrets.set("openrouter", "sk-or-v1-TESTKEYNOTREAL000")
+    return rt
+
+
+@pytest.mark.asyncio
+async def test_openrouter_images_api_and_list(tmp_path, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path.endswith("/models"):
+            assert request.url.params.get("output_modalities") == "image"
+            return httpx.Response(200, json=IMAGE_MODELS)
+        if request.method == "POST" and path.endswith("/images"):
+            body = json.loads(request.content)
+            assert body["model"] == "google/gemini-2.5-flash-image"
+            assert body["n"] == 2
+            assert body["aspect_ratio"] == "16:9"
+            assert body["seed"] == 7
+            assert body["input_references"]
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"b64_json": TINY_B64},
+                        {"b64_json": TINY_B64},
+                    ],
+                    "usage": {"cost": 0.06},
+                },
+            )
+        return httpx.Response(500, json={"error": {"message": f"unexpected {request.method} {path}"}})
+
+    rt = _runtime(tmp_path, monkeypatch)
+    provider = OpenRouterImageProvider(
+        rt.secrets, rt.paths.cache_dir, transport=httpx.MockTransport(handler)
+    )
+    models = await provider.list_models(force_refresh=True)
+    assert models[0].id == "google/gemini-2.5-flash-image"
+    assert "16:9" in models[0].supported_aspect_ratios
+    result = await provider.generate(
+        ImageGenerateRequest(
+            provider="openrouter",
+            model="google/gemini-2.5-flash-image",
+            prompt="a red apple",
+            n=2,
+            aspect_ratio="16:9",
+            seed=7,
+            input_images=["data:image/png;base64," + TINY_B64],
+        )
+    )
+    assert len(result.images) == 2
+    assert result.images[0].data.startswith(b"\x89PNG")
+    assert result.cost_usd == 0.06
+
+
+@pytest.mark.asyncio
+async def test_openrouter_chat_completions_fallback(tmp_path, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path.endswith("/models"):
+            return httpx.Response(200, json=IMAGE_MODELS)
+        if request.method == "POST" and path.endswith("/images"):
+            return httpx.Response(404, json={"error": {"message": "not found"}})
+        if request.method == "POST" and path.endswith("/chat/completions"):
+            body = json.loads(request.content)
+            assert body["modalities"] == ["image", "text"]
+            assert body["messages"][0]["content"]
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "images": [
+                                    {"image_url": {"url": f"data:image/png;base64,{TINY_B64}"}}
+                                ]
+                            }
+                        }
+                    ],
+                    "usage": {"cost": 0.03},
+                },
+            )
+        return httpx.Response(500, json={"error": {"message": f"unexpected {path}"}})
+
+    rt = _runtime(tmp_path, monkeypatch)
+    provider = OpenRouterImageProvider(
+        rt.secrets, rt.paths.cache_dir, transport=httpx.MockTransport(handler)
+    )
+    result = await provider.generate(
+        ImageGenerateRequest(
+            provider="openrouter",
+            model="google/gemini-2.5-flash-image",
+            prompt="portrait",
+        )
+    )
+    assert len(result.images) == 1
+    assert result.cost_usd == 0.03
+
+
+@pytest.mark.asyncio
+async def test_image_service_character_and_gallery(runtime, fake_image_provider):
+    character = runtime.consistency.save_character(
+        {
+            "name": "Mira",
+            "description": "short black hair, silver streak, leather jacket",
+            "seed": 42,
+            "images": [f"data:image/png;base64,{TINY_B64}"],
+        }
+    )
+    style = runtime.consistency.save_style(
+        {"name": "Wet neon", "description": "cyan-magenta rain, anamorphic"}
+    )
+    result = await runtime.image_service.generate(
+        {
+            "provider": "fake-image",
+            "model": "fake/image",
+            "prompt": "walking through an alley",
+            "n": 1,
+            "aspect_ratio": "16:9",
+            "character_id": character.id,
+            "style_id": style.id,
+        }
+    )
+    assert result["job"]["status"] == "completed"
+    assert result["actual_cost"] == 0.02
+    req = fake_image_provider.submitted[0]
+    assert "[Character: Mira]" in req.prompt
+    assert "leather jacket" in req.prompt
+    assert "[Style: Wet neon]" in req.prompt
+    assert "walking through an alley" in req.prompt
+    assert req.seed == 42
+    assert req.input_images
+    assets = runtime.gallery.list(kind="image")
+    assert len(assets) == 1
+    assert assets[0].character_id == character.id
+    listed = runtime.gallery.list(tag="character:mira")
+    assert listed
+
+
+def test_image_estimate_and_generate_http(client):
+    estimate = client.post(
+        "/api/images/estimate",
+        json={"provider": "fake-image", "model": "fake/image", "prompt": "lamp", "n": 2},
+    )
+    assert estimate.status_code == 200
+    body = estimate.json()["estimate"]
+    assert body["known"] is True
+    assert body["amount_usd"] == 0.04
+    created = client.post(
+        "/api/images",
+        json={"provider": "fake-image", "model": "fake/image", "prompt": "lamp", "n": 2},
+    )
+    assert created.status_code == 200
+    payload = created.json()
+    assert len(payload["assets"]) == 2
+    gallery = client.get("/api/assets?kind=image")
+    assert gallery.status_code == 200
+    assert len(gallery.json()["assets"]) == 2

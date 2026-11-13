@@ -7,6 +7,7 @@ def test_no_args_prints_help(capsys):
     assert main([]) == 0
     out = capsys.readouterr().out
     assert "generate" in out
+    assert "image" in out
     assert "serve" in out
 
 

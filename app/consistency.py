@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import re
+import uuid
+from pathlib import Path
+
+import yaml
+
+from app.db import utcnow
+from app.errors import AtelierError, ValidationFailed
+from app.images import decode_data_url, mime_to_suffix, sniff_image_mime
+from app.paths import Paths
+from app.schemas import ConsistencyEntity
+
+_SLUG = re.compile(r"[^a-zA-Z0-9]+")
+
+
+class ConsistencyStore:
+    """Reusable characters and styles for prompt/look consistency (Постоянство)."""
+
+    def __init__(self, paths: Paths) -> None:
+        self.paths = paths
+
+    def list_characters(self) -> list[ConsistencyEntity]:
+        return self._list(self.paths.characters_dir, "character")
+
+    def list_styles(self) -> list[ConsistencyEntity]:
+        return self._list(self.paths.styles_dir, "style")
+
+    def get_character(self, entity_id: str) -> ConsistencyEntity:
+        return self._get(self.paths.characters_dir, entity_id, "character")
+
+    def get_style(self, entity_id: str) -> ConsistencyEntity:
+        return self._get(self.paths.styles_dir, entity_id, "style")
+
+    def save_character(self, payload: dict) -> ConsistencyEntity:
+        return self._save(self.paths.characters_dir, payload, "character")
+
+    def save_style(self, payload: dict) -> ConsistencyEntity:
+        return self._save(self.paths.styles_dir, payload, "style")
+
+    def delete_character(self, entity_id: str) -> None:
+        self._delete(self.paths.characters_dir, entity_id, "character")
+
+    def delete_style(self, entity_id: str) -> None:
+        self._delete(self.paths.styles_dir, entity_id, "style")
+
+    def add_image(self, kind: str, entity_id: str, data_url: str) -> ConsistencyEntity:
+        root = self.paths.characters_dir if kind == "character" else self.paths.styles_dir
+        entity = self._get(root, entity_id, kind)
+        data, mime = decode_data_url(data_url)
+        mime = mime or sniff_image_mime(data)
+        folder = root / entity.id / "refs"
+        folder.mkdir(parents=True, exist_ok=True)
+        index = len(entity.image_paths)
+        dest = folder / f"{index}{mime_to_suffix(mime)}"
+        dest.write_bytes(data)
+        entity.image_paths.append(str(dest))
+        entity.updated_at = utcnow()
+        self._write_meta(root / entity.id, entity)
+        return entity
+
+    def _list(self, root: Path, kind: str) -> list[ConsistencyEntity]:
+        if not root.is_dir():
+            return []
+        items = []
+        for folder in sorted(root.iterdir()):
+            if folder.is_dir() and (folder / "meta.yaml").is_file():
+                try:
+                    items.append(self._read(folder, kind))
+                except (OSError, yaml.YAMLError, ValidationFailed):
+                    continue
+        return items
+
+    def _get(self, root: Path, entity_id: str, kind: str) -> ConsistencyEntity:
+        folder = root / entity_id
+        if not (folder / "meta.yaml").is_file():
+            raise AtelierError(f"{kind.title()} not found.", code="not_found", status_code=404)
+        return self._read(folder, kind)
+
+    def _save(self, root: Path, payload: dict, kind: str) -> ConsistencyEntity:
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValidationFailed("A name is required.")
+        entity_id = str(payload.get("id") or slugify(name))
+        folder = root / entity_id
+        existing = None
+        if (folder / "meta.yaml").is_file():
+            existing = self._read(folder, kind)
+        now = utcnow()
+        entity = ConsistencyEntity(
+            id=entity_id,
+            name=name,
+            description=str(payload.get("description") or ""),
+            seed=_as_int(payload.get("seed")),
+            image_paths=list(existing.image_paths) if existing else [],
+            created_at=(existing.created_at if existing else now),
+            updated_at=now,
+            kind=kind,
+        )
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "refs").mkdir(parents=True, exist_ok=True)
+        self._write_meta(folder, entity)
+        for image in payload.get("images") or []:
+            if isinstance(image, str) and image.startswith("data:"):
+                self.add_image(kind, entity.id, image)
+        return self._get(root, entity.id, kind)
+
+    def _delete(self, root: Path, entity_id: str, kind: str) -> None:
+        folder = root / entity_id
+        if not folder.exists():
+            raise AtelierError(f"{kind.title()} not found.", code="not_found", status_code=404)
+        import shutil
+
+        shutil.rmtree(folder)
+
+    def _read(self, folder: Path, kind: str) -> ConsistencyEntity:
+        raw = yaml.safe_load((folder / "meta.yaml").read_text(encoding="utf-8")) or {}
+        if not isinstance(raw, dict):
+            raise ValidationFailed(f"Broken {kind} metadata in {folder}")
+        images = []
+        for item in raw.get("images") or []:
+            path = Path(item)
+            if not path.is_absolute():
+                path = folder / path
+            if path.is_file():
+                images.append(str(path))
+        return ConsistencyEntity(
+            id=str(raw.get("id") or folder.name),
+            name=str(raw.get("name") or folder.name),
+            description=str(raw.get("description") or ""),
+            seed=_as_int(raw.get("seed")),
+            image_paths=images,
+            created_at=str(raw.get("created_at") or ""),
+            updated_at=str(raw.get("updated_at") or ""),
+            kind=kind,
+        )
+
+    def _write_meta(self, folder: Path, entity: ConsistencyEntity) -> None:
+        rel_images = []
+        for path in entity.image_paths:
+            try:
+                rel_images.append(str(Path(path).resolve().relative_to(folder.resolve())))
+            except ValueError:
+                rel_images.append(path)
+        payload = {
+            "id": entity.id,
+            "name": entity.name,
+            "description": entity.description,
+            "seed": entity.seed,
+            "images": rel_images,
+            "created_at": entity.created_at,
+            "updated_at": entity.updated_at,
+            "kind": entity.kind,
+        }
+        (folder / "meta.yaml").write_text(
+            yaml.safe_dump(payload, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+
+
+def slugify(name: str) -> str:
+    slug = _SLUG.sub("-", name.strip().lower()).strip("-")
+    return slug or uuid.uuid4().hex[:8]
+
+
+def _as_int(value) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None

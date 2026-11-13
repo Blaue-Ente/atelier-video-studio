@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Atelier — local video</title>
+    <title>Atelier — local studio</title>
     <link rel="stylesheet" href="/static/styles.css" />
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   </head>
@@ -12,11 +12,14 @@
     <header class="top">
       <div class="brand">
         <span class="mark">Atelier</span>
-        <span class="sub">Local video · Nikolay &amp; bot</span>
+        <span class="sub">Local studio · Nikolay &amp; bot</span>
       </div>
       <nav class="tabs" role="tablist">
-        <button class="tab is-active" data-tab="generate">Generate</button>
+        <button class="tab is-active" data-tab="generate">Video</button>
+        <button class="tab" data-tab="images">Images</button>
+        <button class="tab" data-tab="gallery">Gallery</button>
         <button class="tab" data-tab="queue">Queue</button>
+        <button class="tab" data-tab="consistency">Постоянство</button>
         <button class="tab" data-tab="settings">Settings</button>
       </nav>
       <div class="bind-note" id="bind-note">127.0.0.1 only</div>
@@ -45,6 +48,17 @@
               </label>
             </div>
             <p class="hint" id="model-meta"></p>
+
+            <div class="row">
+              <label>
+                <span>Character</span>
+                <select id="character"></select>
+              </label>
+              <label>
+                <span>Style</span>
+                <select id="style"></select>
+              </label>
+            </div>
 
             <div class="row">
               <label>
@@ -113,6 +127,158 @@
             <p class="hint">Estimates come from the model’s <code>pricing_skus</code>. Token SKUs are shown as unknown until the job completes. The billed amount is stored from <code>usage.cost</code>.</p>
             <div id="live-job" class="live-job" hidden></div>
           </aside>
+        </div>
+      </section>
+
+      <section id="view-images" class="view">
+        <div class="layout">
+          <form id="image-form" class="panel">
+            <label>
+              <span>Prompt</span>
+              <textarea id="img_prompt" rows="5" required placeholder="A three-quarter portrait of the same hero in a rain-soaked alley, neon on wet brick…"></textarea>
+            </label>
+            <label>
+              <span>Negative prompt <em>(if the model supports it)</em></span>
+              <textarea id="img_negative" rows="2" placeholder="blurry, extra fingers, watermark"></textarea>
+            </label>
+            <div class="row">
+              <label>
+                <span>Provider</span>
+                <select id="img_provider"></select>
+              </label>
+              <label class="grow">
+                <span>Model</span>
+                <div class="inline">
+                  <select id="img_model"></select>
+                  <button type="button" id="img_refresh" class="ghost">Refresh</button>
+                </div>
+              </label>
+            </div>
+            <p class="hint" id="img-model-meta"></p>
+            <div class="row">
+              <label>
+                <span>Character</span>
+                <select id="img_character"></select>
+              </label>
+              <label>
+                <span>Style</span>
+                <select id="img_style"></select>
+              </label>
+            </div>
+            <div class="row">
+              <label>
+                <span>Aspect ratio</span>
+                <select id="img_aspect"></select>
+              </label>
+              <label>
+                <span>Size</span>
+                <select id="img_size"></select>
+              </label>
+              <label>
+                <span>Count</span>
+                <input id="img_n" type="number" min="1" max="8" value="1" />
+              </label>
+            </div>
+            <div class="row">
+              <label>
+                <span>Seed <em>(optional)</em></span>
+                <input id="img_seed" type="number" placeholder="fixed seed for a look" />
+              </label>
+              <label class="file">
+                <span>Reference images</span>
+                <input id="img_refs" type="file" accept="image/*" multiple />
+                <small id="img_refs_name">None</small>
+              </label>
+            </div>
+            <div class="actions">
+              <button type="submit" id="img-submit">Generate images</button>
+              <p class="cost" id="img-cost-box">Cost: —</p>
+            </div>
+            <p class="error" id="img-error" hidden></p>
+          </form>
+          <aside class="panel side">
+            <h2>Still images</h2>
+            <p class="hint">OpenRouter lists models that output images. Generation uses <code>POST /api/v1/images</code> when available, otherwise chat completions with <code>modalities: ["image","text"]</code>. Character and style descriptions are prepended; their reference photos are sent as input images.</p>
+            <div id="img-live" class="live-job" hidden></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="view-gallery" class="view">
+        <div class="queue-head">
+          <h2>Gallery</h2>
+          <div class="inline wrap">
+            <select id="gal_kind">
+              <option value="">All types</option>
+              <option value="image">Images</option>
+              <option value="video">Videos</option>
+            </select>
+            <input id="gal_tag" type="text" placeholder="Filter tag or character" />
+            <button type="button" id="gal_refresh" class="ghost">Refresh</button>
+            <label class="file compact">
+              <span>Upload</span>
+              <input id="gal_upload" type="file" accept="image/*" multiple />
+            </label>
+          </div>
+        </div>
+        <div id="gallery-empty" class="empty">Nothing in the gallery yet. Generate an image or video, or upload a still.</div>
+        <div id="gallery-grid" class="gallery-grid"></div>
+      </section>
+
+      <section id="view-consistency" class="view">
+        <div class="layout">
+          <div class="panel">
+            <h2>Characters</h2>
+            <p class="hint">Name, description, optional fixed seed, and 1…N reference photos. Selected characters are prepended to prompts and their photos are sent as input images.</p>
+            <form id="character-form">
+              <label>
+                <span>Name</span>
+                <input id="ch_name" type="text" required placeholder="Mira, the courier" />
+              </label>
+              <label>
+                <span>Description</span>
+                <textarea id="ch_desc" rows="4" placeholder="Late twenties, short black hair with a silver streak, worn leather jacket, calm eyes…"></textarea>
+              </label>
+              <div class="row">
+                <label>
+                  <span>Fixed seed</span>
+                  <input id="ch_seed" type="number" />
+                </label>
+                <label class="file">
+                  <span>Reference photos</span>
+                  <input id="ch_images" type="file" accept="image/*" multiple />
+                </label>
+              </div>
+              <button type="submit">Save character</button>
+            </form>
+            <div id="character-list" class="entity-list"></div>
+          </div>
+          <div class="panel">
+            <h2>Styles</h2>
+            <p class="hint">Reusable look: lighting, palette, lens. Works the same way as characters.</p>
+            <form id="style-form">
+              <label>
+                <span>Name</span>
+                <input id="st_name" type="text" required placeholder="Wet neon noir" />
+              </label>
+              <label>
+                <span>Description</span>
+                <textarea id="st_desc" rows="4" placeholder="Anamorphic 2.39, cyan-magenta practicals, rain on glass, shallow depth of field…"></textarea>
+              </label>
+              <div class="row">
+                <label>
+                  <span>Fixed seed</span>
+                  <input id="st_seed" type="number" />
+                </label>
+                <label class="file">
+                  <span>Reference stills</span>
+                  <input id="st_images" type="file" accept="image/*" multiple />
+                </label>
+              </div>
+              <button type="submit">Save style</button>
+            </form>
+            <div id="style-list" class="entity-list"></div>
+          </div>
         </div>
       </section>
 
@@ -226,6 +392,7 @@
           <button type="button" id="player-close" class="ghost">Close</button>
         </header>
         <video id="player" controls playsinline></video>
+        <img id="player-image" alt="" hidden />
       </div>
     </div>
 

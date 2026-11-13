@@ -49,3 +49,41 @@ def openrouter_reference(image_url: str) -> dict:
         "type": "image_url",
         "image_url": {"url": image_url},
     }
+
+
+def decode_data_url(value: str) -> tuple[bytes, str]:
+    text = (value or "").strip()
+    if not text.startswith("data:"):
+        raise ValidationFailed("Expected a data URL.")
+    header, _, payload = text.partition(",")
+    mime = "image/png"
+    if ":" in header:
+        mime = header.split(":", 1)[1].split(";", 1)[0] or mime
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    return base64.b64decode(payload), mime
+
+
+def mime_to_suffix(mime: str) -> str:
+    mapping = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/webp": ".webp",
+        "image/gif": ".gif",
+        "video/mp4": ".mp4",
+        "video/webm": ".webm",
+    }
+    return mapping.get((mime or "").lower(), ".bin")
+
+
+def sniff_image_mime(data: bytes) -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"RIFF") and b"WEBP" in data[:16]:
+        return "image/webp"
+    if data.startswith(b"GIF8"):
+        return "image/gif"
+    return "image/png"

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.errors import ValidationFailed
-from app.schemas import GenerateRequest, VideoModel
+from app.schemas import GenerateRequest, ImageGenerateRequest, ImageModel, VideoModel
 
 
 def validate_request(model: VideoModel, request: GenerateRequest) -> None:
@@ -60,6 +60,39 @@ def validate_request(model: VideoModel, request: GenerateRequest) -> None:
     if request.seed is not None and model.seed is False:
         problems.append("This model does not support a seed.")
 
+    if problems:
+        raise ValidationFailed(" ".join(problems), supported=supported or None)
+
+
+def validate_image_request(model: ImageModel, request: ImageGenerateRequest) -> None:
+    problems: list[str] = []
+    supported: dict[str, Any] = {}
+    if not (request.prompt or "").strip() and not request.input_images:
+        problems.append("A prompt is required unless you attach reference images.")
+    n = int(request.n or 1)
+    if n < 1:
+        problems.append("Number of images must be at least 1.")
+    if model.max_n and n > int(model.max_n):
+        problems.append(f"This model allows at most {model.max_n} images per request.")
+        supported["max_n"] = model.max_n
+    if request.aspect_ratio and model.supported_aspect_ratios:
+        allowed = [str(x) for x in model.supported_aspect_ratios]
+        if request.aspect_ratio not in allowed:
+            problems.append(
+                f"aspect_ratio {request.aspect_ratio!r} is not supported. Supported: {allowed}"
+            )
+            supported["aspect_ratios"] = allowed
+    if request.size and model.supported_sizes:
+        allowed = [str(x) for x in model.supported_sizes]
+        if request.size not in allowed:
+            problems.append(f"size {request.size!r} is not supported. Supported: {allowed}")
+            supported["sizes"] = allowed
+    if request.seed is not None and model.seed is False:
+        problems.append("This model does not support a seed.")
+    if request.negative_prompt and model.negative_prompt is False:
+        problems.append("This model does not support a negative prompt.")
+    if request.input_images and model.input_images is False:
+        problems.append("This model does not accept reference images.")
     if problems:
         raise ValidationFailed(" ".join(problems), supported=supported or None)
 

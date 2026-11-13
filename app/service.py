@@ -6,8 +6,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from app.compose import collect_reference_images, compose_prompt, pick_seed
+from app.consistency import ConsistencyStore
 from app.db import Database, dump_params, utcnow
 from app.errors import AtelierError, MissingApiKey, SpendCapExceeded, ValidationFailed
+from app.gallery import Gallery
 from app.images import normalize_image_ref
 from app.paths import Paths
 from app.providers.registry import ProviderRegistry
@@ -25,25 +28,44 @@ class JobService:
         db: Database,
         registry: ProviderRegistry,
         settings: SettingsStore,
+        gallery: Gallery | None = None,
+        consistency: ConsistencyStore | None = None,
     ) -> None:
         self.paths = paths
         self.db = db
         self.registry = registry
         self.settings = settings
+        self.gallery = gallery
+        self.consistency = consistency
 
     async def prepare_request(self, payload: dict[str, Any]) -> tuple[GenerateRequest, VideoModel, CostEstimate]:
         provider_id = (payload.get("provider") or self.settings.current.default_provider or "openrouter").strip()
         model_id = (payload.get("model") or "").strip()
         if not model_id:
             raise ValidationFailed("Choose a model.")
-        prompt = (payload.get("prompt") or "").strip()
+        character = None
+        style = None
+        if payload.get("character_id") and self.consistency:
+            character = self.consistency.get_character(str(payload["character_id"]))
+        if payload.get("style_id") and self.consistency:
+            style = self.consistency.get_style(str(payload["style_id"]))
+        prompt = compose_prompt((payload.get("prompt") or "").strip(), character=character, style=style)
         first_frame = normalize_image_ref(payload.get("first_frame"))
         last_frame = normalize_image_ref(payload.get("last_frame"))
+        if payload.get("first_frame_asset_id") and self.gallery:
+            first_frame = self.gallery.data_url(self.gallery.get(str(payload["first_frame_asset_id"])))
+        if payload.get("last_frame_asset_id") and self.gallery:
+            last_frame = self.gallery.data_url(self.gallery.get(str(payload["last_frame_asset_id"])))
         refs_raw = payload.get("style_references") or payload.get("input_references") or []
         if isinstance(refs_raw, str):
             refs_raw = [refs_raw]
         style_references = [normalize_image_ref(item) for item in refs_raw]
         style_references = [item for item in style_references if item]
+        for asset_id in payload.get("reference_asset_ids") or []:
+            if self.gallery:
+                style_references.append(self.gallery.data_url(self.gallery.get(str(asset_id))))
+        extra_refs = collect_reference_images(character=character, style=style, extra=[])
+        style_references = extra_refs + style_references
         request = GenerateRequest(
             provider=provider_id,
             model=model_id,
@@ -53,11 +75,15 @@ class JobService:
             aspect_ratio=_clean_str(payload.get("aspect_ratio")),
             size=_clean_str(payload.get("size")),
             generate_audio=_as_bool(payload.get("generate_audio")),
-            seed=_as_int(payload.get("seed")),
+            seed=pick_seed(payload.get("seed"), character.seed if character else None, style.seed if style else None),
             first_frame=first_frame,
             last_frame=last_frame,
             style_references=style_references,
             provider_options=payload.get("provider_options") if isinstance(payload.get("provider_options"), dict) else None,
+            character_id=character.id if character else None,
+            style_id=style.id if style else None,
+            first_frame_asset_id=_clean_str(payload.get("first_frame_asset_id")),
+            last_frame_asset_id=_clean_str(payload.get("last_frame_asset_id")),
         )
         model = await self.registry.resolve_model(provider_id, model_id)
         validate_request(model, request)

@@ -1,37 +1,20 @@
-# UNVERIFIED TEMPLATE — Novita AI video
+# RETIRED — kept as a historical mapping for the old Novita /v3/async T2V APIs.
 #
-# Do not enable this file until you have confirmed the submit path, request body,
-# and submit-response job-id field against current Novita docs. Copy to
-# data/providers/novita.yaml only after that review.
+# Those models (Wan 2.2, Vidu Q3, Seedance 1.5, Kling v2.5, …) were retired in
+# 2026 and now return FUSION_MODEL_NOT_FOUND. Do not copy this file into
+# data/providers/. The working Novita adapter is config/providers/novita.yaml
+# (MiniMax H3 / H3 Max).
 #
-# Confirmed from Novita docs (retrieved 2026-11-13):
-#   - Auth: Authorization: Bearer <API key>
-#   - Poll: GET https://api.novita.ai/v3/async/task-result?task_id=
-#     https://docs.novita.ai/api-reference/model-apis-task-result
-#   - Poll statuses: TASK_STATUS_QUEUED | TASK_STATUS_PROCESSING |
-#     TASK_STATUS_SUCCEED | TASK_STATUS_FAILED
-#   - Result URL path: videos.0.video_url
-#   - Example T2V submit: POST https://api.novita.ai/v3/async/vidu-q3-pro-t2v
-#     mentioned in https://blogs.novita.ai/vidu-q3-pro-on-novita-ai/
-#
-# TODO — verify before spending money:
-#   - Submit response field for the task id (assumed: task_id)
-#   - Request field names (prompt, duration, resolution, aspect_ratio, seed, audio)
-#   - Whether each model uses its own submit path (mapped via models[].endpoint)
-#   - Cancel endpoint (none documented here → disabled)
-#   - Models catalogue endpoint (using manual models below)
-#
-# Docs index: https://docs.novita.ai/llms.txt
-# API base:   https://api.novita.ai
+# Docs for the old poll shape (no longer used for new work):
+# https://docs.novita.ai/api-reference/model-apis-task-result
 
-id: novita
+id: novita-async-retired
 kind: generic_http
-display_name: Novita AI
+display_name: Novita AI (retired /v3/async)
 docs_url: https://docs.novita.ai/api-reference/model-apis-task-result
 unverified: true
 warnings:
-  - "UNVERIFIED TEMPLATE. Confirm submit path and JSON fields against current Novita docs before using."
-  - "Each Novita video model currently uses its own /v3/async/<slug> path; this maps that via models[].endpoint."
+  - "RETIRED. /v3/async/<slug> T2V models return FUSION_MODEL_NOT_FOUND. Use config/providers/novita.yaml (MiniMax H3) instead."
 base_url: https://api.novita.ai
 timeout_seconds: 60
 auth:
@@ -40,7 +23,6 @@ auth:
   value_template: "Bearer {{api_key}}"
 submit:
   method: POST
-  # TODO: confirm that models[].endpoint is the right per-model path.
   path: "{{model_endpoint}}"
   json_body:
     prompt: $prompt
@@ -50,7 +32,6 @@ submit:
     seed: $seed
     audio: $generate_audio
   response:
-    # TODO: confirm the submit response uses task_id.
     job_id: task_id
     status: status
 poll:
@@ -77,8 +58,8 @@ list_models:
   mode: manual
 models:
   - id: vidu-q3-pro-t2v
-    name: Vidu Q3 Pro text-to-video (template)
-    description: "Unverified. Docs: https://blogs.novita.ai/vidu-q3-pro-on-novita-ai/"
+    name: Vidu Q3 Pro (retired)
+    description: "Retired Novita /v3/async model. Kept only so the old YAML mapping can be unit-tested."
     endpoint: /v3/async/vidu-q3-pro-t2v
     supported_durations: [4, 5, 8, 16]
     supported_resolutions: [540p, 720p, 1080p]

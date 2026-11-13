@@ -1,7 +1,7 @@
 [project]
 name = "atelier"
-version = "1.0.0"
-description = "Private local-only AI video studio"
+version = "1.1.0"
+description = "Private local-only AI video and image studio"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

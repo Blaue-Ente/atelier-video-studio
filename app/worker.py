@@ -7,6 +7,7 @@ from typing import Any
 
 from app.db import Database, utcnow
 from app.errors import ProviderError
+from app.gallery import Gallery
 from app.providers.registry import ProviderRegistry
 from app.schemas import ACTIVE_STATUSES, TERMINAL_STATUSES
 from app.service import JobService
@@ -22,11 +23,13 @@ class JobWorker:
         registry: ProviderRegistry,
         service: JobService,
         settings: SettingsStore,
+        gallery: Gallery | None = None,
     ) -> None:
         self.db = db
         self.registry = registry
         self.service = service
         self.settings = settings
+        self.gallery = gallery
         self._task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
 
@@ -143,6 +146,11 @@ class JobWorker:
                 )
                 fields["output_path"] = str(saved)
                 fields["completed_at"] = utcnow()
+                if self.gallery:
+                    try:
+                        self.gallery.ingest_job_output(job, str(saved), cost=result.cost_usd)
+                    except Exception:
+                        log.warning("Could not copy completed job %s into the gallery", job_id, exc_info=True)
             except Exception as exc:
                 fields["status"] = "failed"
                 fields["error_message"] = f"Video generated but download failed: {exc}"

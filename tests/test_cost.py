@@ -1,5 +1,5 @@
-from app.cost import estimate_cost
-from app.schemas import GenerateRequest, VideoModel
+from app.cost import estimate_cost, estimate_image_cost
+from app.schemas import GenerateRequest, ImageGenerateRequest, ImageModel, VideoModel
 
 
 def _model(skus: dict) -> VideoModel:
@@ -64,3 +64,16 @@ def test_missing_duration_for_per_second_is_unknown():
 def test_empty_skus_unknown():
     est = estimate_cost(_model({}), _req())
     assert est.known is False
+
+
+def test_image_pricing_times_n():
+    model = ImageModel(
+        id="img",
+        name="img",
+        provider="openrouter",
+        extra={"pricing": {"image": "0.03"}},
+    )
+    req = ImageGenerateRequest(provider="openrouter", model="img", prompt="x", n=2)
+    est = estimate_image_cost(model, req)
+    assert est.known is True
+    assert est.amount_usd == 0.06

@@ -10,6 +10,7 @@ from app.redact import mask_key
 ENV_KEY_ALIASES = {
     "openrouter": "OPENROUTER_API_KEY",
     "novita": "NOVITA_API_KEY",
+    "novita-image": "NOVITA_API_KEY",
     "nvidia": "NVIDIA_API_KEY",
     "nvidia-nim": "NVIDIA_API_KEY",
     "fal": "FAL_KEY",

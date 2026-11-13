@@ -94,6 +94,10 @@ class GenerateRequest:
     last_frame: str | None = None
     style_references: list[str] = field(default_factory=list)
     provider_options: dict[str, Any] | None = None
+    character_id: str | None = None
+    style_id: str | None = None
+    first_frame_asset_id: str | None = None
+    last_frame_asset_id: str | None = None
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
@@ -110,6 +114,10 @@ class GenerateRequest:
             "has_last_frame": bool(self.last_frame),
             "style_reference_count": len(self.style_references),
             "provider_options": self.provider_options,
+            "character_id": self.character_id,
+            "style_id": self.style_id,
+            "first_frame_asset_id": self.first_frame_asset_id,
+            "last_frame_asset_id": self.last_frame_asset_id,
         }
 
 
@@ -166,6 +174,7 @@ class JobRecord:
     parent_job_id: str | None = None
     extra_json: str = "{}"
     poll_count: int = 0
+    kind: str = "video"
 
     def to_public_dict(self) -> dict[str, Any]:
         import json
@@ -195,4 +204,167 @@ class JobRecord:
             "has_video": bool(self.output_path),
             "extra": extra,
             "poll_count": self.poll_count,
+            "kind": self.kind or "video",
+        }
+
+
+@dataclass
+class ImageModel:
+    id: str
+    name: str
+    provider: str
+    description: str = ""
+    supported_aspect_ratios: list[str] = field(default_factory=list)
+    supported_sizes: list[str] = field(default_factory=list)
+    supported_resolutions: list[str] = field(default_factory=list)
+    max_n: int = 4
+    negative_prompt: bool | None = None
+    seed: bool | None = None
+    input_images: bool | None = None
+    pricing_skus: dict[str, Any] = field(default_factory=dict)
+    source: str = "live"
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ImageModel:
+        known = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
+        payload = {k: v for k, v in data.items() if k in known}
+        extra = {k: v for k, v in data.items() if k not in known}
+        payload.setdefault("extra", {})
+        payload["extra"].update(extra)
+        payload.setdefault("provider", data.get("provider", ""))
+        payload.setdefault("id", str(data.get("id", "")))
+        payload.setdefault("name", str(data.get("name") or data.get("id") or "Unnamed model"))
+        if payload.get("max_n") in (None, ""):
+            payload["max_n"] = 4
+        return cls(**payload)
+
+
+@dataclass
+class ImageGenerateRequest:
+    provider: str
+    model: str
+    prompt: str
+    negative_prompt: str | None = None
+    n: int = 1
+    aspect_ratio: str | None = None
+    size: str | None = None
+    resolution: str | None = None
+    seed: int | None = None
+    input_images: list[str] = field(default_factory=list)
+    provider_options: dict[str, Any] | None = None
+    character_id: str | None = None
+    style_id: str | None = None
+    width: int | None = None
+    height: int | None = None
+
+    def to_public_dict(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "model": self.model,
+            "prompt": self.prompt,
+            "negative_prompt": self.negative_prompt,
+            "n": self.n,
+            "aspect_ratio": self.aspect_ratio,
+            "size": self.size,
+            "resolution": self.resolution,
+            "seed": self.seed,
+            "input_image_count": len(self.input_images),
+            "provider_options": self.provider_options,
+            "character_id": self.character_id,
+            "style_id": self.style_id,
+            "width": self.width,
+            "height": self.height,
+        }
+
+
+@dataclass
+class ImageBytes:
+    data: bytes
+    mime: str = "image/png"
+    url: str | None = None
+    seed: int | None = None
+
+
+@dataclass
+class ImageGenerateResult:
+    images: list[ImageBytes] = field(default_factory=list)
+    cost_usd: float | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class AssetRecord:
+    id: str
+    kind: str
+    path: str
+    title: str = ""
+    prompt: str = ""
+    model: str = ""
+    provider: str = ""
+    seed: int | None = None
+    character_id: str | None = None
+    style_id: str | None = None
+    cost: float | None = None
+    created_at: str = ""
+    tags: list[str] = field(default_factory=list)
+    source: str = "generated"
+    job_id: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_public_dict(self) -> dict[str, Any]:
+        from pathlib import Path
+
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "path": self.path,
+            "filename": Path(self.path).name if self.path else None,
+            "title": self.title,
+            "prompt": self.prompt,
+            "model": self.model,
+            "provider": self.provider,
+            "seed": self.seed,
+            "character_id": self.character_id,
+            "style_id": self.style_id,
+            "cost": self.cost,
+            "created_at": self.created_at,
+            "tags": list(self.tags),
+            "source": self.source,
+            "job_id": self.job_id,
+            "extra": self.extra,
+            "file_url": f"/api/assets/{self.id}/file",
+            "download_url": f"/api/assets/{self.id}/download",
+        }
+
+
+@dataclass
+class ConsistencyEntity:
+    id: str
+    name: str
+    description: str = ""
+    seed: int | None = None
+    image_paths: list[str] = field(default_factory=list)
+    created_at: str = ""
+    updated_at: str = ""
+    kind: str = "character"
+
+    def to_public_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "seed": self.seed,
+            "image_paths": list(self.image_paths),
+            "image_count": len(self.image_paths),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "kind": self.kind,
+            "image_urls": [
+                f"/api/consistency/{self.kind}s/{self.id}/images/{index}"
+                for index, _ in enumerate(self.image_paths)
+            ],
         }

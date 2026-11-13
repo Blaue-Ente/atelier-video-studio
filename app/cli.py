@@ -16,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     parser = argparse.ArgumentParser(
         prog="python -m app",
-        description="Atelier — private local AI video studio",
+        description="Atelier — private local AI video and image studio",
     )
     sub = parser.add_subparsers(dest="command")
 
@@ -39,6 +39,10 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--first-frame", help="Path, http URL, or data URL")
     gen.add_argument("--last-frame")
     gen.add_argument("--style-ref", action="append", default=[], dest="style_refs")
+    gen.add_argument("--character", dest="character_id")
+    gen.add_argument("--style", dest="style_id")
+    gen.add_argument("--first-frame-asset")
+    gen.add_argument("--last-frame-asset")
     gen.add_argument("--provider-options", help="JSON object passed through as provider options")
     gen.add_argument("--wait", action="store_true", help="Poll until the job finishes")
     gen.add_argument("--json", action="store_true", dest="as_json")
@@ -63,6 +67,27 @@ def main(argv: list[str] | None = None) -> int:
     models.add_argument("--provider", default="openrouter")
     models.add_argument("--refresh", action="store_true")
     models.add_argument("--json", action="store_true", dest="as_json")
+    models.add_argument("--images", action="store_true", help="List still-image models instead of video")
+
+    img = sub.add_parser("image", help="Generate still images")
+    img.add_argument("--provider", default="openrouter")
+    img.add_argument("--model", required=True)
+    img.add_argument("--prompt", required=True)
+    img.add_argument("--negative-prompt")
+    img.add_argument("--n", type=int, default=1)
+    img.add_argument("--aspect-ratio")
+    img.add_argument("--size")
+    img.add_argument("--seed", type=int)
+    img.add_argument("--character", dest="character_id", help="Character id from data/characters/")
+    img.add_argument("--style", dest="style_id", help="Style id from data/styles/")
+    img.add_argument("--ref", action="append", default=[], dest="refs", help="Reference image path, URL, or data URL")
+    img.add_argument("--json", action="store_true", dest="as_json")
+
+    gallery = sub.add_parser("gallery", help="List gallery assets")
+    gallery.add_argument("--kind", choices=["image", "video"])
+    gallery.add_argument("--tag")
+    gallery.add_argument("--json", action="store_true", dest="as_json")
+    gallery.add_argument("--limit", type=int, default=50)
 
     args = parser.parse_args(argv)
     if not args.command:
@@ -128,6 +153,15 @@ async def _async_cmd(args: argparse.Namespace) -> int:
             _print_job(job, as_json=False)
             return 0
         if args.command == "models":
+            if args.images:
+                items = await rt.image_registry.list_models(args.provider, force_refresh=args.refresh)
+                if args.as_json:
+                    print(json.dumps([m.to_dict() for m in items], indent=2))
+                else:
+                    for model in items:
+                        aspects = ",".join(model.supported_aspect_ratios) or "-"
+                        print(f"{model.id}\t{model.name}\taspect={aspects}")
+                return 0
             items = await rt.registry.list_models(args.provider, force_refresh=args.refresh)
             if args.as_json:
                 print(json.dumps([m.to_dict() for m in items], indent=2))
@@ -135,6 +169,52 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                 for model in items:
                     durs = ",".join(str(x) for x in model.supported_durations) or "-"
                     print(f"{model.id}\t{model.name}\tdurations={durs}")
+            return 0
+        if args.command == "image":
+            payload = {
+                "provider": args.provider,
+                "model": args.model,
+                "prompt": args.prompt,
+                "negative_prompt": args.negative_prompt,
+                "n": args.n,
+                "aspect_ratio": args.aspect_ratio,
+                "size": args.size,
+                "seed": args.seed,
+                "character_id": args.character_id,
+                "style_id": args.style_id,
+                "input_images": args.refs,
+            }
+            result = await rt.image_service.generate(payload)
+            if args.as_json:
+                print(json.dumps(result, indent=2))
+            else:
+                job = result["job"]
+                print(f"id        {job['id']}")
+                print(f"status    {job['status']}")
+                print(f"provider  {job['provider']}")
+                print(f"model     {job['model']}")
+                estimate = result.get("estimate") or {}
+                if estimate.get("known"):
+                    print(f"estimate  ${estimate.get('amount_usd')}")
+                else:
+                    print("estimate  unknown")
+                print(f"actual    {result.get('actual_cost') if result.get('actual_cost') is not None else '-'}")
+                for asset in result.get("assets") or []:
+                    print(f"asset     {asset['id']}  {asset['path']}")
+            return 0 if result["job"]["status"] == "completed" else 1
+        if args.command == "gallery":
+            items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
+            if args.as_json:
+                print(json.dumps([a.to_public_dict() for a in items], indent=2))
+            else:
+                if not items:
+                    print("Gallery is empty.")
+                    return 0
+                for asset in items:
+                    cost = f"${asset.cost:.4f}" if asset.cost is not None else "-"
+                    print(
+                        f"{asset.id}\t{asset.kind:6}\t{asset.provider}/{asset.model}\t{cost}\t{asset.title or (asset.prompt or '')[:50]}"
+                    )
             return 0
         return 1
     finally:
@@ -155,6 +235,10 @@ def _generate_payload(args: argparse.Namespace) -> dict[str, Any]:
         "first_frame": args.first_frame,
         "last_frame": args.last_frame,
         "style_references": args.style_refs,
+        "character_id": getattr(args, "character_id", None),
+        "style_id": getattr(args, "style_id", None),
+        "first_frame_asset_id": getattr(args, "first_frame_asset", None),
+        "last_frame_asset_id": getattr(args, "last_frame_asset", None),
     }
     if args.provider_options:
         payload["provider_options"] = json.loads(args.provider_options)

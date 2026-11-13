@@ -84,6 +84,12 @@ def request_context(request: Any, extra: dict[str, Any] | None = None) -> dict[s
         "last_frame": getattr(request, "last_frame", None),
         "style_references": getattr(request, "style_references", None),
         "provider_options": getattr(request, "provider_options", None),
+        "negative_prompt": getattr(request, "negative_prompt", None),
+        "n": getattr(request, "n", None),
+        "width": getattr(request, "width", None),
+        "height": getattr(request, "height", None),
+        "input_images": getattr(request, "input_images", None),
+        "first_image": (getattr(request, "input_images", None) or [None])[0],
     }
     if extra:
         ctx.update(extra)

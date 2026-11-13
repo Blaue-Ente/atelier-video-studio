@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.schemas import CostEstimate, GenerateRequest, VideoModel
+from app.schemas import CostEstimate, GenerateRequest, ImageGenerateRequest, ImageModel, VideoModel
 
 _TOKEN_RE = re.compile(r"token", re.I)
 _CENTS_RE = re.compile(r"cent", re.I)
@@ -154,6 +154,77 @@ def _normalize_resolution(value: str | None) -> str | None:
         if token in {a.lower() for a in aliases} or token == canonical:
             return canonical
     return token
+
+
+def estimate_image_cost(model: ImageModel, request: ImageGenerateRequest) -> CostEstimate:
+    n = max(1, int(request.n or 1))
+    extra = model.extra or {}
+    pricing = extra.get("pricing")
+    if isinstance(pricing, dict):
+        unit = _to_float(pricing.get("image") or pricing.get("output_image") or pricing.get("image_output"))
+        if unit is not None:
+            return CostEstimate(
+                known=True,
+                amount_usd=round(unit * n, 6),
+                sku_used="pricing.image",
+                components=[{"sku": "pricing.image", "unit_usd": unit, "count": n}],
+            )
+    if isinstance(pricing, list):
+        image_lines = [
+            item
+            for item in pricing
+            if isinstance(item, dict)
+            and str(item.get("billable") or item.get("unit") or "").lower() in {
+                "output_image",
+                "image",
+                "images",
+            }
+        ]
+        chosen = None
+        wanted = (request.resolution or request.size or "").lower()
+        for item in image_lines:
+            variant = str(item.get("variant") or item.get("resolution") or "").lower()
+            if wanted and variant and wanted in variant:
+                chosen = item
+                break
+        chosen = chosen or (image_lines[0] if image_lines else None)
+        if chosen:
+            unit = _to_float(chosen.get("cost_usd") or chosen.get("usd") or chosen.get("price"))
+            if unit is not None:
+                return CostEstimate(
+                    known=True,
+                    amount_usd=round(unit * n, 6),
+                    sku_used=str(chosen.get("billable") or "output_image"),
+                    components=[{"sku": chosen.get("billable"), "unit_usd": unit, "count": n}],
+                )
+    if model.pricing_skus:
+        fake_video = VideoModel(
+            id=model.id,
+            name=model.name,
+            provider=model.provider,
+            pricing_skus=model.pricing_skus,
+            extra=model.extra,
+        )
+        video_req = GenerateRequest(
+            provider=request.provider,
+            model=request.model,
+            prompt=request.prompt,
+            resolution=request.resolution,
+            size=request.size,
+            seed=request.seed,
+        )
+        estimate = estimate_cost(fake_video, video_req)
+        if estimate.known and estimate.amount_usd is not None:
+            estimate.amount_usd = round(estimate.amount_usd * n, 6)
+            estimate.components = list(estimate.components) + [{"sku": "n", "count": n}]
+            return estimate
+        if not estimate.known:
+            return estimate
+    return CostEstimate(
+        known=False,
+        amount_usd=None,
+        reason="This image model has no estimable price (no pricing.image / pricing_skus).",
+    )
 
 
 def _to_float(value: Any) -> float | None:
