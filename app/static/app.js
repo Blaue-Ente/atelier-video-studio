@@ -716,7 +716,7 @@ function renderKeys(data) {
   for (const id of [...ids].sort()) {
     const row = document.createElement("div");
     row.className = "key-row";
-    row.innerHTML = `<span>${escapeHtml(id)}</span><span>${present[id] ? escapeHtml(masked[id] or "set") : "not set"}</span>`;
+    row.innerHTML = `<span>${escapeHtml(id)}</span><span>${present[id] ? escapeHtml(masked[id] || "set") : "not set"}</span>`;
     box.appendChild(row);
   }
 }

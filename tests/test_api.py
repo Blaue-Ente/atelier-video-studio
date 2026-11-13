@@ -13,6 +13,8 @@ def test_ui_index_and_static(client):
     assert "/static/styles.css" in page.text
     js = client.get("/static/app.js")
     assert js.status_code == 200
+    assert 'masked[id] or ' not in js.text
+    assert "masked[id] ||" in js.text
     assert "Generate" in page.text
     assert "Images" in page.text
     assert "Gallery" in page.text
