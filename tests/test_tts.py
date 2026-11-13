@@ -10,7 +10,11 @@ from app.wavutil import wav_duration, write_silence_wav
 
 def test_script_split_headings_and_paragraphs():
     scenes = split_script(
-        """# Alley
+        """# Night Shift — episode 12
+
+Character: EJ Bailey
+
+## Alley
 Rain needles the brick. EJ Bailey waits under the awning.
 
 ## Dispatch
@@ -23,8 +27,12 @@ Black water, one sodium lamp.
 """
     )
     assert [s.title for s in scenes] == ["Alley", "Dispatch", "River"]
+    assert [s.id for s in scenes] == ["s01", "s02", "s03"]
     assert "awning" in scenes[0].text
-    assert scenes[2].id == "s03"
+    assert scenes[0].id == "s01"
+
+    titled = split_script("# Title Only\n\nCharacter: EJ Bailey\n")
+    assert titled == []
 
     paras = split_script("First paragraph is long enough to stand alone.\n\nSecond paragraph also has enough words.\n\nTiny.\n")
     assert len(paras) >= 2
@@ -39,7 +47,9 @@ def test_srt_from_estimated_timestamps():
     assert "-->" in srt
 
 
-def test_tts_engines_report_not_installed(runtime):
+def test_tts_engines_report_not_installed(runtime, monkeypatch):
+    monkeypatch.setattr("app.tts.kokoro_engine.KokoroEngine.installed", lambda self: False)
+    monkeypatch.setattr("app.tts.piper_engine.PiperEngine.installed", lambda self: False)
     listed = runtime.tts.list_public()
     ids = {item["id"] for item in listed}
     assert {"kokoro", "piper", "vibevoice", "elevenlabs"} <= ids
@@ -124,3 +134,39 @@ def test_long_scene_is_chunked_for_cpu(montage_runtime, fake_tts):
     assert result.extra.get("cpu_chunks", 1) >= 2
     assert len(fake_tts.calls) >= 2
     assert result.path.is_file()
+
+
+def test_h1_title_does_not_consume_s01():
+    from pathlib import Path
+
+    sample = (Path(__file__).resolve().parents[1] / "config/samples/ej-bailey-night-shift.md").read_text(
+        encoding="utf-8"
+    )
+    scenes = split_script(sample)
+    assert scenes[0].id == "s01"
+    assert scenes[0].title == "Alley"
+    assert "Night Shift" not in scenes[0].title
+    assert all(s.title != "Night Shift — episode 12" for s in scenes)
+
+
+def test_kokoro_pipeline_cached_per_voice_lang(tmp_path, monkeypatch):
+    from app.tts import kokoro_engine as ke
+
+    created: list[str] = []
+
+    class FakePipe:
+        def __init__(self, voice: str):
+            created.append(voice)
+
+        def __call__(self, text, voice=None, speed=1.0):
+            return iter([(None, None, [0.01] * 480)])
+
+    ke._PIPELINES.clear()
+    monkeypatch.setattr(ke, "create_kokoro_pipeline", lambda voice: FakePipe(voice))
+    monkeypatch.setattr(ke.KokoroEngine, "installed", lambda self: True)
+    engine = ke.KokoroEngine()
+    engine.synthesize("first scene rain", voice="am_fenrir", dest=tmp_path / "a.wav")
+    engine.synthesize("second scene radio", voice="am_fenrir", dest=tmp_path / "b.wav")
+    assert created == ["am_fenrir"]
+    engine.synthesize("fallback voice", voice="bm_george", dest=tmp_path / "c.wav")
+    assert created == ["am_fenrir", "bm_george"]

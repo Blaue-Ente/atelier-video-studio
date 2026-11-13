@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.render import AUDIO_RATE, split_duration
 from tests.conftest import TINY_PNG
 
 
@@ -65,6 +66,8 @@ def test_final_render_uses_xfade_loudnorm_subs(montage_runtime, fake_ffmpeg):
     assert "xfade" in blob
     assert "loudnorm" in blob
     assert "I=-14" in blob
+    assert "aresample=48000" in blob
+    assert "-shortest" not in blob
     assert "subtitles=" in blob
     assert "zoompan" in blob
     assert "sidechaincompress" not in blob
@@ -85,3 +88,45 @@ def test_music_ducking(montage_runtime):
     assert "sidechaincompress" in blob
     assert result["plan"]["duck"] is True
     assert result["plan"]["preview"] is True
+    assert "duration=longest" in blob
+
+
+def test_mix_covers_narration_and_resamples_48k(montage_runtime, fake_ffmpeg):
+    project = _project(montage_runtime, name="cover-audio")
+    still = montage_runtime.gallery.ingest_bytes(TINY_PNG, kind="image", mime="image/png", title="alley")
+    project.scenes[0].asset_ids = [still.id]
+    montage_runtime.montage.store.save(project)
+    montage_runtime.montage.narrate(project.name)
+    original_probe = montage_runtime.ffmpeg.probe_duration
+
+    def probe(path):
+        p = Path(path)
+        if p.suffix.lower() == ".wav":
+            return 12.0
+        return 10.0
+
+    montage_runtime.ffmpeg.probe_duration = probe  # type: ignore[method-assign]
+    try:
+        result = montage_runtime.montage.render(project.name, preview=False)
+    finally:
+        montage_runtime.ffmpeg.probe_duration = original_probe  # type: ignore[method-assign]
+    blob = " ".join(" ".join(cmd) for cmd in result["plan"]["commands"])
+    assert "tpad=stop_mode=clone" in blob
+    assert f"aresample={AUDIO_RATE}" in blob
+    assert f"-ar {AUDIO_RATE}" in blob or f"-ar  {AUDIO_RATE}" in blob
+    assert "-shortest" not in blob
+
+
+def test_all_scene_assets_share_duration(montage_runtime):
+    project = _project(montage_runtime, name="multi-still")
+    first = montage_runtime.gallery.ingest_bytes(TINY_PNG, kind="image", mime="image/png", title="a")
+    second = montage_runtime.gallery.ingest_bytes(TINY_PNG, kind="image", mime="image/png", title="b")
+    project.scenes[0].duration = 6.0
+    project.scenes[0].asset_ids = [first.id, second.id]
+    montage_runtime.montage.store.save(project)
+    plan = montage_runtime.montage.renderer.build_plan(project, preview=False)
+    slices = [shot for shot in plan.shots if shot.scene_id.startswith(project.scenes[0].id)]
+    assert len(slices) == 2
+    assert {shot.asset_id for shot in slices} == {first.id, second.id}
+    assert abs(sum(shot.duration for shot in slices) - 6.0) < 0.02
+    assert split_duration(6.0, 2) == [3.0, 3.0]

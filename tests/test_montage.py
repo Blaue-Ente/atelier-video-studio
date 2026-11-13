@@ -40,7 +40,9 @@ def test_project_save_and_split(montage_client, montage_runtime):
     assert disk.is_file()
 
 
-def test_tts_not_installed_on_default_client(client):
+def test_tts_not_installed_on_default_client(client, monkeypatch):
+    monkeypatch.setattr("app.tts.kokoro_engine.KokoroEngine.installed", lambda self: False)
+    monkeypatch.setattr("app.tts.piper_engine.PiperEngine.installed", lambda self: False)
     caps = client.get("/api/montage").json()
     kokoro = next(item for item in caps["tts"] if item["id"] == "kokoro")
     assert kokoro["installed"] is False
@@ -122,9 +124,13 @@ def test_cli_narrate_and_render(monkeypatch, montage_runtime, tmp_path, capsys):
     script = tmp_path / "episode.md"
     script.write_text(SCRIPT, encoding="utf-8")
     assert main(["narrate", "--text-file", str(script), "--engine", "kokoro", "--voice", "am_fenrir", "--project", "cli-ep"]) == 0
-    out = capsys.readouterr().out
-    assert "completed" in out or "id        " in out
+    narrate_out = capsys.readouterr().out
+    assert "completed" in narrate_out or "id        " in narrate_out
+    assert "engine    kokoro" in narrate_out
     assert main(["render", "--project", "cli-ep", "--preview"]) == 0
+    render_out = capsys.readouterr().out
+    assert "model     kokoro" not in render_out
+    assert "encoder   ffmpeg" in render_out
     project = montage_runtime.montage.get_project("cli-ep")
     assert project.narration_path
     assert Path(project.narration_path).is_file()

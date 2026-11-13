@@ -300,7 +300,13 @@ def _print_job(job: Any, *, as_json: bool) -> None:
     print(f"id        {job.id}")
     print(f"status    {job.status}")
     print(f"provider  {job.provider}")
-    print(f"model     {job.model}")
+    kind = getattr(job, "kind", "") or ""
+    if kind == "narrate":
+        print(f"engine    {job.model}")
+    elif kind == "render":
+        print(f"encoder   ffmpeg")
+    else:
+        print(f"model     {job.model}")
     if job.estimated_known:
         print(f"estimate  ${job.estimated_cost}")
     else:

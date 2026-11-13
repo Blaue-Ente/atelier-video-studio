@@ -794,7 +794,9 @@ function montagePayload() {
     title: card.querySelector(".scene-title").value,
     text: card.querySelector(".scene-text").value,
     shot_prompt: card.querySelector(".scene-prompt").value,
-    asset_ids: card.querySelector(".scene-asset").value ? [card.querySelector(".scene-asset").value] : [],
+    asset_ids: [...card.querySelector(".scene-asset").selectedOptions]
+      .map((opt) => opt.value)
+      .filter(Boolean),
   }));
   return {
     name: $("mt_name").value.trim() || "untitled",
@@ -855,9 +857,10 @@ function renderScenes(scenes) {
     const card = document.createElement("article");
     card.className = "scene-card";
     card.dataset.id = scene.id;
+    const chosen = new Set(scene.asset_ids || []);
     const options = [`<option value="">Title card (no asset)</option>`]
       .concat(assets.filter((a) => a.kind === "image" || a.kind === "video").map((a) => {
-        const selected = (scene.asset_ids || [])[0] === a.id ? " selected" : "";
+        const selected = chosen.has(a.id) ? " selected" : "";
         return `<option value="${escapeHtml(a.id)}"${selected}>${escapeHtml(a.kind)} · ${escapeHtml(a.title || a.filename || a.id)}</option>`;
       }));
     const dur = scene.duration != null ? `${Number(scene.duration).toFixed(1)}s narration` : "not narrated yet";
@@ -870,7 +873,7 @@ function renderScenes(scenes) {
       <label><span>Narration</span><textarea class="scene-text" rows="3">${escapeHtml(scene.text || "")}</textarea></label>
       <div class="row">
         <label><span>Shot / image prompt</span><input class="scene-prompt" type="text" value="${escapeHtml(scene.shot_prompt || "")}" /></label>
-        <label><span>Gallery asset</span><select class="scene-asset">${options.join("")}</select></label>
+        <label><span>Gallery assets (Ctrl/Cmd-click; duration is split across all)</span><select class="scene-asset" multiple size="4">${options.join("")}</select></label>
       </div>
     `;
     box.appendChild(card);

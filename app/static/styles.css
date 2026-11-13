@@ -192,5 +192,6 @@ video { width: 100%; max-height: 70vh; background: #000; }
 .scene-card header { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
 .scene-card textarea { min-height: 4.5rem; }
 .scene-card .row { margin-top: 0.5rem; }
+select.scene-asset[multiple] { min-height: 5.5rem; }
 #montage-actions { flex-wrap: wrap; }
 .progress-line { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.8rem; color: var(--amber); }

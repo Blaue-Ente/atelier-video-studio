@@ -269,10 +269,16 @@ class MontageService:
         project = self.store.load(name)
         job_id = uuid.uuid4().hex[:12]
         payload = {"project": project.name, **(extra or {})}
+        if kind == "render":
+            model = "ffmpeg"
+        elif kind == "narrate":
+            model = str(payload.get("engine") or project.engine or "kokoro")
+        else:
+            model = str(payload.get("engine") or project.engine or "ffmpeg")
         job = JobRecord(
             id=job_id,
             provider="local",
-            model=payload.get("engine") or project.engine or "ffmpeg",
+            model=model,
             prompt=f"{kind}:{project.name}",
             status="queued",
             params_json=dump_params(payload),

@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass, field
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.+)$")
+_H1 = re.compile(r"^#\s+(.+)$")
+_HEADING = re.compile(r"^(#{2,6})\s+(.+)$")
 _HR = re.compile(r"^-{3,}\s*$")
 _SCENE_LABEL = re.compile(r"^(scene|сцена)\s*[:.\-]\s*(.+)$", re.I)
 
@@ -25,17 +26,20 @@ def split_script(text: str) -> list[ScriptScene]:
         return []
     chunks = _split_blocks(raw)
     scenes: list[ScriptScene] = []
-    for index, (title, body) in enumerate(chunks, start=1):
+    for title, body in chunks:
         body = _clean_body(body)
-        if not body:
+        if not body or _is_preamble(title, body):
             continue
+        index = len(scenes) + 1
         scene_id = f"s{index:02d}"
         heading = title.strip() or f"Scene {index}"
         scenes.append(ScriptScene(id=scene_id, title=heading, text=body, shot_prompt=_default_shot(heading, body)))
-    if not scenes and raw:
-        scenes.append(
-            ScriptScene(id="s01", title="Scene 1", text=raw, shot_prompt=_default_shot("Scene 1", raw))
-        )
+    if not scenes:
+        leftover = _strip_document_title(raw)
+        if leftover:
+            scenes.append(
+                ScriptScene(id="s01", title="Scene 1", text=leftover, shot_prompt=_default_shot("Scene 1", leftover))
+            )
     return scenes
 
 
@@ -54,8 +58,13 @@ def _split_blocks(text: str) -> list[tuple[str, str]]:
         buf = []
 
     for line in lines:
+        h1 = _H1.match(line)
         heading = _HEADING.match(line)
         labeled = _SCENE_LABEL.match(line.strip())
+        if h1:
+            # Document title — never a scene. Preamble under it is flushed untitled.
+            flush()
+            continue
         if heading:
             flush()
             title = heading.group(2).strip()
@@ -70,6 +79,8 @@ def _split_blocks(text: str) -> list[tuple[str, str]]:
         buf.append(line)
     flush()
     if len(blocks) == 1 and not blocks[0][0]:
+        if _is_preamble("", blocks[0][1]):
+            return []
         return _paragraph_blocks(blocks[0][1])
     return blocks
 
@@ -86,6 +97,34 @@ def _paragraph_blocks(text: str) -> list[tuple[str, str]]:
         else:
             merged.append(chunk)
     return [(f"Scene {i}", body) for i, body in enumerate(merged, start=1)]
+
+
+def _is_preamble(title: str, body: str) -> bool:
+    """Drop untitled front matter such as 'Character: EJ Bailey' under a # title."""
+    if title.strip():
+        return False
+    text = (body or "").strip()
+    if not text:
+        return True
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(text.split()) <= 16 and lines and all(":" in ln and len(ln.split()) <= 10 for ln in lines):
+        return True
+    return False
+
+
+def _strip_document_title(text: str) -> str:
+    lines = (text or "").split("\n")
+    out: list[str] = []
+    skipped_h1 = False
+    for line in lines:
+        if not skipped_h1 and _H1.match(line):
+            skipped_h1 = True
+            continue
+        out.append(line)
+    body = "\n".join(out).strip()
+    if _is_preamble("", body):
+        return ""
+    return body
 
 
 def _clean_body(body: str) -> str:

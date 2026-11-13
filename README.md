@@ -12,7 +12,7 @@ Default image provider: **OpenRouter Image API** (chat completions with `modalit
 
 ## Requirements
 
-- Python 3.10+ (3.12 is fine)
+- **Python 3.10–3.12** (3.12 preferred). **Not 3.13** — Kokoro does not install there. `start.sh` / `start.bat` look for 3.12.
 - Windows, macOS, or Linux (including an Ubuntu server with CPU only — no GPU needed; generation runs at the provider)
 - **ffmpeg** on PATH for Montage / Render (the app starts without it; Preview and Final stay disabled until it is installed)
 
@@ -117,13 +117,13 @@ Engines are optional extras. Atelier starts without them and the Montage tab sho
 | **VibeVoice** | optional | GPU package *or* `VIBEVOICE_URL` | **Research-only license, needs GPU, max ~10 min.** Unverified in this build. Prefer Kokoro for long episodes. |
 | **ElevenLabs** | no | API key (`ELEVENLABS_API_KEY` or Settings id `elevenlabs`) | Cloud. Same key pattern as video providers. |
 
-Script input is plain text or markdown. Atelier splits on headings (`##`), `---` rules, or `Scene:` labels, otherwise on paragraphs. A 10–12 minute episode is narrated **scene by scene** on CPU (long scenes are chunked to ~90 words) so Kokoro never has to speak the whole cut in one call. Each chunk is cached under `data/cache/tts/` by text hash, then concatenated. Word timestamps come from the engine when it provides them, otherwise from duration estimates, or **faster-whisper** alignment if you `pip install faster-whisper`. An `.srt` is written next to the WAV.
+Script input is plain text or markdown. A leading `# title` is the document title, not a scene — scenes start at `s01` from `##` headings, `---` rules, or `Scene:` labels, otherwise paragraphs. A 10–12 minute episode is narrated **scene by scene** on CPU (long scenes are chunked to ~90 words) so Kokoro never has to speak the whole cut in one call. Each chunk is cached under `data/cache/tts/` by text hash, then concatenated. Word timestamps come from the engine when it provides them, otherwise from duration estimates, or **faster-whisper** alignment if you `pip install faster-whisper`. An `.srt` is written next to the WAV.
 
 A starter script with character **EJ Bailey** is at `config/samples/ej-bailey-night-shift.md`.
 
 ### Timeline (ffmpeg)
 
-Each scene is fitted to its narration length: stills get a Ken Burns pan/zoom; clips are trimmed, looped, or speed-ramped. Shots crossfade. Optional grade LUT/presets (`steel_blue_night`, `warm_gold`, `bleach`, `teal_orange`), film grain, intro/outro cards, watermark, burned-in subtitles. Background music from the Gallery is ducked under narration. Loudness is normalized to **-14 LUFS**.
+Each scene is fitted to its narration length: stills get a Ken Burns pan/zoom; clips are trimmed, looped, or speed-ramped. **Every gallery asset on a scene is used** — narration time is split across them. Shots crossfade (clip lengths are extended so the 0.4s fade does not eat picture). If the picture is still shorter than the voice track, the **last frame is held**. Narration is never truncated. Optional grade LUT/presets (`steel_blue_night`, `warm_gold`, `bleach`, `teal_orange`), film grain, intro/outro cards, watermark, burned-in subtitles. Background music from the Gallery is ducked under narration. Loudness is normalized to **-14 LUFS**, then resampled to **48 kHz**.
 
 **Auto-fill:** empty scenes can generate a still via the Images step (character/style consistency). Optionally animate that still with a video model. The cost estimate is shown first; nothing spends until you click **Confirm auto-fill**.
 
@@ -155,7 +155,7 @@ python -m pip install kokoro soundfile
 .venv\Scripts\python -m pip install kokoro soundfile
 ```
 
-First run downloads the 82M weights. No GPU. If `am_fenrir` fails, Atelier retries **`bm_george`**, then Piper **`en_US-bryce-medium`**.
+Use the **3.12 venv** (`python3.12 -m venv .venv`). Kokoro 0.9 does not install on Python 3.13. First run downloads the 82M weights. No GPU. If `am_fenrir` fails, Atelier retries **`bm_george`**, then Piper **`en_US-bryce-medium`**. The same `KPipeline` is reused across scenes for a given voice/language.
 
 **Piper (public-domain fallback)**
 
@@ -291,9 +291,9 @@ Tests mock HTTP, TTS, and ffmpeg. They do not call OpenRouter, Novita, NVIDIA, o
 
 ## Бърз старт (български)
 
-**Инсталация.** Нужен е Python 3.10+. Свалете тази папка на компютъра.
+**Инсталация.** Нужен е **Python 3.12** (стават и 3.10/3.11). **Не 3.13** — Kokoro не се инсталира. Свалете тази папка на компютъра.
 
-**Windows.** Двойно кликване на `start.bat` (или `.\start.ps1` в PowerShell). Първото пускане създава `.venv` и инсталира библиотеките, после отваря `http://127.0.0.1:8765/`.
+**Windows.** Двойно кликване на `start.bat` (или `.\start.ps1` в PowerShell). Скриптът търси Python 3.12 и предупреждава ако липсва **espeak-ng**. Първото пускане създава `.venv` и инсталира библиотеките, после отваря `http://127.0.0.1:8765/`.
 
 **Linux (и macOS).** `chmod +x start.sh && ./start.sh`. На сървър без монитор: `./start.sh --no-browser`.
 

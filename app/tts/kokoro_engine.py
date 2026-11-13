@@ -1,12 +1,41 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
+from typing import Any
 
 from app.tts.base import TTSResult, WordTimestamp
 from app.tts.common import engine_public_info
 from app.tts.defaults import DEFAULT_SPEED, DEFAULT_VOICE, KOKORO_FALLBACK_VOICE
 from app.tts.timestamps import estimate_word_times, timestamps_from_alignment
 from app.wavutil import write_float_wav, wav_duration
+
+_PIPELINES: dict[str, Any] = {}
+_PIPELINE_LOCK = threading.Lock()
+
+
+def pipeline_cache_key(voice: str) -> str:
+    lang = "b" if (voice or "").startswith("b") else "a"
+    return f"{lang}:{voice}"
+
+
+def create_kokoro_pipeline(voice: str):
+    """Build a KPipeline. Isolated so tests can stub construction."""
+    from kokoro import KPipeline  # type: ignore
+
+    lang = "b" if (voice or "").startswith("b") else "a"
+    return KPipeline(lang_code=lang)
+
+
+def get_kokoro_pipeline(voice: str):
+    key = pipeline_cache_key(voice)
+    with _PIPELINE_LOCK:
+        pipe = _PIPELINES.get(key)
+        if pipe is None:
+            pipe = create_kokoro_pipeline(voice)
+            _PIPELINES[key] = pipe
+        return pipe
+
 
 KOKORO_VOICES = [
     {"id": "am_fenrir", "name": "Fenrir (US, default)", "default": True},
@@ -84,10 +113,7 @@ class KokoroEngine:
         )
 
     def _run(self, text: str, voice: str, dest: Path) -> TTSResult:
-        from kokoro import KPipeline  # type: ignore
-
-        lang = "b" if voice.startswith("b") else "a"
-        pipeline = KPipeline(lang_code=lang)
+        pipeline = get_kokoro_pipeline(voice)
         chunks: list = []
         rate = 24000
         try:
