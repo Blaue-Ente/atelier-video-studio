@@ -9,7 +9,7 @@ from app.errors import ValidationFailed
 from tests.conftest import TINY_PNG
 
 SCRIPT = """## Alley
-Rain needles the brick. Mira waits under the awning.
+Rain needles the brick. EJ Bailey waits under the awning.
 
 ## Dispatch
 The radio clicks. A job uptown, cash only.
@@ -45,6 +45,15 @@ def test_tts_not_installed_on_default_client(client):
     kokoro = next(item for item in caps["tts"] if item["id"] == "kokoro")
     assert kokoro["installed"] is False
     assert kokoro["status"] == "not installed"
+    defaults = caps["tts_defaults"]
+    assert defaults["voice"] == "am_fenrir"
+    assert defaults["speed"] == 1.0
+    assert any(item["voice"] == "en_US-bryce-medium" for item in defaults["fallbacks"])
+    assert any(item["voice"] == "en_US-ryan" for item in defaults["blocked"])
+    page = client.get("/")
+    assert "EJ Bailey" in page.text
+    assert "Jonas" not in page.text
+    assert "am_fenrir" in client.get("/static/app.js").text
 
 
 @pytest.mark.asyncio
@@ -112,7 +121,7 @@ def test_cli_narrate_and_render(monkeypatch, montage_runtime, tmp_path, capsys):
     monkeypatch.setattr("app.cli.build_runtime", lambda: montage_runtime)
     script = tmp_path / "episode.md"
     script.write_text(SCRIPT, encoding="utf-8")
-    assert main(["narrate", "--text-file", str(script), "--engine", "kokoro", "--voice", "am_michael", "--project", "cli-ep"]) == 0
+    assert main(["narrate", "--text-file", str(script), "--engine", "kokoro", "--voice", "am_fenrir", "--project", "cli-ep"]) == 0
     out = capsys.readouterr().out
     assert "completed" in out or "id        " in out
     assert main(["render", "--project", "cli-ep", "--preview"]) == 0

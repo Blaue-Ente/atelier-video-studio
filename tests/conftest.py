@@ -226,7 +226,7 @@ class FakeTTS:
         return True
 
     def voices(self) -> list[dict[str, str]]:
-        return [{"id": "am_michael", "name": "Michael"}, {"id": "bm_george", "name": "George"}]
+        return [{"id": "am_fenrir", "name": "Fenrir"}, {"id": "bm_george", "name": "George"}]
 
     def install_hint(self) -> dict[str, str]:
         return {"linux": "n/a", "windows": "n/a", "macos": "n/a"}
@@ -246,7 +246,7 @@ class FakeTTS:
             path=dest,
             duration=actual,
             timestamps=estimate_word_times(text, actual),
-            extra={"voice": voice or "am_michael"},
+            extra={"voice": voice or "am_fenrir", "speed": 1.0},
         )
 
 
@@ -271,7 +271,7 @@ class FakeFfmpegRunner:
 async def _fake_polish(script: str, model: str) -> dict:
     return {
         "title": "Night Shift — Episode 12",
-        "description": "Mira waits in the rain. A 12-minute alley episode.",
+        "description": "EJ Bailey waits in the rain. A 12-minute alley episode.",
         "scenes": [
             {"title": "Alley", "text": "Rain needles the brick.", "shot_prompt": "wet neon alley, night, 16:9"},
             {"title": "Radio", "text": "The dispatch clicks twice.", "shot_prompt": "close-up radio, cyan practicals"},

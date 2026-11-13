@@ -4,15 +4,17 @@ from pathlib import Path
 
 from app.tts.base import TTSResult, WordTimestamp
 from app.tts.common import engine_public_info
+from app.tts.defaults import DEFAULT_SPEED, DEFAULT_VOICE, KOKORO_FALLBACK_VOICE
 from app.tts.timestamps import estimate_word_times, timestamps_from_alignment
 from app.wavutil import write_float_wav, wav_duration
 
 KOKORO_VOICES = [
+    {"id": "am_fenrir", "name": "Fenrir (US, default)", "default": True},
+    {"id": "bm_george", "name": "George (UK, fallback)", "fallback": True},
     {"id": "am_michael", "name": "Michael (US)"},
     {"id": "am_adam", "name": "Adam (US)"},
     {"id": "af_heart", "name": "Heart (US)"},
     {"id": "af_bella", "name": "Bella (US)"},
-    {"id": "bm_george", "name": "George (UK)"},
     {"id": "bm_lewis", "name": "Lewis (UK)"},
     {"id": "bf_emma", "name": "Emma (UK)"},
     {"id": "bf_isabella", "name": "Isabella (UK)"},
@@ -40,27 +42,59 @@ class KokoroEngine:
         return list(KOKORO_VOICES)
 
     def install_hint(self) -> dict[str, str]:
-        pip = "python -m pip install 'kokoro>=0.9' soundfile"
+        pip = "python -m pip install kokoro soundfile"
         return {
-            "linux": f"{pip}   # CPU is enough; first run downloads the 82M weights",
-            "windows": f"{pip}   # in the Atelier venv: .venv\\Scripts\\python -m pip install kokoro soundfile",
-            "macos": pip,
+            "linux": f"sudo apt install espeak-ng && {pip}   # CPU; default voice am_fenrir at speed 1.0",
+            "windows": (
+                "Install eSpeak NG from https://github.com/espeak-ng/espeak-ng/releases "
+                f"(or choco install espeak), then {pip}   # in the Atelier venv"
+            ),
+            "macos": f"brew install espeak-ng && {pip}",
         }
 
     def public_info(self) -> dict:
-        return engine_public_info(self, kind="local_tts", extra={"default": True, "cpu": True})
+        return engine_public_info(
+            self,
+            kind="local_tts",
+            extra={
+                "default": True,
+                "cpu": True,
+                "default_voice": DEFAULT_VOICE,
+                "fallback_voice": KOKORO_FALLBACK_VOICE,
+                "speed": DEFAULT_SPEED,
+                "language": "en",
+            },
+        )
 
     def synthesize(self, text: str, *, voice: str | None, dest: Path) -> TTSResult:
         if not self.installed():
             raise RuntimeError("Kokoro is not installed. " + self.install_hint()["linux"])
+        chosen = (voice or DEFAULT_VOICE).strip()
+        candidates = [chosen]
+        if chosen != KOKORO_FALLBACK_VOICE:
+            candidates.append(KOKORO_FALLBACK_VOICE)
+        last_error: Exception | None = None
+        for candidate in candidates:
+            try:
+                return self._run(text, candidate, dest)
+            except Exception as exc:
+                last_error = exc
+        raise RuntimeError(
+            f"Kokoro failed for {candidates} (default {DEFAULT_VOICE}, fallback {KOKORO_FALLBACK_VOICE}): {last_error}"
+        )
+
+    def _run(self, text: str, voice: str, dest: Path) -> TTSResult:
         from kokoro import KPipeline  # type: ignore
 
-        chosen = (voice or "am_michael").strip()
-        lang = "b" if chosen.startswith("b") else "a"
+        lang = "b" if voice.startswith("b") else "a"
         pipeline = KPipeline(lang_code=lang)
         chunks: list = []
         rate = 24000
-        for _gs, _ps, audio in pipeline(text, voice=chosen):
+        try:
+            generator = pipeline(text, voice=voice, speed=DEFAULT_SPEED)
+        except TypeError:
+            generator = pipeline(text, voice=voice)
+        for _gs, _ps, audio in generator:
             chunks.append(audio)
             rate = int(getattr(audio, "samplerate", None) or getattr(pipeline, "sample_rate", rate) or 24000)
         if not chunks:
@@ -70,7 +104,12 @@ class KokoroEngine:
         write_float_wav(dest, samples, rate=rate)
         duration = wav_duration(dest)
         stamps = _maybe_stamps(chunks, text, duration)
-        return TTSResult(path=dest, duration=duration, timestamps=stamps, extra={"engine": self.id, "voice": chosen})
+        return TTSResult(
+            path=dest,
+            duration=duration,
+            timestamps=stamps,
+            extra={"engine": self.id, "voice": voice, "speed": DEFAULT_SPEED, "language": "en"},
+        )
 
 
 def _concat_audio(chunks: list):

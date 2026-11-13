@@ -8,8 +8,9 @@ from typing import Any
 from app.errors import ValidationFailed
 from app.paths import Paths
 from app.projects import MontageProject, SceneState
-from app.scriptsplit import split_script
+from app.scriptsplit import chunk_text_for_cpu, split_script
 from app.tts.base import TTSResult, WordTimestamp
+from app.tts.defaults import DEFAULT_ENGINE, DEFAULT_VOICE, PIPER_DEFAULT_VOICE
 from app.tts.registry import TTSRegistry
 from app.tts.timestamps import offset_timestamps, timestamps_for_audio, write_srt
 from app.wavutil import concat_wavs, wav_duration, write_silence_wav
@@ -31,8 +32,7 @@ class NarrationService:
             ]
         if not project.scenes:
             raise ValidationFailed("Script is empty — nothing to narrate.")
-        engine = self.tts.require_ready(project.engine or "kokoro")
-        voice = project.voice
+        engine, voice = self._resolve(project.engine, project.voice)
         wavs: list[Path] = []
         all_stamps: list[WordTimestamp] = []
         offset = 0.0
@@ -80,17 +80,60 @@ class NarrationService:
             dest = self.paths.tts_cache_dir / "empty.wav"
             write_silence_wav(dest, 0.4)
             return TTSResult(path=dest, duration=0.4, timestamps=[])
-        engine = self.tts.require_ready(engine_id)
+        engine, voice = self._resolve(engine_id, voice)
         cached = self._cache_lookup(engine.id, voice, body)
         if cached:
             return cached
+        pieces = chunk_text_for_cpu(body)
         dest = self._cache_wav_path(engine.id, voice, body)
-        result = engine.synthesize(body, voice=voice, dest=dest)
+        if len(pieces) == 1:
+            result = self._synthesize_one(engine, pieces[0], voice)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(result.path.read_bytes())
+            result.path = dest
+            result.extra = {**(result.extra or {}), "cpu_chunks": 1}
+        else:
+            wavs: list[Path] = []
+            stamps: list[WordTimestamp] = []
+            offset = 0.0
+            for index, piece in enumerate(pieces):
+                part = self._synthesize_one(engine, piece, voice, suffix=f"p{index:02d}")
+                wavs.append(part.path)
+                stamps.extend(offset_timestamps(part.timestamps, offset))
+                offset += part.duration
+            concat_wavs(wavs, dest)
+            result = TTSResult(
+                path=dest,
+                duration=offset,
+                timestamps=stamps,
+                extra={"engine": engine.id, "voice": voice, "cpu_chunks": len(pieces)},
+            )
         stamps = timestamps_for_audio(result.path, body, result.timestamps)
         result.timestamps = stamps
         if result.duration <= 0 and result.path.is_file():
             result.duration = wav_duration(result.path)
         self._cache_store(engine.id, voice, body, result)
+        return result
+
+    def _resolve(self, engine_id: str | None, voice: str | None):
+        wanted = (engine_id or DEFAULT_ENGINE).strip().lower()
+        chosen_voice = (voice or (DEFAULT_VOICE if wanted == "kokoro" else PIPER_DEFAULT_VOICE)).strip()
+        try:
+            return self.tts.require_ready(wanted), chosen_voice
+        except ValidationFailed as exc:
+            if wanted == DEFAULT_ENGINE:
+                try:
+                    return self.tts.require_ready("piper"), PIPER_DEFAULT_VOICE
+                except ValidationFailed:
+                    raise exc
+            raise
+
+    def _synthesize_one(self, engine, text: str, voice: str | None, *, suffix: str = "full") -> TTSResult:
+        dest = self._cache_dir(engine.id, voice) / f"chunk-{suffix}.wav"
+        result = engine.synthesize(text, voice=voice, dest=dest)
+        result.timestamps = timestamps_for_audio(result.path, text, result.timestamps)
+        if result.duration <= 0 and result.path.is_file():
+            result.duration = wav_duration(result.path)
         return result
 
     def _cache_key(self, engine_id: str, voice: str | None, text: str) -> str:

@@ -102,6 +102,35 @@ def _default_shot(title: str, body: str) -> str:
     return f"{title}: {snippet}".strip()
 
 
+def chunk_text_for_cpu(text: str, max_words: int | None = None) -> list[str]:
+    """Split a scene into CPU-sized pieces so a 10–12 min episode never hits the engine as one blob."""
+    from app.tts.defaults import CPU_CHUNK_MAX_WORDS
+
+    body = (text or "").strip()
+    limit = max(20, int(max_words or CPU_CHUNK_MAX_WORDS))
+    if not body:
+        return []
+    if len(body.split()) <= limit:
+        return [body]
+    sentences = re.split(r"(?<=[.!?…])\s+", body)
+    chunks: list[str] = []
+    buf: list[str] = []
+    count = 0
+    for sentence in sentences:
+        words = sentence.split()
+        if not words:
+            continue
+        if count + len(words) > limit and buf:
+            chunks.append(" ".join(buf))
+            buf = []
+            count = 0
+        buf.append(sentence)
+        count += len(words)
+    if buf:
+        chunks.append(" ".join(buf))
+    return chunks or [body]
+
+
 def scenes_from_dicts(items: list[dict]) -> list[ScriptScene]:
     out = []
     for index, item in enumerate(items or [], start=1):

@@ -56,7 +56,7 @@ class MontageProject:
     script: str = ""
     scenes: list[SceneState] = field(default_factory=list)
     engine: str = "kokoro"
-    voice: str | None = "am_michael"
+    voice: str | None = "am_fenrir"
     aspect: str = "16:9"
     resolution: str = "1080p"
     fps: int = 24

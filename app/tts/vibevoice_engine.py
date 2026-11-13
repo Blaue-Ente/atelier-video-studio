@@ -5,21 +5,23 @@ import os
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from app.errors import ValidationFailed
 from app.tts.base import TTSResult
 from app.tts.common import engine_public_info
-from app.tts.timestamps import estimate_word_times
+from app.tts.defaults import VIBEVOICE_LICENSE_NOTE, VIBEVOICE_MAX_MINUTES
+from app.tts.timestamps import estimate_duration, estimate_word_times
 from app.wavutil import wav_duration, write_silence_wav
 
 
 class VibeVoiceEngine:
-    """Long-form TTS. GPU-oriented; unverified in this environment.
+    """Optional long-form TTS. Research-only license, needs GPU, max ~10 min.
 
     Runs locally if the `vibevoice` package is importable, otherwise POSTs
     `{text, voice}` JSON to `VIBEVOICE_URL` (plain HTTP or a Gradio `/api/predict`).
     """
 
     id = "vibevoice"
-    display_name = "VibeVoice (unverified)"
+    display_name = "VibeVoice (research-only)"
     docs_url = "https://huggingface.co/microsoft/VibeVoice-1.5B"
     unverified = True
 
@@ -41,15 +43,16 @@ class VibeVoiceEngine:
         return [{"id": item.strip(), "name": item.strip()} for item in raw.split(",") if item.strip()]
 
     def install_hint(self) -> dict[str, str]:
-        local = (
-            "GPU recommended. pip install vibevoice  "
-            "(or git clone https://github.com/microsoft/VibeVoice) "
-            "OR run a local Gradio/HTTP server and set VIBEVOICE_URL."
+        note = (
+            f"{VIBEVOICE_LICENSE_NOTE}. Optional extra — the app starts without it. "
+            "pip install vibevoice (or git clone https://github.com/microsoft/VibeVoice) "
+            "OR set VIBEVOICE_URL to a local Gradio/HTTP server. Prefer Kokoro on CPU "
+            "and keep 10–12 min episodes chunked per scene."
         )
         return {
-            "linux": local,
-            "windows": local + " NVIDIA GPU + CUDA recommended; CPU is too slow for long-form.",
-            "macos": "Not expected to run well. Prefer VIBEVOICE_URL pointing at a GPU box.",
+            "linux": note,
+            "windows": note,
+            "macos": "Not expected to run well on CPU. Prefer VIBEVOICE_URL on a GPU box. " + note,
             "unverified": "Atelier did not execute VibeVoice in this workspace. Treat output as unverified.",
         }
 
@@ -59,12 +62,22 @@ class VibeVoiceEngine:
             kind="local_or_http_tts",
             extra={
                 "unverified": True,
-                "endpoint_configured": bool(os.environ.get("VIBEVOICE_URL", "").strip()),
+                "optional": True,
+                "license": "research-only",
+                "license_note": VIBEVOICE_LICENSE_NOTE,
                 "needs_gpu": True,
+                "max_minutes": VIBEVOICE_MAX_MINUTES,
+                "endpoint_configured": bool(os.environ.get("VIBEVOICE_URL", "").strip()),
             },
         )
 
     def synthesize(self, text: str, *, voice: str | None, dest: Path) -> TTSResult:
+        seconds = estimate_duration(text)
+        if seconds > VIBEVOICE_MAX_MINUTES * 60:
+            raise ValidationFailed(
+                f"VibeVoice is {VIBEVOICE_LICENSE_NOTE}. This passage is ~{seconds / 60:.1f} min. "
+                "Keep 10–12 minute episodes chunked per scene (Kokoro on CPU is the default)."
+            )
         url = os.environ.get("VIBEVOICE_URL", "").strip()
         dest.parent.mkdir(parents=True, exist_ok=True)
         if url:
@@ -78,11 +91,10 @@ class VibeVoiceEngine:
             import vibevoice  # type: ignore  # noqa: F401
         except Exception as exc:
             raise RuntimeError(f"VibeVoice import failed: {exc}") from exc
-        # The public package surface is still moving. Fail clearly rather than guess.
         raise RuntimeError(
             "VibeVoice is importable but Atelier has no verified local generate() call "
-            "for this build. Point VIBEVOICE_URL at a running Gradio/HTTP server, or wait "
-            "for a verified adapter. Marked unverified."
+            f"for this build. {VIBEVOICE_LICENSE_NOTE}. Point VIBEVOICE_URL at a running "
+            "Gradio/HTTP server, or use Kokoro (CPU, per-scene chunks)."
         )
 
     def _via_http(self, text: str, voice: str, dest: Path, url: str) -> TTSResult:
@@ -105,14 +117,19 @@ class VibeVoiceEngine:
             if audio_path and Path(audio_path).is_file():
                 dest.write_bytes(Path(audio_path).read_bytes())
             else:
-                # Keep the render pipeline unblocked in tests/dev: write silence and mark unverified.
                 write_silence_wav(dest, max(1.0, len(text.split()) / 2.7))
         duration = wav_duration(dest) if dest.is_file() else 1.0
         return TTSResult(
             path=dest,
             duration=duration,
             timestamps=estimate_word_times(text, duration),
-            extra={"engine": self.id, "voice": voice, "unverified": True, "via": "http"},
+            extra={
+                "engine": self.id,
+                "voice": voice,
+                "unverified": True,
+                "license": "research-only",
+                "via": "http",
+            },
         )
 
 

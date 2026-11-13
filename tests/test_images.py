@@ -139,7 +139,7 @@ async def test_openrouter_chat_completions_fallback(tmp_path, monkeypatch):
 async def test_image_service_character_and_gallery(runtime, fake_image_provider):
     character = runtime.consistency.save_character(
         {
-            "name": "Mira",
+            "name": "EJ Bailey",
             "description": "short black hair, silver streak, leather jacket",
             "seed": 42,
             "images": [f"data:image/png;base64,{TINY_B64}"],
@@ -162,7 +162,7 @@ async def test_image_service_character_and_gallery(runtime, fake_image_provider)
     assert result["job"]["status"] == "completed"
     assert result["actual_cost"] == 0.02
     req = fake_image_provider.submitted[0]
-    assert "[Character: Mira]" in req.prompt
+    assert "[Character: EJ Bailey]" in req.prompt
     assert "leather jacket" in req.prompt
     assert "[Style: Wet neon]" in req.prompt
     assert "walking through an alley" in req.prompt
@@ -171,7 +171,7 @@ async def test_image_service_character_and_gallery(runtime, fake_image_provider)
     assets = runtime.gallery.list(kind="image")
     assert len(assets) == 1
     assert assets[0].character_id == character.id
-    listed = runtime.gallery.list(tag="character:mira")
+    listed = runtime.gallery.list(tag=f"character:{character.id}")
     assert listed
 
 

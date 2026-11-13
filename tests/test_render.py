@@ -6,7 +6,7 @@ from tests.conftest import TINY_PNG
 
 
 SCRIPT = """## Alley
-Rain needles the brick. Mira waits under the awning and counts the taxis that do not stop.
+Rain needles the brick. EJ Bailey waits under the awning and counts the taxis that do not stop.
 
 ## Dispatch
 The radio clicks twice. A job uptown, cash only, no questions.
@@ -16,7 +16,7 @@ The radio clicks twice. A job uptown, cash only, no questions.
 def _project(rt, name="night-shift"):
     project = rt.montage.split_into_project(name, SCRIPT)
     project.engine = "kokoro"
-    project.voice = "am_michael"
+    project.voice = "am_fenrir"
     project.grade = "steel_blue_night"
     project.grain = True
     project.burn_subs = True

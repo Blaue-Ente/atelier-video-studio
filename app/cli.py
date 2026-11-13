@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     narrate = sub.add_parser("narrate", help="Turn a script into narration WAV + SRT")
     narrate.add_argument("--text-file", required=True, help="Plain text or markdown script")
     narrate.add_argument("--engine", default="kokoro")
-    narrate.add_argument("--voice", default="am_michael")
+    narrate.add_argument("--voice", default="am_fenrir", help="Default Kokoro English voice (speed 1.0)")
     narrate.add_argument("--project", help="Project slug under data/projects/")
     narrate.add_argument("--wait", action="store_true", default=True)
     narrate.add_argument("--no-wait", dest="wait", action="store_false")

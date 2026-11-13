@@ -10,7 +10,7 @@ const state = {
   settings: null,
   files: { first_frame: null, last_frame: null, style_refs: [], img_refs: [] },
   pendingFrame: { first: null, last: null },
-  montage: { engines: [], projects: [], estimate: null, polish: null },
+  montage: { engines: [], projects: [], estimate: null, polish: null, defaults: { engine: "kokoro", voice: "am_fenrir", speed: 1.0 } },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -800,8 +800,8 @@ function montagePayload() {
     name: $("mt_name").value.trim() || "untitled",
     script: $("mt_script").value,
     scenes,
-    engine: $("mt_engine").value || "kokoro",
-    voice: $("mt_voice").value || null,
+    engine: $("mt_engine").value || (state.montage.defaults && state.montage.defaults.engine) || "kokoro",
+    voice: $("mt_voice").value || (state.montage.defaults && state.montage.defaults.voice) || "am_fenrir",
     aspect: "16:9",
     resolution: "1080p",
     grade: $("mt_grade").value,
@@ -915,6 +915,14 @@ function fillVoices() {
     select.appendChild(opt);
   }
   if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+  else {
+    const preferred = engine && engine.id === "kokoro"
+      ? ((state.montage.defaults && state.montage.defaults.voice) || "am_fenrir")
+      : engine && engine.id === "piper"
+        ? "en_US-bryce-medium"
+        : "";
+    if (preferred && [...select.options].some((o) => o.value === preferred)) select.value = preferred;
+  }
 }
 
 function describeEngine() {
@@ -924,10 +932,18 @@ function describeEngine() {
     hint.textContent = "";
     return;
   }
+  if (engine.id === "vibevoice") {
+    hint.textContent = engine.license_note || "research-only license, needs GPU, max ~10 min. Optional — keep 10–12 min episodes on Kokoro, chunked per scene.";
+    if (!engine.installed) {
+      const install = (engine.install_hint && (engine.install_hint.linux || engine.install_hint.windows)) || "";
+      hint.textContent += " Not installed. " + install;
+    }
+    return;
+  }
   if (engine.installed && engine.has_key) {
     hint.textContent = engine.unverified
       ? "Ready, but this adapter is unverified in this build."
-      : `${engine.display_name} is ready.`;
+      : `${engine.display_name} is ready. Default voice am_fenrir at speed 1.0; fallback bm_george, then Piper en_US-bryce-medium.`;
     return;
   }
   const install = (engine.install_hint && (engine.install_hint.linux || engine.install_hint.windows)) || "See README.";
@@ -972,6 +988,7 @@ async function loadMontage() {
   try {
     const caps = await api("/api/montage");
     state.montage.engines = caps.tts || [];
+    state.montage.defaults = caps.tts_defaults || { engine: "kokoro", voice: "am_fenrir", speed: 1.0 };
     const ff = caps.ffmpeg || {};
     $("montage-ffmpeg").textContent = ff.available
       ? "ffmpeg is available. Preview and final renders can run."

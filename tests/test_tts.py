@@ -11,7 +11,7 @@ from app.wavutil import wav_duration, write_silence_wav
 def test_script_split_headings_and_paragraphs():
     scenes = split_script(
         """# Alley
-Rain needles the brick. Mira waits under the awning.
+Rain needles the brick. EJ Bailey waits under the awning.
 
 ## Dispatch
 The radio clicks. A job uptown, cash only.
@@ -55,8 +55,8 @@ def test_tts_engines_report_not_installed(runtime):
 
 def test_narration_cache(montage_runtime, fake_tts):
     text = "Rain on the café window at night, neon in the puddles."
-    first = montage_runtime.montage.narration.narrate_text(text, engine_id="kokoro", voice="am_michael")
-    second = montage_runtime.montage.narration.narrate_text(text, engine_id="kokoro", voice="am_michael")
+    first = montage_runtime.montage.narration.narrate_text(text, engine_id="kokoro", voice="am_fenrir")
+    second = montage_runtime.montage.narration.narrate_text(text, engine_id="kokoro", voice="am_fenrir")
     assert first.cached is False
     assert second.cached is True
     assert first.path == second.path
@@ -81,3 +81,46 @@ def test_tts_registry_unknown_engine(runtime):
         assert False, "should have failed"
     except ValidationFailed as exc:
         assert "Unknown TTS engine" in exc.message
+
+
+def test_defaults_fenrir_and_blocked_piper_ryan(runtime):
+    from app.errors import ValidationFailed
+    from app.tts.defaults import DEFAULT_VOICE, PIPER_DEFAULT_VOICE, piper_voice_blocked, tts_defaults_public
+    from app.tts.piper_engine import PiperEngine
+
+    info = tts_defaults_public()
+    assert info["voice"] == "am_fenrir"
+    assert info["speed"] == 1.0
+    assert DEFAULT_VOICE == "am_fenrir"
+    assert PIPER_DEFAULT_VOICE == "en_US-bryce-medium"
+    assert piper_voice_blocked("en_US-ryan-medium.onnx")
+    assert piper_voice_blocked("/voices/en_US-ryan.onnx")
+    assert not piper_voice_blocked("en_US-bryce-medium.onnx")
+    kokoro = next(item for item in runtime.tts.list_public() if item["id"] == "kokoro")
+    assert kokoro["default_voice"] == "am_fenrir"
+    assert "espeak-ng" in kokoro["install_hint"]["linux"]
+    vibe = next(item for item in runtime.tts.list_public() if item["id"] == "vibevoice")
+    assert vibe["license"] == "research-only"
+    assert vibe["needs_gpu"] is True
+    assert vibe["max_minutes"] == 10
+    assert "research-only license" in vibe["license_note"]
+    piper = PiperEngine()
+    try:
+        piper.synthesize("hello", voice="en_US-ryan-medium", dest=runtime.paths.tts_cache_dir / "blocked.wav")
+        assert False, "ryan voice must be rejected"
+    except ValidationFailed as exc:
+        assert "CC BY-NC-SA" in exc.message
+        assert "bryce" in exc.message.lower()
+
+
+def test_long_scene_is_chunked_for_cpu(montage_runtime, fake_tts):
+    from app.scriptsplit import chunk_text_for_cpu
+
+    words = " ".join(f"word{i}." if i % 8 == 0 else f"word{i}" for i in range(200))
+    chunks = chunk_text_for_cpu(words, max_words=90)
+    assert len(chunks) >= 2
+    fake_tts.calls.clear()
+    result = montage_runtime.montage.narration.narrate_text(words, engine_id="kokoro", voice="am_fenrir")
+    assert result.extra.get("cpu_chunks", 1) >= 2
+    assert len(fake_tts.calls) >= 2
+    assert result.path.is_file()

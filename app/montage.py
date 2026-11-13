@@ -18,6 +18,7 @@ from app.render import Renderer
 from app.schemas import CostEstimate, JobRecord
 from app.scriptsplit import split_script
 from app.service import JobService
+from app.tts.defaults import tts_defaults_public
 from app.tts.registry import TTSRegistry
 
 
@@ -49,6 +50,7 @@ class MontageService:
         return {
             "ffmpeg": self.ffmpeg.public_info(),
             "tts": self.tts.list_public(),
+            "tts_defaults": tts_defaults_public(),
             "grades": list(GRADE_PRESETS),
             "aspects": ["16:9", "9:16"],
             "target": {

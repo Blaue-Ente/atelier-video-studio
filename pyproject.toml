@@ -1,6 +1,6 @@
 [project]
 name = "atelier"
-version = "1.2.0"
+version = "1.2.1"
 description = "Private local-only AI video, image, and montage studio"
 readme = "README.md"
 requires-python = ">=3.10"

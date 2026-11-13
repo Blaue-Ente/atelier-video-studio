@@ -112,12 +112,14 @@ Engines are optional extras. Atelier starts without them and the Montage tab sho
 
 | Engine | Default? | Needs | Notes |
 |--------|----------|--------|--------|
-| **Kokoro-82M** | yes | `pip install kokoro soundfile` | CPU. Voices such as `am_michael`, `bm_george`. |
-| **Piper** | no | `pip install piper-tts` + `PIPER_VOICE` path to an `.onnx` voice | Local, free. |
-| **VibeVoice** | no | GPU package *or* `VIBEVOICE_URL` | Long-form. Adapter is **unverified** in this build (local generate() is not pinned; HTTP/Gradio endpoint is supported). |
+| **Kokoro-82M** | **yes** | `espeak-ng` + `pip install kokoro` | CPU. Default voice **`am_fenrir`**, English, speed **1.0**. Fallback voice **`bm_george`**. A 10–12 min episode is synthesized **per scene** (and long scenes are split further) so it stays on CPU. |
+| **Piper** | fallback | `pip install piper-tts` + public-domain **`en_US-bryce-medium`** | Do **not** use or bundle `en_US-ryan` (CC BY-NC-SA). |
+| **VibeVoice** | optional | GPU package *or* `VIBEVOICE_URL` | **Research-only license, needs GPU, max ~10 min.** Unverified in this build. Prefer Kokoro for long episodes. |
 | **ElevenLabs** | no | API key (`ELEVENLABS_API_KEY` or Settings id `elevenlabs`) | Cloud. Same key pattern as video providers. |
 
-Script input is plain text or markdown. Atelier splits on headings (`##`), `---` rules, or `Scene:` labels, otherwise on paragraphs. Each scene is synthesized (cached under `data/cache/tts/` by text hash), then concatenated. Word timestamps come from the engine when it provides them, otherwise from duration estimates, or **faster-whisper** alignment if you `pip install faster-whisper`. An `.srt` is written next to the WAV.
+Script input is plain text or markdown. Atelier splits on headings (`##`), `---` rules, or `Scene:` labels, otherwise on paragraphs. A 10–12 minute episode is narrated **scene by scene** on CPU (long scenes are chunked to ~90 words) so Kokoro never has to speak the whole cut in one call. Each chunk is cached under `data/cache/tts/` by text hash, then concatenated. Word timestamps come from the engine when it provides them, otherwise from duration estimates, or **faster-whisper** alignment if you `pip install faster-whisper`. An `.srt` is written next to the WAV.
+
+A starter script with character **EJ Bailey** is at `config/samples/ej-bailey-night-shift.md`.
 
 ### Timeline (ffmpeg)
 
@@ -137,32 +139,40 @@ Preview is a low-res quick render; Final is 1080p. Progress appears in the **Que
 - Windows: `winget install Gyan.FFmpeg` (or `choco install ffmpeg`)
 - macOS: `brew install ffmpeg`
 
-**Kokoro (default CPU voice)**
+**Kokoro (default CPU voice: `am_fenrir`, speed 1.0)**
 
 ```bash
-# Linux / macOS (inside the Atelier venv)
-python -m pip install 'kokoro>=0.9' soundfile
+# Linux
+sudo apt install espeak-ng
+python -m pip install kokoro soundfile
 
-# Windows
+# macOS
+brew install espeak-ng
+python -m pip install kokoro soundfile
+
+# Windows: install eSpeak NG from https://github.com/espeak-ng/espeak-ng/releases
+# (or: choco install espeak), then:
 .venv\Scripts\python -m pip install kokoro soundfile
 ```
 
-First run downloads the 82M weights. No GPU.
+First run downloads the 82M weights. No GPU. If `am_fenrir` fails, Atelier retries **`bm_george`**, then Piper **`en_US-bryce-medium`**.
 
-**Piper**
+**Piper (public-domain fallback)**
 
 ```bash
 python -m pip install piper-tts
-# download e.g. en_US-lessac-medium.onnx + matching .json
+# download en_US-bryce-medium.onnx + matching .json (public domain)
 # Linux/macOS:
-export PIPER_VOICE=/path/to/en_US-lessac-medium.onnx
+export PIPER_VOICE=/path/to/en_US-bryce-medium.onnx
 # Windows (PowerShell):
-$env:PIPER_VOICE="C:\voices\en_US-lessac-medium.onnx"
+$env:PIPER_VOICE="C:\voices\en_US-bryce-medium.onnx"
 ```
 
-**VibeVoice (unverified)**
+Do **not** download or set `en_US-ryan` — that voice is CC BY-NC-SA, is not bundled, and is rejected if selected.
 
-Needs a GPU in practice. Either install Microsoft’s `vibevoice` package locally, or run their Gradio/HTTP demo and set `VIBEVOICE_URL` in `.env`. This adapter is marked unverified — Atelier did not execute VibeVoice in this workspace.
+**VibeVoice (optional, research-only)**
+
+**Research-only license, needs GPU, max ~10 min.** Either install Microsoft’s `vibevoice` package locally, or run their Gradio/HTTP demo and set `VIBEVOICE_URL` in `.env`. This adapter is unverified in this workspace. For a 10–12 minute YouTube episode, stay on Kokoro and keep narration chunked per scene.
 
 **ElevenLabs**
 
@@ -184,9 +194,9 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 python -m app models --provider openrouter
 python -m app models --images --provider openrouter
 python -m app generate --model google/veo-3.1 --prompt "Rain on a café window at night" --duration 8 --resolution 720p --aspect-ratio 16:9 --wait
-python -m app image --model google/gemini-2.5-flash-image --prompt "The same hero in a doorway" --n 2 --aspect-ratio 16:9 --character mira --style wet-neon
+python -m app image --model google/gemini-2.5-flash-image --prompt "The same hero in a doorway" --n 2 --aspect-ratio 16:9 --character ej-bailey --style wet-neon
 python -m app gallery
-python -m app narrate --text-file ./episode.md --engine kokoro --voice am_michael --project night-shift-12
+python -m app narrate --text-file ./config/samples/ej-bailey-night-shift.md --engine kokoro --voice am_fenrir --project night-shift-12
 python -m app render --project night-shift-12
 python -m app render --project night-shift-12 --preview
 python -m app render --project night-shift-12 --shorts
@@ -297,14 +307,14 @@ Tests mock HTTP, TTS, and ffmpeg. They do not call OpenRouter, Novita, NVIDIA, o
 
 **Галерия.** Всички генерирани кадри и видеа; качване на свои снимки; бутони „първи кадр / последен кадр / референс“.
 
-**Монтаж.** Таб Montage: скрипт → глас (Kokoro по подразбиране, по желание Piper / VibeVoice / ElevenLabs) → ffmpeg таймлайн 16:9 1080p или Shorts 9:16. Auto-fill и AI polish харчат само след бутон. Проектите са в `data/projects/`.
+**Монтаж.** Таб Montage: скрипт → глас (Kokoro `am_fenrir` по подразбиране, скорост 1.0; резерва `bm_george` и Piper `en_US-bryce-medium`) → ffmpeg 16:9 1080p или Shorts 9:16. Епизод 10–12 мин се чете **по сцени** на CPU. Герой в примера: **EJ Bailey**. Auto-fill и AI polish харчат само след бутон.
 
 ```bash
-python -m app narrate --text-file ./episode.md --engine kokoro --voice am_michael --project night-shift-12
+python -m app narrate --text-file ./config/samples/ej-bailey-night-shift.md --engine kokoro --voice am_fenrir --project night-shift-12
 python -m app render --project night-shift-12
 ```
 
-**Двигатели (по желание).** Приложението тръгва и без тях. Linux: `sudo apt install ffmpeg` и `pip install kokoro soundfile`. Windows: `winget install Gyan.FFmpeg` и `pip install kokoro soundfile`. VibeVoice е непроверен (unverified). ElevenLabs — ключ в Settings, никога в git.
+**Двигатели (по желание).** Приложението тръгва и без тях. Linux: `sudo apt install ffmpeg espeak-ng` и `pip install kokoro`. Windows: `winget install Gyan.FFmpeg`, eSpeak NG, после `pip install kokoro`. Piper: само `en_US-bryce-medium` (public domain) — **не** `en_US-ryan` (CC BY-NC-SA). VibeVoice е по желание: research-only лиценз, GPU, максимум ~10 мин. ElevenLabs — ключ в Settings, никога в git.
 
 **Нов провайдър.** Копирайте YAML от `config/providers/` в `data/providers/`, попълнете URL и полетата, рестартирайте. Старият Novita `/v3/async` е пенсиониран.
 
@@ -313,7 +323,7 @@ python -m app render --project night-shift-12
 ```bash
 python -m app generate --model google/veo-3.1 --prompt "..." --wait
 python -m app image --model google/gemini-2.5-flash-image --prompt "..." --n 1
-python -m app narrate --text-file ./episode.md --engine kokoro --project night-shift-12
+python -m app narrate --text-file ./config/samples/ej-bailey-night-shift.md --engine kokoro --voice am_fenrir --project night-shift-12
 python -m app render --project night-shift-12
 ```
 
