@@ -15,6 +15,7 @@ ENV_KEY_ALIASES = {
     "nvidia-nim": "NVIDIA_API_KEY",
     "fal": "FAL_KEY",
     "replicate": "REPLICATE_API_TOKEN",
+    "elevenlabs": "ELEVENLABS_API_KEY",
 }
 
 

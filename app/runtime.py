@@ -6,14 +6,18 @@ from dotenv import load_dotenv
 
 from app.consistency import ConsistencyStore
 from app.db import Database
+from app.ffmpeg_util import Ffmpeg
 from app.gallery import Gallery
 from app.image_service import ImageService
+from app.montage import MontageService
 from app.paths import Paths
+from app.polish import PolishHelper
 from app.providers.image_registry import ImageRegistry
 from app.providers.registry import ProviderRegistry
 from app.secrets import SecretStore
 from app.service import JobService
 from app.settings_store import SettingsStore
+from app.tts.registry import TTSRegistry
 from app.worker import JobWorker
 
 
@@ -29,6 +33,9 @@ class Runtime:
     consistency: ConsistencyStore
     service: JobService
     image_service: ImageService
+    tts: TTSRegistry
+    ffmpeg: Ffmpeg
+    montage: MontageService
     worker: JobWorker
 
 
@@ -40,6 +47,9 @@ def build_runtime(
     skip_disk_providers: bool = False,
     include_openrouter: bool = True,
     load_env: bool = True,
+    extra_tts=None,
+    ffmpeg_runner=None,
+    polish_fn=None,
 ) -> Runtime:
     paths = Paths.from_env(root)
     if load_env and paths.env_file.is_file():
@@ -66,7 +76,11 @@ def build_runtime(
     )
     service = JobService(paths, db, registry, settings, gallery=gallery, consistency=consistency)
     image_service = ImageService(paths, db, image_registry, settings, gallery, consistency, service)
-    worker = JobWorker(db, registry, service, settings, gallery=gallery)
+    tts = TTSRegistry(secrets, extra=extra_tts)
+    ffmpeg = Ffmpeg(runner=ffmpeg_runner)
+    polish = PolishHelper(secrets, polish_fn=polish_fn)
+    montage = MontageService(paths, db, gallery, tts, ffmpeg, service, image_service, polish)
+    worker = JobWorker(db, registry, service, settings, gallery=gallery, montage=montage)
     return Runtime(
         paths=paths,
         secrets=secrets,
@@ -78,5 +92,8 @@ def build_runtime(
         consistency=consistency,
         service=service,
         image_service=image_service,
+        tts=tts,
+        ffmpeg=ffmpeg,
+        montage=montage,
         worker=worker,
     )

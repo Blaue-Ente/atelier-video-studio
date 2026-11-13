@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pytest
 
+from subprocess import CompletedProcess
+
 from app.runtime import build_runtime
+from app.tts.base import TTSResult
+from app.tts.timestamps import estimate_duration, estimate_word_times
+from app.wavutil import wav_duration, write_tone_wav
 from app.schemas import (
     CancelResult,
     CostEstimate,
@@ -180,6 +185,9 @@ def runtime(tmp_path, monkeypatch, fake_provider, fake_image_provider):
         "NVIDIA_API_KEY",
         "FAL_KEY",
         "REPLICATE_API_TOKEN",
+        "ELEVENLABS_API_KEY",
+        "VIBEVOICE_URL",
+        "PIPER_VOICE",
     ):
         monkeypatch.delenv(name, raising=False)
     rt = build_runtime(
@@ -198,5 +206,124 @@ def runtime(tmp_path, monkeypatch, fake_provider, fake_image_provider):
 @pytest.fixture
 def client(runtime):
     app = create_app(runtime=runtime, start_worker=False)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+class FakeTTS:
+    id = "kokoro"
+    display_name = "Fake Kokoro"
+    docs_url = "https://example.invalid/kokoro"
+    unverified = False
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def installed(self) -> bool:
+        return True
+
+    def has_key(self) -> bool:
+        return True
+
+    def voices(self) -> list[dict[str, str]]:
+        return [{"id": "am_michael", "name": "Michael"}, {"id": "bm_george", "name": "George"}]
+
+    def install_hint(self) -> dict[str, str]:
+        return {"linux": "n/a", "windows": "n/a", "macos": "n/a"}
+
+    def public_info(self) -> dict:
+        from app.tts.common import engine_public_info
+
+        return engine_public_info(self, kind="fake_tts", extra={"default": True})
+
+    def synthesize(self, text: str, *, voice: str | None, dest: Path) -> TTSResult:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        duration = estimate_duration(text)
+        write_tone_wav(dest, duration)
+        actual = wav_duration(dest)
+        self.calls.append(text)
+        return TTSResult(
+            path=dest,
+            duration=actual,
+            timestamps=estimate_word_times(text, actual),
+            extra={"voice": voice or "am_michael"},
+        )
+
+
+class FakeFfmpegRunner:
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv, **_kwargs):
+        argv = list(argv)
+        self.calls.append(argv)
+        if argv and "ffprobe" in str(argv[0]):
+            return CompletedProcess(argv, 0, stdout='{"format":{"duration":"5.0"}}', stderr="")
+        dest = Path(argv[-1])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.suffix.lower() in {".wav", ".mp3"}:
+            write_tone_wav(dest, 1.0)
+        else:
+            dest.write_bytes(b"fake-mp4-bytes")
+        return CompletedProcess(argv, 0, stdout="", stderr="")
+
+
+async def _fake_polish(script: str, model: str) -> dict:
+    return {
+        "title": "Night Shift — Episode 12",
+        "description": "Mira waits in the rain. A 12-minute alley episode.",
+        "scenes": [
+            {"title": "Alley", "text": "Rain needles the brick.", "shot_prompt": "wet neon alley, night, 16:9"},
+            {"title": "Radio", "text": "The dispatch clicks twice.", "shot_prompt": "close-up radio, cyan practicals"},
+        ],
+        "model": model,
+        "script_preview": script[:40],
+    }
+
+
+@pytest.fixture
+def fake_tts() -> FakeTTS:
+    return FakeTTS()
+
+
+@pytest.fixture
+def fake_ffmpeg() -> FakeFfmpegRunner:
+    return FakeFfmpegRunner()
+
+
+@pytest.fixture
+def montage_runtime(tmp_path, monkeypatch, fake_provider, fake_image_provider, fake_tts, fake_ffmpeg):
+    monkeypatch.setenv("ATELIER_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ATELIER_OUTPUT_DIR", str(tmp_path / "out"))
+    for name in (
+        "OPENROUTER_API_KEY",
+        "NOVITA_API_KEY",
+        "NVIDIA_API_KEY",
+        "FAL_KEY",
+        "REPLICATE_API_TOKEN",
+        "ELEVENLABS_API_KEY",
+        "VIBEVOICE_URL",
+        "PIPER_VOICE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    rt = build_runtime(
+        extra_providers=[fake_provider],
+        extra_image_providers=[fake_image_provider],
+        extra_tts=[fake_tts],
+        ffmpeg_runner=fake_ffmpeg,
+        polish_fn=_fake_polish,
+        skip_disk_providers=True,
+        include_openrouter=False,
+        load_env=False,
+    )
+    rt.secrets.set("fake", "test-key-not-real")
+    rt.secrets.set("fake-image", "test-key-not-real")
+    rt.settings.update({"poll_interval_seconds": 0.05, "poll_max_interval_seconds": 0.1, "job_timeout_seconds": 30})
+    return rt
+
+
+@pytest.fixture
+def montage_client(montage_runtime):
+    app = create_app(runtime=montage_runtime, start_worker=False)
     with TestClient(app) as test_client:
         yield test_client

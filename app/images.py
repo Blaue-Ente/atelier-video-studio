@@ -73,6 +73,10 @@ def mime_to_suffix(mime: str) -> str:
         "image/gif": ".gif",
         "video/mp4": ".mp4",
         "video/webm": ".webm",
+        "audio/wav": ".wav",
+        "audio/x-wav": ".wav",
+        "audio/mpeg": ".mp3",
+        "audio/mp3": ".mp3",
     }
     return mapping.get((mime or "").lower(), ".bin")
 

@@ -18,6 +18,7 @@
         <button class="tab is-active" data-tab="generate">Video</button>
         <button class="tab" data-tab="images">Images</button>
         <button class="tab" data-tab="gallery">Gallery</button>
+        <button class="tab" data-tab="montage">Montage</button>
         <button class="tab" data-tab="queue">Queue</button>
         <button class="tab" data-tab="consistency">Постоянство</button>
         <button class="tab" data-tab="settings">Settings</button>
@@ -212,17 +213,146 @@
               <option value="">All types</option>
               <option value="image">Images</option>
               <option value="video">Videos</option>
+              <option value="audio">Audio</option>
             </select>
             <input id="gal_tag" type="text" placeholder="Filter tag or character" />
             <button type="button" id="gal_refresh" class="ghost">Refresh</button>
             <label class="file compact">
               <span>Upload</span>
-              <input id="gal_upload" type="file" accept="image/*" multiple />
+              <input id="gal_upload" type="file" accept="image/*,video/*,audio/*" multiple />
             </label>
           </div>
         </div>
         <div id="gallery-empty" class="empty">Nothing in the gallery yet. Generate an image or video, or upload a still.</div>
         <div id="gallery-grid" class="gallery-grid"></div>
+      </section>
+
+      <section id="view-montage" class="view">
+        <div class="layout">
+          <div class="panel">
+            <h2>Montage / Render studio</h2>
+            <p class="hint">Script → narration → timeline. Target is a 10–12 minute 16:9 1080p YouTube episode; Shorts export is 9:16. ffmpeg is required for the final cut. TTS engines are optional extras — the app starts without them.</p>
+            <p class="hint" id="montage-ffmpeg">Checking ffmpeg…</p>
+            <div class="row">
+              <label>
+                <span>Project slug</span>
+                <input id="mt_name" type="text" placeholder="night-shift-12" />
+              </label>
+              <label>
+                <span>Saved projects</span>
+                <div class="inline">
+                  <select id="mt_saved"></select>
+                  <button type="button" id="mt_load" class="ghost">Load</button>
+                </div>
+              </label>
+            </div>
+            <label>
+              <span>Script (plain text or markdown)</span>
+              <textarea id="mt_script" rows="8" placeholder="## Alley&#10;Rain needles the brick. Mira waits under the awning.&#10;&#10;## Dispatch&#10;The radio clicks. A job uptown, cash only."></textarea>
+            </label>
+            <div class="row">
+              <label>
+                <span>TTS engine</span>
+                <select id="mt_engine"></select>
+              </label>
+              <label>
+                <span>Voice</span>
+                <select id="mt_voice"></select>
+              </label>
+              <label>
+                <span>Grade</span>
+                <select id="mt_grade">
+                  <option value="steel_blue_night">steel blue night</option>
+                  <option value="warm_gold">warm gold</option>
+                  <option value="bleach">bleach</option>
+                  <option value="teal_orange">teal / orange</option>
+                  <option value="none">none</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint" id="mt-engine-hint"></p>
+            <div class="row">
+              <label>
+                <span>Character</span>
+                <select id="mt_character"></select>
+              </label>
+              <label>
+                <span>Style</span>
+                <select id="mt_style"></select>
+              </label>
+              <label>
+                <span>Music (gallery)</span>
+                <select id="mt_music"></select>
+              </label>
+            </div>
+            <div class="row">
+              <label>
+                <span>Intro card</span>
+                <input id="mt_intro" type="text" placeholder="NIGHT SHIFT  ·  episode 12" />
+              </label>
+              <label>
+                <span>Outro card</span>
+                <input id="mt_outro" type="text" placeholder="Next week: the river" />
+              </label>
+              <label>
+                <span>Watermark</span>
+                <input id="mt_watermark" type="text" placeholder="atelier" />
+              </label>
+            </div>
+            <div class="row">
+              <label class="check">
+                <input id="mt_grain" type="checkbox" checked />
+                <span>Film grain</span>
+              </label>
+              <label class="check">
+                <input id="mt_subs" type="checkbox" checked />
+                <span>Burn-in subtitles</span>
+              </label>
+              <label class="check">
+                <input id="mt_animate" type="checkbox" />
+                <span>Animate auto-fill (costs extra)</span>
+              </label>
+            </div>
+            <div class="row">
+              <label>
+                <span>Image model (auto-fill)</span>
+                <input id="mt_image_model" type="text" placeholder="google/gemini-2.5-flash-image" />
+              </label>
+              <label>
+                <span>Video model (optional animate)</span>
+                <input id="mt_video_model" type="text" placeholder="google/veo-3.1" />
+              </label>
+              <label>
+                <span>Polish text model</span>
+                <input id="mt_polish_model" type="text" placeholder="openai/gpt-4.1-mini" />
+              </label>
+            </div>
+            <div class="actions wrap" id="montage-actions">
+              <button type="button" id="mt_save" class="ghost">Save project</button>
+              <button type="button" id="mt_split" class="ghost">Split scenes</button>
+              <button type="button" id="mt_narrate">Narrate</button>
+              <button type="button" id="mt_preview" class="ghost">Preview</button>
+              <button type="button" id="mt_final">Final 16:9</button>
+              <button type="button" id="mt_shorts" class="ghost">Shorts 9:16</button>
+            </div>
+            <p class="error" id="mt-error" hidden></p>
+            <p class="ok" id="mt-ok" hidden></p>
+          </div>
+          <aside class="panel side">
+            <h2>Auto-fill &amp; polish</h2>
+            <p class="hint">Empty scenes can pull a still from Images (character/style prepended). Cost is shown first. Nothing spends until you click confirm. AI polish only runs when you click it.</p>
+            <div class="actions wrap">
+              <button type="button" id="mt_estimate" class="ghost">Estimate auto-fill</button>
+              <button type="button" id="mt_autofill" class="ghost" disabled>Confirm auto-fill</button>
+              <button type="button" id="mt_polish" class="ghost">AI polish</button>
+              <button type="button" id="mt_apply_polish" class="ghost" disabled>Apply polish</button>
+            </div>
+            <p class="cost" id="mt-cost-box">Auto-fill cost: —</p>
+            <div id="mt-polish" class="hint"></div>
+            <div id="mt-live" class="live-job" hidden></div>
+          </aside>
+        </div>
+        <div id="mt-scenes" class="scene-list"></div>
       </section>
 
       <section id="view-consistency" class="view">

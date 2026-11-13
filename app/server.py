@@ -27,6 +27,9 @@ def create_app(
     extra_image_providers=None,
     skip_disk_providers: bool = False,
     include_openrouter: bool = True,
+    extra_tts=None,
+    ffmpeg_runner=None,
+    polish_fn=None,
 ) -> FastAPI:
     rt = runtime
 
@@ -39,6 +42,9 @@ def create_app(
                 extra_image_providers=extra_image_providers,
                 skip_disk_providers=skip_disk_providers,
                 include_openrouter=include_openrouter,
+                extra_tts=extra_tts,
+                ffmpeg_runner=ffmpeg_runner,
+                polish_fn=polish_fn,
             )
         app.state.rt = rt
         if start_worker:
@@ -64,6 +70,9 @@ def create_app(
             "providers": current.registry.ids(),
             "image_providers": current.image_registry.ids(),
             "output_dir": str(current.settings.output_dir()),
+            "ffmpeg_available": current.ffmpeg.available(),
+            "ffmpeg": current.ffmpeg.public_info(),
+            "tts": current.tts.list_public(),
         }
 
     @app.get("/api/providers")
@@ -303,7 +312,12 @@ def create_app(
         path = Path(asset.path)
         if not path.is_file():
             raise HTTPException(status_code=404, detail="Asset file missing on disk")
-        mime = "video/mp4" if asset.kind == "video" else sniff_image_mime(path.read_bytes())
+        if asset.kind == "video":
+            mime = "video/mp4"
+        elif asset.kind == "audio":
+            mime = "audio/wav"
+        else:
+            mime = sniff_image_mime(path.read_bytes())
         return FileResponse(path, media_type=mime)
 
     @app.get("/api/assets/{asset_id}/download")
@@ -343,6 +357,7 @@ def create_app(
             str(data_url),
             title=str(payload.get("title") or payload.get("filename") or ""),
             tags=list(payload.get("tags") or ["upload"]),
+            kind=payload.get("kind"),
         )
         return {"asset": asset.to_public_dict()}
 
@@ -412,6 +427,98 @@ def create_app(
             raise HTTPException(status_code=404, detail="Reference image missing on disk")
         return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
 
+    @app.get("/api/tts")
+    async def tts_engines(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        return {"engines": current.tts.list_public(), "ffmpeg": current.ffmpeg.public_info()}
+
+    @app.get("/api/montage")
+    async def montage_caps(request: Request) -> dict[str, Any]:
+        return _rt(request).montage.capabilities()
+
+    @app.post("/api/script/split")
+    async def split_script_api(request: Request) -> dict[str, Any]:
+        payload = await request.json()
+        scenes = _rt(request).montage.narration.split(str(payload.get("text") or payload.get("script") or ""))
+        return {"scenes": scenes}
+
+    @app.get("/api/projects")
+    async def list_projects(request: Request) -> dict[str, Any]:
+        return {"projects": _rt(request).montage.list_projects()}
+
+    @app.post("/api/projects")
+    async def save_project(request: Request) -> dict[str, Any]:
+        payload = await request.json()
+        project = _rt(request).montage.save_project(payload)
+        return {"project": project.to_dict()}
+
+    @app.get("/api/projects/{name}")
+    async def get_project(request: Request, name: str) -> dict[str, Any]:
+        return {"project": _rt(request).montage.get_project(name).to_dict()}
+
+    @app.put("/api/projects/{name}")
+    async def put_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await request.json()
+        payload["name"] = name
+        project = _rt(request).montage.save_project(payload)
+        return {"project": project.to_dict()}
+
+    @app.delete("/api/projects/{name}")
+    async def delete_project(request: Request, name: str) -> dict[str, Any]:
+        _rt(request).montage.store.delete(name)
+        return {"ok": True}
+
+    @app.post("/api/projects/{name}/split")
+    async def split_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        script = str(payload.get("script") or "")
+        if not script:
+            project = _rt(request).montage.get_project(name)
+            script = project.script
+        project = _rt(request).montage.split_into_project(name, script)
+        return {"project": project.to_dict()}
+
+    @app.post("/api/projects/{name}/narrate")
+    async def narrate_project(request: Request, name: str) -> dict[str, Any]:
+        job = _rt(request).montage.enqueue(name, kind="narrate")
+        return {"job": job.to_public_dict()}
+
+    @app.post("/api/projects/{name}/render")
+    async def render_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        job = _rt(request).montage.enqueue(
+            name,
+            kind="render",
+            extra={"preview": bool(payload.get("preview")), "shorts": bool(payload.get("shorts"))},
+        )
+        return {"job": job.to_public_dict()}
+
+    @app.post("/api/projects/{name}/autofill/estimate")
+    async def autofill_estimate(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).montage.estimate_autofill(name, animate=bool(payload.get("animate")))
+
+    @app.post("/api/projects/{name}/autofill")
+    async def autofill_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).montage.autofill(
+            name,
+            confirm=bool(payload.get("confirm")),
+            animate=bool(payload.get("animate")),
+        )
+
+    @app.post("/api/projects/{name}/polish")
+    async def polish_project(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        suggestions = await _rt(request).montage.polish_suggest(name, model=payload.get("model"))
+        return {"suggestions": suggestions, "applied": False}
+
+    @app.post("/api/projects/{name}/polish/apply")
+    async def apply_polish(request: Request, name: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        project = _rt(request).montage.apply_polish(name, payload.get("suggestions"))
+        return {"project": project.to_dict(), "applied": True}
+
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
@@ -424,6 +531,13 @@ def create_app(
         if current is None:
             raise HTTPException(status_code=503, detail="Runtime not ready")
         return current
+
+    async def _json_or_empty(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception:
+            return {}
+        return payload if isinstance(payload, dict) else {}
 
     return app
 

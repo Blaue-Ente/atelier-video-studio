@@ -8,6 +8,8 @@ def test_no_args_prints_help(capsys):
     out = capsys.readouterr().out
     assert "generate" in out
     assert "image" in out
+    assert "narrate" in out
+    assert "render" in out
     assert "serve" in out
 
 

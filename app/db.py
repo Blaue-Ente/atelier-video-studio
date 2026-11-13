@@ -148,6 +148,18 @@ class Database:
             ).fetchall()
         return [_row_to_job(row) for row in rows]
 
+    def claim_job(self, job_id: str) -> JobRecord | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if not row or row["status"] != "queued":
+                return None
+            now = utcnow()
+            conn.execute(
+                "UPDATE jobs SET status = ?, updated_at = ? WHERE id = ? AND status = ?",
+                ("in_progress", now, job_id, "queued"),
+            )
+        return self.get_job(job_id)
+
     def update_job(self, job_id: str, **fields: Any) -> JobRecord | None:
         if not fields:
             return self.get_job(job_id)

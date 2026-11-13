@@ -84,10 +84,27 @@ def main(argv: list[str] | None = None) -> int:
     img.add_argument("--json", action="store_true", dest="as_json")
 
     gallery = sub.add_parser("gallery", help="List gallery assets")
-    gallery.add_argument("--kind", choices=["image", "video"])
+    gallery.add_argument("--kind", choices=["image", "video", "audio"])
     gallery.add_argument("--tag")
     gallery.add_argument("--json", action="store_true", dest="as_json")
     gallery.add_argument("--limit", type=int, default=50)
+
+    narrate = sub.add_parser("narrate", help="Turn a script into narration WAV + SRT")
+    narrate.add_argument("--text-file", required=True, help="Plain text or markdown script")
+    narrate.add_argument("--engine", default="kokoro")
+    narrate.add_argument("--voice", default="am_michael")
+    narrate.add_argument("--project", help="Project slug under data/projects/")
+    narrate.add_argument("--wait", action="store_true", default=True)
+    narrate.add_argument("--no-wait", dest="wait", action="store_false")
+    narrate.add_argument("--json", action="store_true", dest="as_json")
+
+    render = sub.add_parser("render", help="Assemble a montage project with ffmpeg")
+    render.add_argument("--project", required=True)
+    render.add_argument("--preview", action="store_true")
+    render.add_argument("--shorts", action="store_true", help="9:16 Shorts export")
+    render.add_argument("--wait", action="store_true", default=True)
+    render.add_argument("--no-wait", dest="wait", action="store_false")
+    render.add_argument("--json", action="store_true", dest="as_json")
 
     args = parser.parse_args(argv)
     if not args.command:
@@ -202,6 +219,37 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                 for asset in result.get("assets") or []:
                     print(f"asset     {asset['id']}  {asset['path']}")
             return 0 if result["job"]["status"] == "completed" else 1
+        if args.command == "narrate":
+            text_path = Path(args.text_file)
+            script = text_path.read_text(encoding="utf-8")
+            name = args.project or text_path.stem
+            rt.montage.split_into_project(name, script)
+            project = rt.montage.get_project(name)
+            project.engine = args.engine
+            project.voice = args.voice
+            rt.montage.store.save(project)
+            job = rt.montage.enqueue(name, kind="narrate", extra={"engine": args.engine, "voice": args.voice})
+            if args.wait:
+                job = await rt.worker.wait_for(job.id)
+            _print_job(job, as_json=args.as_json)
+            if job.status == "completed" and not args.as_json:
+                extra = json.loads(job.extra_json or "{}")
+                result = extra.get("result") or {}
+                if result.get("narration_path"):
+                    print(f"narration {result['narration_path']}")
+                if result.get("srt_path"):
+                    print(f"srt       {result['srt_path']}")
+            return 0 if job.status == "completed" or not args.wait else 1
+        if args.command == "render":
+            job = rt.montage.enqueue(
+                args.project,
+                kind="render",
+                extra={"preview": bool(args.preview), "shorts": bool(args.shorts)},
+            )
+            if args.wait:
+                job = await rt.worker.wait_for(job.id)
+            _print_job(job, as_json=args.as_json)
+            return 0 if job.status == "completed" or not args.wait else 1
         if args.command == "gallery":
             items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
             if args.as_json:

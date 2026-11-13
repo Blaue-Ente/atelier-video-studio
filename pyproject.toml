@@ -1,7 +1,7 @@
 [project]
 name = "atelier"
-version = "1.1.0"
-description = "Private local-only AI video and image studio"
+version = "1.2.0"
+description = "Private local-only AI video, image, and montage studio"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -14,6 +14,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24"]
+tts-kokoro = ["kokoro>=0.9", "soundfile>=0.12"]
+tts-piper = ["piper-tts>=1.2"]
+align = ["faster-whisper>=1.0"]
 
 [project.scripts]
 atelier = "app.cli:main"

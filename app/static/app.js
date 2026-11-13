@@ -10,6 +10,7 @@ const state = {
   settings: null,
   files: { first_frame: null, last_frame: null, style_refs: [], img_refs: [] },
   pendingFrame: { first: null, last: null },
+  montage: { engines: [], projects: [], estimate: null, polish: null },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -41,6 +42,7 @@ function showTab(name) {
   });
   if (name === "gallery") loadGallery();
   if (name === "consistency") loadConsistency();
+  if (name === "montage") loadMontage();
 }
 
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -130,6 +132,8 @@ function fillEntitySelects() {
     ["style", state.styles, "No style"],
     ["img_character", state.characters, "No character"],
     ["img_style", state.styles, "No style"],
+    ["mt_character", state.characters, "No character"],
+    ["mt_style", state.styles, "No style"],
   ];
   for (const [id, items, empty] of pairs) {
     const select = $(id);
@@ -420,6 +424,7 @@ function renderJobs() {
         <div class="status ${job.status}">${job.kind || "video"} · ${job.status}</div>
         <h3>${escapeHtml(job.prompt || "(no prompt)")}</h3>
         <div class="meta">${escapeHtml(job.provider)} / ${escapeHtml(job.model)} · ${formatCost(job)} · ${escapeHtml(job.created_at)}</div>
+        ${job.extra && job.extra.stage ? `<p class="progress-line">${escapeHtml(String(job.extra.progress || 0))}% · ${escapeHtml(job.extra.stage)}</p>` : ""}
         ${job.error_message ? `<p class="error">${escapeHtml(job.error_message)}</p>` : ""}
         ${job.filename ? `<p class="meta">${escapeHtml(job.filename)}</p>` : ""}
       </div>
@@ -436,7 +441,7 @@ function renderJobs() {
     if (["queued", "pending", "in_progress"].includes(job.status)) {
       actions.append(actionButton("Cancel", () => act(`/api/jobs/${job.id}/cancel`)));
     }
-    if (["failed", "cancelled", "expired", "completed"].includes(job.status) && job.kind !== "image") {
+    if (["failed", "cancelled", "expired", "completed"].includes(job.status) && !["image", "render", "narrate"].includes(job.kind || "video")) {
       actions.append(actionButton("Retry", () => act(`/api/jobs/${job.id}/retry`)));
     }
     list.appendChild(card);
@@ -471,7 +476,7 @@ function openPlayer(job) {
 
 function openAsset(asset) {
   $("player-title").textContent = asset.title || asset.filename || asset.id;
-  if (asset.kind === "video") {
+  if (asset.kind === "video" || asset.kind === "audio") {
     $("player").hidden = false;
     $("player-image").hidden = true;
     $("player").src = `/api/assets/${asset.id}/file`;
@@ -521,7 +526,9 @@ function renderGallery() {
     card.className = "thumb";
     const media = asset.kind === "video"
       ? `<video src="${asset.file_url}" muted></video>`
-      : `<img src="${asset.file_url}" alt="" />`;
+      : asset.kind === "audio"
+        ? `<div class="meta">audio bed</div>`
+        : `<img src="${asset.file_url}" alt="" />`;
     const cost = asset.cost != null ? `$${Number(asset.cost).toFixed(4)}` : "cost unknown";
     card.innerHTML = `
       ${media}
@@ -585,9 +592,12 @@ async function uploadGallery(ev) {
   const files = [...ev.target.files];
   for (const file of files) {
     const data_url = await readFile(file);
+    let kind = "image";
+    if ((file.type || "").startsWith("video")) kind = "video";
+    else if ((file.type || "").startsWith("audio")) kind = "audio";
     await api("/api/assets/upload", {
       method: "POST",
-      body: JSON.stringify({ data_url, title: file.name, tags: ["upload"] }),
+      body: JSON.stringify({ data_url, title: file.name, tags: ["upload"], kind }),
     });
   }
   ev.target.value = "";
@@ -711,6 +721,7 @@ function renderKeys(data) {
     ...state.imageProviders.map((p) => p.id),
     "openrouter",
     "novita",
+    "elevenlabs",
   ]);
   box.innerHTML = "";
   for (const id of [...ids].sort()) {
@@ -777,6 +788,326 @@ async function addManualModel(ev) {
   alert("Manual model saved.");
 }
 
+function montagePayload() {
+  const scenes = [...document.querySelectorAll(".scene-card")].map((card) => ({
+    id: card.dataset.id,
+    title: card.querySelector(".scene-title").value,
+    text: card.querySelector(".scene-text").value,
+    shot_prompt: card.querySelector(".scene-prompt").value,
+    asset_ids: card.querySelector(".scene-asset").value ? [card.querySelector(".scene-asset").value] : [],
+  }));
+  return {
+    name: $("mt_name").value.trim() || "untitled",
+    script: $("mt_script").value,
+    scenes,
+    engine: $("mt_engine").value || "kokoro",
+    voice: $("mt_voice").value || null,
+    aspect: "16:9",
+    resolution: "1080p",
+    grade: $("mt_grade").value,
+    grain: $("mt_grain").checked,
+    burn_subs: $("mt_subs").checked,
+    music_asset_id: $("mt_music").value || null,
+    watermark: $("mt_watermark").value || null,
+    intro_text: $("mt_intro").value || null,
+    outro_text: $("mt_outro").value || null,
+    character_id: $("mt_character").value || null,
+    style_id: $("mt_style").value || null,
+    image_provider: $("img_provider").value || "openrouter",
+    image_model: $("mt_image_model").value || null,
+    video_provider: $("provider").value || "openrouter",
+    video_model: $("mt_video_model").value || null,
+    polish_model: $("mt_polish_model").value || null,
+  };
+}
+
+function applyProject(project) {
+  if (!project) return;
+  $("mt_name").value = project.name || "";
+  $("mt_script").value = project.script || "";
+  $("mt_engine").value = project.engine || $("mt_engine").value;
+  fillVoices();
+  if (project.voice) $("mt_voice").value = project.voice;
+  $("mt_grade").value = project.grade || "steel_blue_night";
+  $("mt_grain").checked = project.grain !== false;
+  $("mt_subs").checked = project.burn_subs !== false;
+  $("mt_music").value = project.music_asset_id || "";
+  $("mt_watermark").value = project.watermark || "";
+  $("mt_intro").value = project.intro_text || "";
+  $("mt_outro").value = project.outro_text || "";
+  $("mt_character").value = project.character_id || "";
+  $("mt_style").value = project.style_id || "";
+  $("mt_image_model").value = project.image_model || "";
+  $("mt_video_model").value = project.video_model || "";
+  $("mt_polish_model").value = project.polish_model || "";
+  renderScenes(project.scenes || []);
+}
+
+function renderScenes(scenes) {
+  const box = $("mt-scenes");
+  box.innerHTML = "";
+  if (!scenes.length) {
+    box.innerHTML = `<div class="empty">Split the script to get scenes. Each scene can take a gallery still or clip; if none is set, the renderer draws a title card.</div>`;
+    return;
+  }
+  const assets = state.assets || [];
+  for (const scene of scenes) {
+    const card = document.createElement("article");
+    card.className = "scene-card";
+    card.dataset.id = scene.id;
+    const options = [`<option value="">Title card (no asset)</option>`]
+      .concat(assets.filter((a) => a.kind === "image" || a.kind === "video").map((a) => {
+        const selected = (scene.asset_ids || [])[0] === a.id ? " selected" : "";
+        return `<option value="${escapeHtml(a.id)}"${selected}>${escapeHtml(a.kind)} · ${escapeHtml(a.title || a.filename || a.id)}</option>`;
+      }));
+    const dur = scene.duration != null ? `${Number(scene.duration).toFixed(1)}s narration` : "not narrated yet";
+    card.innerHTML = `
+      <header>
+        <strong>${escapeHtml(scene.id)}</strong>
+        <span class="meta">${escapeHtml(dur)}</span>
+      </header>
+      <label><span>Title</span><input class="scene-title" type="text" value="${escapeHtml(scene.title || "")}" /></label>
+      <label><span>Narration</span><textarea class="scene-text" rows="3">${escapeHtml(scene.text || "")}</textarea></label>
+      <div class="row">
+        <label><span>Shot / image prompt</span><input class="scene-prompt" type="text" value="${escapeHtml(scene.shot_prompt || "")}" /></label>
+        <label><span>Gallery asset</span><select class="scene-asset">${options.join("")}</select></label>
+      </div>
+    `;
+    box.appendChild(card);
+  }
+}
+
+function fillEngines(engines) {
+  const select = $("mt_engine");
+  const previous = select.value;
+  select.innerHTML = "";
+  for (const engine of engines) {
+    const opt = document.createElement("option");
+    opt.value = engine.id;
+    const mark = engine.installed && engine.has_key ? "" : " — not installed";
+    const unver = engine.unverified ? " (unverified)" : "";
+    opt.textContent = `${engine.display_name}${unver}${mark}`;
+    select.appendChild(opt);
+  }
+  if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+  else if ([...select.options].some((o) => o.value === "kokoro")) select.value = "kokoro";
+  fillVoices();
+  describeEngine();
+}
+
+function fillVoices() {
+  const engine = (state.montage.engines || []).find((e) => e.id === $("mt_engine").value);
+  const select = $("mt_voice");
+  const previous = select.value;
+  select.innerHTML = "";
+  const voices = (engine && engine.voices) || [];
+  if (!voices.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = engine && !engine.installed ? "Engine not installed" : "Default";
+    select.appendChild(opt);
+    return;
+  }
+  for (const voice of voices) {
+    const opt = document.createElement("option");
+    opt.value = voice.id;
+    opt.textContent = voice.name || voice.id;
+    select.appendChild(opt);
+  }
+  if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+}
+
+function describeEngine() {
+  const engine = (state.montage.engines || []).find((e) => e.id === $("mt_engine").value);
+  const hint = $("mt-engine-hint");
+  if (!engine) {
+    hint.textContent = "";
+    return;
+  }
+  if (engine.installed && engine.has_key) {
+    hint.textContent = engine.unverified
+      ? "Ready, but this adapter is unverified in this build."
+      : `${engine.display_name} is ready.`;
+    return;
+  }
+  const install = (engine.install_hint && (engine.install_hint.linux || engine.install_hint.windows)) || "See README.";
+  hint.textContent = `${engine.display_name}: not installed. ${install}`;
+}
+
+function fillMusic() {
+  const select = $("mt_music");
+  const previous = select.value;
+  select.innerHTML = "";
+  const opt = document.createElement("option");
+  opt.value = "";
+  opt.textContent = "No music";
+  select.appendChild(opt);
+  for (const asset of (state.assets || []).filter((a) => a.kind === "audio" || a.kind === "video")) {
+    const o = document.createElement("option");
+    o.value = asset.id;
+    o.textContent = `${asset.kind} · ${asset.title || asset.filename || asset.id}`;
+    select.appendChild(o);
+  }
+  if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+}
+
+function fillSavedProjects(projects) {
+  const select = $("mt_saved");
+  const previous = select.value;
+  select.innerHTML = "";
+  const empty = document.createElement("option");
+  empty.value = "";
+  empty.textContent = projects.length ? "Choose a saved episode" : "No saved projects";
+  select.appendChild(empty);
+  for (const item of projects) {
+    const opt = document.createElement("option");
+    opt.value = item.name;
+    opt.textContent = `${item.name} · ${item.scenes} scenes`;
+    select.appendChild(opt);
+  }
+  if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+}
+
+async function loadMontage() {
+  try {
+    const caps = await api("/api/montage");
+    state.montage.engines = caps.tts || [];
+    const ff = caps.ffmpeg || {};
+    $("montage-ffmpeg").textContent = ff.available
+      ? "ffmpeg is available. Preview and final renders can run."
+      : `ffmpeg is not installed. Linux: ${(ff.install_hint || {}).linux || "apt install ffmpeg"}  ·  Windows: ${(ff.install_hint || {}).windows || "winget install Gyan.FFmpeg"}`;
+    fillEngines(state.montage.engines);
+    const listed = await api("/api/projects");
+    state.montage.projects = listed.projects || [];
+    fillSavedProjects(state.montage.projects);
+    fillMusic();
+    fillEntitySelects();
+  } catch (err) {
+    $("mt-error").hidden = false;
+    $("mt-error").textContent = err.message;
+  }
+}
+
+async function saveMontage() {
+  $("mt-error").hidden = true;
+  const project = await api("/api/projects", { method: "POST", body: JSON.stringify(montagePayload()) });
+  applyProject(project.project);
+  $("mt-ok").hidden = false;
+  $("mt-ok").textContent = `Saved data/projects/${project.project.name}.json`;
+  setTimeout(() => { $("mt-ok").hidden = true; }, 2000);
+  await loadMontage();
+  return project.project;
+}
+
+async function splitMontage() {
+  const name = $("mt_name").value.trim() || "untitled";
+  await saveMontage();
+  const data = await api(`/api/projects/${encodeURIComponent(name)}/split`, {
+    method: "POST",
+    body: JSON.stringify({ script: $("mt_script").value }),
+  });
+  applyProject(data.project);
+}
+
+async function loadSavedProject() {
+  const name = $("mt_saved").value;
+  if (!name) return;
+  const data = await api(`/api/projects/${encodeURIComponent(name)}`);
+  applyProject(data.project);
+}
+
+async function enqueueMontage(path, body) {
+  $("mt-error").hidden = true;
+  const project = await saveMontage();
+  const data = await api(`/api/projects/${encodeURIComponent(project.name)}${path}`, {
+    method: "POST",
+    body: JSON.stringify(body || {}),
+  });
+  $("mt-live").hidden = false;
+  $("mt-live").innerHTML = `<p class="status queued">queued</p><p>${escapeHtml(data.job.kind)} · ${escapeHtml(data.job.id)} — watch the Queue tab for progress.</p>`;
+  showTab("queue");
+  await loadJobs();
+}
+
+async function estimateAutofill() {
+  $("mt-error").hidden = true;
+  $("mt_autofill").disabled = true;
+  const project = await saveMontage();
+  const data = await api(`/api/projects/${encodeURIComponent(project.name)}/autofill/estimate`, {
+    method: "POST",
+    body: JSON.stringify({ animate: $("mt_animate").checked }),
+  });
+  state.montage.estimate = data;
+  const est = data.estimate || {};
+  $("mt-cost-box").textContent = est.known
+    ? `Auto-fill cost: $${Number(est.amount_usd).toFixed(4)} for ${data.needed} scene(s) — confirm to spend`
+    : `Auto-fill cost: unknown (${data.needed} scene(s)). Confirm only if you accept an unknown bill.`;
+  $("mt_autofill").disabled = false;
+}
+
+async function confirmAutofill() {
+  if (!state.montage.estimate) {
+    await estimateAutofill();
+  }
+  const project = await saveMontage();
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(project.name)}/autofill`, {
+      method: "POST",
+      body: JSON.stringify({ confirm: true, animate: $("mt_animate").checked }),
+    });
+    applyProject(data.project);
+    $("mt-ok").hidden = false;
+    $("mt-ok").textContent = `Filled ${ (data.filled || []).length } scene(s).`;
+    await loadGallery();
+  } catch (err) {
+    $("mt-error").hidden = false;
+    $("mt-error").textContent = err.message;
+  }
+}
+
+async function runPolish() {
+  $("mt-error").hidden = true;
+  const project = await saveMontage();
+  const data = await api(`/api/projects/${encodeURIComponent(project.name)}/polish`, {
+    method: "POST",
+    body: JSON.stringify({ model: $("mt_polish_model").value || null }),
+  });
+  state.montage.polish = data.suggestions;
+  const s = data.suggestions || {};
+  $("mt-polish").innerHTML = `<strong>${escapeHtml(s.title || "Suggestions")}</strong><p>${escapeHtml(s.description || "")}</p><p>${(s.scenes || []).length} scene(s) proposed. Apply to replace the current split.</p>`;
+  $("mt_apply_polish").disabled = false;
+}
+
+async function applyPolish() {
+  const name = $("mt_name").value.trim();
+  const data = await api(`/api/projects/${encodeURIComponent(name)}/polish/apply`, {
+    method: "POST",
+    body: JSON.stringify({ suggestions: state.montage.polish }),
+  });
+  applyProject(data.project);
+  $("mt_apply_polish").disabled = true;
+}
+
+function wireMontage() {
+  $("mt_engine").addEventListener("change", () => { fillVoices(); describeEngine(); });
+  $("mt_save").addEventListener("click", () => saveMontage().catch(showMontageError));
+  $("mt_split").addEventListener("click", () => splitMontage().catch(showMontageError));
+  $("mt_load").addEventListener("click", () => loadSavedProject().catch(showMontageError));
+  $("mt_narrate").addEventListener("click", () => enqueueMontage("/narrate").catch(showMontageError));
+  $("mt_preview").addEventListener("click", () => enqueueMontage("/render", { preview: true }).catch(showMontageError));
+  $("mt_final").addEventListener("click", () => enqueueMontage("/render", { preview: false }).catch(showMontageError));
+  $("mt_shorts").addEventListener("click", () => enqueueMontage("/render", { shorts: true }).catch(showMontageError));
+  $("mt_estimate").addEventListener("click", () => estimateAutofill().catch(showMontageError));
+  $("mt_autofill").addEventListener("click", () => confirmAutofill().catch(showMontageError));
+  $("mt_polish").addEventListener("click", () => runPolish().catch(showMontageError));
+  $("mt_apply_polish").addEventListener("click", () => applyPolish().catch(showMontageError));
+}
+
+function showMontageError(err) {
+  $("mt-error").hidden = false;
+  $("mt-error").textContent = err.message || String(err);
+}
+
 $("provider").addEventListener("change", () => loadModels(false));
 $("model").addEventListener("change", applyModelCaps);
 $("img_provider").addEventListener("change", () => loadImageModels(false));
@@ -812,6 +1143,7 @@ $("gal_tag").addEventListener("input", () => {
 });
 $("gal_upload").addEventListener("change", uploadGallery);
 wireFiles();
+wireMontage();
 
 (async function boot() {
   try {
@@ -822,6 +1154,7 @@ wireFiles();
     await loadSettings();
     await loadJobs();
     await loadGallery();
+    await loadMontage();
   } catch (err) {
     $("form-error").hidden = false;
     $("form-error").textContent = err.message;

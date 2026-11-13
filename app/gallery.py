@@ -48,7 +48,13 @@ class Gallery:
     ) -> AssetRecord:
         if not data:
             raise ValidationFailed("Cannot save an empty file into the gallery.")
-        mime = mime or (sniff_image_mime(data) if kind == "image" else "video/mp4")
+        if not mime:
+            if kind == "image":
+                mime = sniff_image_mime(data)
+            elif kind == "audio":
+                mime = "audio/wav"
+            else:
+                mime = "video/mp4"
         suffix = suffix or mime_to_suffix(mime)
         asset_id = uuid.uuid4().hex[:12]
         dest = self.paths.assets_dir / f"{asset_id}{suffix}"
@@ -97,7 +103,12 @@ class Gallery:
         except json.JSONDecodeError:
             extra = {}
         kind = job.kind or "video"
-        mime = "video/mp4" if kind == "video" else sniff_image_mime(path.read_bytes())
+        if kind in {"render", "video"}:
+            kind, mime = "video", "video/mp4"
+        elif kind in {"narrate", "audio"}:
+            kind, mime = "audio", "audio/wav"
+        else:
+            mime = sniff_image_mime(path.read_bytes())
         return self.ingest_bytes(
             path.read_bytes(),
             kind=kind,
@@ -123,9 +134,16 @@ class Gallery:
         *,
         title: str = "",
         tags: list[str] | None = None,
-        kind: str = "image",
+        kind: str | None = "image",
     ) -> AssetRecord:
         data, mime = decode_data_url(data_url)
+        if not kind:
+            if (mime or "").startswith("video"):
+                kind = "video"
+            elif (mime or "").startswith("audio"):
+                kind = "audio"
+            else:
+                kind = "image"
         return self.ingest_bytes(
             data,
             kind=kind,

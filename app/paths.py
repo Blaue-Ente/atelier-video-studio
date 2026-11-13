@@ -54,6 +54,18 @@ class Paths:
     def styles_dir(self) -> Path:
         return self.data_dir / "styles"
 
+    @property
+    def projects_dir(self) -> Path:
+        return self.data_dir / "projects"
+
+    @property
+    def tts_cache_dir(self) -> Path:
+        return self.cache_dir / "tts"
+
+    @property
+    def render_dir(self) -> Path:
+        return self.data_dir / "render"
+
     def ensure(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -62,4 +74,7 @@ class Paths:
         self.assets_dir.mkdir(parents=True, exist_ok=True)
         self.characters_dir.mkdir(parents=True, exist_ok=True)
         self.styles_dir.mkdir(parents=True, exist_ok=True)
+        self.projects_dir.mkdir(parents=True, exist_ok=True)
+        self.tts_cache_dir.mkdir(parents=True, exist_ok=True)
+        self.render_dir.mkdir(parents=True, exist_ok=True)
         (self.data_dir / "uploads").mkdir(parents=True, exist_ok=True)

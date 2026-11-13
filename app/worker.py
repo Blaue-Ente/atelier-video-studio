@@ -13,6 +13,8 @@ from app.schemas import ACTIVE_STATUSES, TERMINAL_STATUSES
 from app.service import JobService
 from app.settings_store import SettingsStore
 
+LOCAL_JOB_KINDS = frozenset({"render", "narrate"})
+
 log = logging.getLogger("atelier.worker")
 
 
@@ -24,12 +26,14 @@ class JobWorker:
         service: JobService,
         settings: SettingsStore,
         gallery: Gallery | None = None,
+        montage=None,
     ) -> None:
         self.db = db
         self.registry = registry
         self.service = service
         self.settings = settings
         self.gallery = gallery
+        self.montage = montage
         self._task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
 
@@ -100,6 +104,9 @@ class JobWorker:
         job = self.db.get_job(job_id)
         if not job or job.status not in ACTIVE_STATUSES:
             return
+        if (job.kind or "video") in LOCAL_JOB_KINDS:
+            await self._run_local(job)
+            return
         if not job.remote_job_id:
             return
         if _job_timed_out(job.created_at, self.settings.current.job_timeout_seconds):
@@ -158,6 +165,17 @@ class JobWorker:
         elif result.status in TERMINAL_STATUSES:
             fields["completed_at"] = utcnow()
         self.db.update_job(job_id, **fields)
+
+
+    async def _run_local(self, job) -> None:
+        if not self.montage:
+            return
+        if job.status != "queued":
+            return
+        claimed = self.db.claim_job(job.id)
+        if not claimed:
+            return
+        await asyncio.to_thread(self.montage.process_job, claimed)
 
 
 def _job_timed_out(created_at: str, timeout_seconds: float) -> bool:

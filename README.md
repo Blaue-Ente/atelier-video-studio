@@ -1,6 +1,6 @@
 # Atelier
 
-A small, private, **local-only** web app for AI **video and still-image** generation. It is meant for two users on Nikolay’s machines: Nikolay in a browser, and an assistant bot on the Linux box via the CLI.
+A small, private, **local-only** web app for AI **video**, **still-image**, and **montage** (long-form YouTube cuts). It is meant for two users on Nikolay’s machines: Nikolay in a browser, and an assistant bot on the Linux box via the CLI.
 
 Nothing is deployed to the cloud. The server binds to `127.0.0.1` by default. There are no accounts. API keys never leave this computer except as an `Authorization` header to the provider they belong to.
 
@@ -14,6 +14,7 @@ Default image provider: **OpenRouter Image API** (chat completions with `modalit
 
 - Python 3.10+ (3.12 is fine)
 - Windows, macOS, or Linux (including an Ubuntu server with CPU only — no GPU needed; generation runs at the provider)
+- **ffmpeg** on PATH for Montage / Render (the app starts without it; Preview and Final stay disabled until it is installed)
 
 ## Install and start
 
@@ -99,6 +100,82 @@ Every generated image and video is copied into `data/assets/` with metadata (pro
 - **Use as first frame** / **Use as last frame** — prefills the Video form (`first_frame` for models such as tbc/mischief-1 that need an image)
 - **Use as reference** — prefills the Images form as an input image
 
+## Montage / Render studio
+
+The **Montage** tab turns a script plus Gallery assets into a finished episode.
+
+Target: **10–12 minute YouTube** cuts at **16:9 1080p**, plus a **9:16 Shorts** export. Projects live in `data/projects/<name>.json` so a twelve-minute episode can be edited and re-rendered.
+
+### Narration (pluggable TTS)
+
+Engines are optional extras. Atelier starts without them and the Montage tab shows **not installed** plus an install hint.
+
+| Engine | Default? | Needs | Notes |
+|--------|----------|--------|--------|
+| **Kokoro-82M** | yes | `pip install kokoro soundfile` | CPU. Voices such as `am_michael`, `bm_george`. |
+| **Piper** | no | `pip install piper-tts` + `PIPER_VOICE` path to an `.onnx` voice | Local, free. |
+| **VibeVoice** | no | GPU package *or* `VIBEVOICE_URL` | Long-form. Adapter is **unverified** in this build (local generate() is not pinned; HTTP/Gradio endpoint is supported). |
+| **ElevenLabs** | no | API key (`ELEVENLABS_API_KEY` or Settings id `elevenlabs`) | Cloud. Same key pattern as video providers. |
+
+Script input is plain text or markdown. Atelier splits on headings (`##`), `---` rules, or `Scene:` labels, otherwise on paragraphs. Each scene is synthesized (cached under `data/cache/tts/` by text hash), then concatenated. Word timestamps come from the engine when it provides them, otherwise from duration estimates, or **faster-whisper** alignment if you `pip install faster-whisper`. An `.srt` is written next to the WAV.
+
+### Timeline (ffmpeg)
+
+Each scene is fitted to its narration length: stills get a Ken Burns pan/zoom; clips are trimmed, looped, or speed-ramped. Shots crossfade. Optional grade LUT/presets (`steel_blue_night`, `warm_gold`, `bleach`, `teal_orange`), film grain, intro/outro cards, watermark, burned-in subtitles. Background music from the Gallery is ducked under narration. Loudness is normalized to **-14 LUFS**.
+
+**Auto-fill:** empty scenes can generate a still via the Images step (character/style consistency). Optionally animate that still with a video model. The cost estimate is shown first; nothing spends until you click **Confirm auto-fill**.
+
+**AI polish** (OpenRouter text model you pick) suggests scene splits, shot/image prompts, and a YouTube title/description. It runs only when you click **AI polish**, and does not rewrite the project until **Apply polish**.
+
+Preview is a low-res quick render; Final is 1080p. Progress appears in the **Queue**. Outputs are saved to the Gallery with metadata.
+
+### Install optional engines
+
+**ffmpeg (required to actually cut video)**
+
+- Linux: `sudo apt install ffmpeg`
+- Windows: `winget install Gyan.FFmpeg` (or `choco install ffmpeg`)
+- macOS: `brew install ffmpeg`
+
+**Kokoro (default CPU voice)**
+
+```bash
+# Linux / macOS (inside the Atelier venv)
+python -m pip install 'kokoro>=0.9' soundfile
+
+# Windows
+.venv\Scripts\python -m pip install kokoro soundfile
+```
+
+First run downloads the 82M weights. No GPU.
+
+**Piper**
+
+```bash
+python -m pip install piper-tts
+# download e.g. en_US-lessac-medium.onnx + matching .json
+# Linux/macOS:
+export PIPER_VOICE=/path/to/en_US-lessac-medium.onnx
+# Windows (PowerShell):
+$env:PIPER_VOICE="C:\voices\en_US-lessac-medium.onnx"
+```
+
+**VibeVoice (unverified)**
+
+Needs a GPU in practice. Either install Microsoft’s `vibevoice` package locally, or run their Gradio/HTTP demo and set `VIBEVOICE_URL` in `.env`. This adapter is marked unverified — Atelier did not execute VibeVoice in this workspace.
+
+**ElevenLabs**
+
+Paste a key on Settings as provider id `elevenlabs`, or set `ELEVENLABS_API_KEY` in `.env`. Never commit the key.
+
+**Word alignment (optional)**
+
+```bash
+python -m pip install faster-whisper
+```
+
+Or extras: `pip install -e ".[tts-kokoro]"`, `".[tts-piper]"`, `".[align]"`.
+
 ## CLI (assistant bot)
 
 ```bash
@@ -109,13 +186,17 @@ python -m app models --images --provider openrouter
 python -m app generate --model google/veo-3.1 --prompt "Rain on a café window at night" --duration 8 --resolution 720p --aspect-ratio 16:9 --wait
 python -m app image --model google/gemini-2.5-flash-image --prompt "The same hero in a doorway" --n 2 --aspect-ratio 16:9 --character mira --style wet-neon
 python -m app gallery
+python -m app narrate --text-file ./episode.md --engine kokoro --voice am_michael --project night-shift-12
+python -m app render --project night-shift-12
+python -m app render --project night-shift-12 --preview
+python -m app render --project night-shift-12 --shorts
 python -m app jobs
 python -m app wait JOB_ID
 python -m app cancel JOB_ID
 python -m app retry JOB_ID
 ```
 
-`--wait` polls until the video file is on disk and prints the output path and billed cost. `--json` is available on `generate`, `image`, `jobs`, `wait`, `models`, and `gallery`.
+`--wait` polls until the video file is on disk and prints the output path and billed cost (default on for `narrate` / `render`). `--json` is available on `generate`, `image`, `jobs`, `wait`, `models`, `gallery`, `narrate`, and `render`.
 
 First/last frames:
 
@@ -165,6 +246,9 @@ You can also add **manual model entries** per video provider from Settings (id, 
 | `data/characters/` | Consistency characters (YAML + reference photos) |
 | `data/styles/` | Consistency styles |
 | `data/cache/` | Cached OpenRouter catalogues |
+| `data/cache/tts/` | Narration WAV cache (engine/voice/hash) |
+| `data/projects/` | Montage project JSON (`<name>.json`) |
+| `data/render/` | Working files for an episode (WAV, SRT, preview/final MP4) |
 | `data/providers/*.yaml` | Extra enabled providers |
 | `data/manual_models.json` | Manual video model entries |
 | `data/uploads/` | Copies of first/last/style frames for retries |
@@ -193,7 +277,7 @@ python -m pip install -r requirements.txt
 python -m pytest
 ```
 
-Tests mock HTTP. They do not call OpenRouter, Novita, or NVIDIA and they do not spend money.
+Tests mock HTTP, TTS, and ffmpeg. They do not call OpenRouter, Novita, NVIDIA, or ElevenLabs and they do not spend money. Optional engines are not required to run the suite.
 
 ## Бърз старт (български)
 
@@ -213,6 +297,15 @@ Tests mock HTTP. They do not call OpenRouter, Novita, or NVIDIA and they do not 
 
 **Галерия.** Всички генерирани кадри и видеа; качване на свои снимки; бутони „първи кадр / последен кадр / референс“.
 
+**Монтаж.** Таб Montage: скрипт → глас (Kokoro по подразбиране, по желание Piper / VibeVoice / ElevenLabs) → ffmpeg таймлайн 16:9 1080p или Shorts 9:16. Auto-fill и AI polish харчат само след бутон. Проектите са в `data/projects/`.
+
+```bash
+python -m app narrate --text-file ./episode.md --engine kokoro --voice am_michael --project night-shift-12
+python -m app render --project night-shift-12
+```
+
+**Двигатели (по желание).** Приложението тръгва и без тях. Linux: `sudo apt install ffmpeg` и `pip install kokoro soundfile`. Windows: `winget install Gyan.FFmpeg` и `pip install kokoro soundfile`. VibeVoice е непроверен (unverified). ElevenLabs — ключ в Settings, никога в git.
+
 **Нов провайдър.** Копирайте YAML от `config/providers/` в `data/providers/`, попълнете URL и полетата, рестартирайте. Старият Novita `/v3/async` е пенсиониран.
 
 **CLI за бота.**
@@ -220,6 +313,8 @@ Tests mock HTTP. They do not call OpenRouter, Novita, or NVIDIA and they do not 
 ```bash
 python -m app generate --model google/veo-3.1 --prompt "..." --wait
 python -m app image --model google/gemini-2.5-flash-image --prompt "..." --n 1
+python -m app narrate --text-file ./episode.md --engine kokoro --project night-shift-12
+python -m app render --project night-shift-12
 ```
 
-**Къде са файловете.** Ключове: `.env` и `data/secrets.json`. История: `data/atelier.db`. Готовите видеа: `data/output/`. Галерия: `data/assets/`.
+**Къде са файловете.** Ключове: `.env` и `data/secrets.json`. История: `data/atelier.db`. Готовите видеа: `data/output/`. Галерия: `data/assets/`. Епизоди: `data/projects/`.

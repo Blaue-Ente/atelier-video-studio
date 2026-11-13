@@ -18,12 +18,15 @@ def test_ui_index_and_static(client):
     assert "Generate" in page.text
     assert "Images" in page.text
     assert "Gallery" in page.text
+    assert "Montage" in page.text
     assert "Постоянство" in page.text
     css = client.get("/static/styles.css")
     assert css.status_code == 200
     health = client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["ok"] is True
+    assert "ffmpeg_available" in health.json()
+    assert any(item["id"] == "kokoro" for item in health.json()["tts"])
 
 
 def test_models_and_estimate_and_job_flow(client, runtime, fake_provider):
