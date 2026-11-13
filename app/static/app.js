@@ -190,7 +190,7 @@ async function loadModels(refresh = false) {
       opt.value = "";
       opt.textContent = "No models yet";
       $("model").appendChild(opt);
-      $("model-meta").textContent = "No models. Add an OpenRouter or Novita key, then refresh.";
+      $("model-meta").textContent = "No models. Add an OpenRouter, fal.ai, or Novita key, then refresh.";
       return;
     }
     for (const model of state.models) {
@@ -720,6 +720,7 @@ function renderKeys(data) {
     ...state.providers.map((p) => p.id),
     ...state.imageProviders.map((p) => p.id),
     "openrouter",
+    "fal",
     "novita",
     "elevenlabs",
   ]);

@@ -126,6 +126,31 @@ def main(argv: list[str] | None = None) -> int:
     review.add_argument("--model", default=None)
     review.add_argument("--json", action="store_true", dest="as_json")
 
+    bench = sub.add_parser(
+        "bench-i2v",
+        help="Run N identical image-to-video jobs per model and write cost/latency CSV",
+    )
+    bench.add_argument(
+        "--image",
+        required=True,
+        help="Gallery asset id or still-image path used as the first frame",
+    )
+    bench.add_argument("-n", "--runs", type=int, default=1, help="Identical jobs per model (default 1)")
+    bench.add_argument(
+        "--models",
+        help="Comma-separated model ids (default: all fal i2v models, or the provider's i2v catalogue)",
+    )
+    bench.add_argument("--provider", default="fal")
+    bench.add_argument(
+        "--prompt",
+        default="Subtle camera push-in, natural motion, cinematic lighting.",
+    )
+    bench.add_argument("--duration", type=int, default=5)
+    bench.add_argument("--resolution")
+    bench.add_argument("--aspect-ratio")
+    bench.add_argument("--out", help="CSV path (default: output dir / bench-i2v.csv)")
+    bench.add_argument("--json", action="store_true", dest="as_json")
+
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
@@ -316,6 +341,37 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                     est = (result.get("estimate") or {}).get("amount_usd")
                     print(f"vision    confirm required (estimate ${est})")
             return 0
+        if args.command == "bench-i2v":
+            from app.bench import run_bench_i2v
+
+            models = [item.strip() for item in (args.models or "").split(",") if item.strip()]
+            out = Path(args.out).expanduser() if args.out else None
+            rows = await run_bench_i2v(
+                rt,
+                image=args.image,
+                runs=args.runs,
+                models=models or None,
+                provider=args.provider,
+                prompt=args.prompt,
+                duration=args.duration,
+                resolution=args.resolution,
+                aspect_ratio=args.aspect_ratio,
+                out=out,
+            )
+            dest = out or (rt.settings.output_dir() / "bench-i2v.csv")
+            if args.as_json:
+                print(json.dumps({"csv": str(dest), "rows": rows}, indent=2))
+            else:
+                print(f"csv       {dest}")
+                print(f"rows      {len(rows)}")
+                for row in rows:
+                    cost = row.get("estimated_cost_usd") or "-"
+                    print(
+                        f"{row['model']}\trun {row['run']}\t{row['status']:12}\t"
+                        f"{row['latency_seconds']}s\t${cost}\t{row.get('output_path') or '-'}"
+                    )
+            failed = any(row.get("status") not in {"completed"} for row in rows)
+            return 1 if failed else 0
         if args.command == "gallery":
             items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
             if args.as_json:

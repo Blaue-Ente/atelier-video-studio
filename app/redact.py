@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 _SECRET_PATTERNS = (
-    re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)(\S+)"),
+    re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|key)\s+)(\S+)"),
     re.compile(r"(?i)(api[_-]?key\s*[:=]\s*)(\S+)"),
     re.compile(r"(?i)(x-api-key\s*[:=]\s*)(\S+)"),
     re.compile(r"\bsk-or-v1-[A-Za-z0-9]+"),

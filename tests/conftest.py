@@ -184,6 +184,7 @@ def runtime(tmp_path, monkeypatch, fake_provider, fake_image_provider):
         "NOVITA_API_KEY",
         "NVIDIA_API_KEY",
         "FAL_KEY",
+        "FAL_API_KEY",
         "REPLICATE_API_TOKEN",
         "ELEVENLABS_API_KEY",
         "VIBEVOICE_URL",
@@ -195,6 +196,7 @@ def runtime(tmp_path, monkeypatch, fake_provider, fake_image_provider):
         extra_image_providers=[fake_image_provider],
         skip_disk_providers=True,
         include_openrouter=False,
+        include_fal=False,
         load_env=False,
     )
     rt.secrets.set("fake", "test-key-not-real")
@@ -300,6 +302,7 @@ def montage_runtime(tmp_path, monkeypatch, fake_provider, fake_image_provider, f
         "NOVITA_API_KEY",
         "NVIDIA_API_KEY",
         "FAL_KEY",
+        "FAL_API_KEY",
         "REPLICATE_API_TOKEN",
         "ELEVENLABS_API_KEY",
         "VIBEVOICE_URL",
@@ -314,6 +317,7 @@ def montage_runtime(tmp_path, monkeypatch, fake_provider, fake_image_provider, f
         polish_fn=_fake_polish,
         skip_disk_providers=True,
         include_openrouter=False,
+        include_fal=False,
         load_env=False,
     )
     rt.secrets.set("fake", "test-key-not-real")

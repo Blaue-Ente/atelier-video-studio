@@ -6,6 +6,7 @@ from typing import Any
 
 from app.errors import AtelierError
 from app.paths import Paths
+from app.providers.fal import FalProvider
 from app.providers.generic_http import GenericHttpProvider, load_generic_specs
 from app.providers.openrouter import OpenRouterProvider
 from app.schemas import VideoModel
@@ -21,6 +22,7 @@ class ProviderRegistry:
         extra_providers: list[Any] | None = None,
         skip_disk_providers: bool = False,
         include_openrouter: bool = True,
+        include_fal: bool = True,
     ) -> None:
         self.paths = paths
         self.secrets = secrets
@@ -28,6 +30,8 @@ class ProviderRegistry:
         if include_openrouter:
             openrouter = OpenRouterProvider(secrets, paths.cache_dir)
             self.register(openrouter)
+        if include_fal:
+            self.register(FalProvider(secrets, paths.cache_dir))
         if not skip_disk_providers:
             for spec, spec_path in load_generic_specs(paths.bundled_providers_dir, paths.providers_dir):
                 provider = GenericHttpProvider(spec, secrets, paths.cache_dir, spec_path=spec_path)

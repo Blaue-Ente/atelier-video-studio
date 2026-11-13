@@ -47,6 +47,7 @@ def build_runtime(
     extra_image_providers=None,
     skip_disk_providers: bool = False,
     include_openrouter: bool = True,
+    include_fal: bool = True,
     load_env: bool = True,
     extra_tts=None,
     ffmpeg_runner=None,
@@ -68,6 +69,7 @@ def build_runtime(
         extra_providers=extra_providers,
         skip_disk_providers=skip_disk_providers,
         include_openrouter=include_openrouter,
+        include_fal=include_fal,
     )
     image_registry = ImageRegistry(
         paths,

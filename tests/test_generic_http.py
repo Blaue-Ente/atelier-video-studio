@@ -23,7 +23,7 @@ def _spec() -> dict:
 async def test_novita_template_submit_poll(tmp_path, monkeypatch):
     monkeypatch.setenv("ATELIER_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("ATELIER_OUTPUT_DIR", str(tmp_path / "out"))
-    rt = build_runtime(skip_disk_providers=True, include_openrouter=False, load_env=False)
+    rt = build_runtime(skip_disk_providers=True, include_openrouter=False, include_fal=False, load_env=False)
     rt.secrets.set("novita", "novita-test-key")
 
     calls: list[httpx.Request] = []
@@ -81,7 +81,7 @@ async def test_novita_template_submit_poll(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_nvidia_template_uses_seconds_and_size(tmp_path, monkeypatch):
     monkeypatch.setenv("ATELIER_DATA_DIR", str(tmp_path / "data"))
-    rt = build_runtime(skip_disk_providers=True, include_openrouter=False, load_env=False)
+    rt = build_runtime(skip_disk_providers=True, include_openrouter=False, include_fal=False, load_env=False)
     spec = yaml.safe_load(Path("config/providers/nvidia.example.yaml").read_text(encoding="utf-8"))
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -113,7 +113,7 @@ async def test_novita_h3_submit_poll_download(tmp_path, monkeypatch):
     monkeypatch.setenv("ATELIER_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("ATELIER_OUTPUT_DIR", str(tmp_path / "out"))
     monkeypatch.setenv("NOVITA_API_KEY", "novita-test-key")
-    rt = build_runtime(skip_disk_providers=True, include_openrouter=False, load_env=False)
+    rt = build_runtime(skip_disk_providers=True, include_openrouter=False, include_fal=False, load_env=False)
     rt.secrets.set("novita", "novita-test-key")
 
     def handler(request: httpx.Request) -> httpx.Response:

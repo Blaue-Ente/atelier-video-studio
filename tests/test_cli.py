@@ -11,6 +11,7 @@ def test_no_args_prints_help(capsys):
     assert "narrate" in out
     assert "render" in out
     assert "serve" in out
+    assert "bench-i2v" in out
 
 
 def test_generate_requires_model():

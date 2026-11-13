@@ -7,16 +7,26 @@ from pathlib import Path
 from app.paths import Paths
 from app.redact import mask_key
 
-ENV_KEY_ALIASES = {
+ENV_KEY_ALIASES: dict[str, str | tuple[str, ...]] = {
     "openrouter": "OPENROUTER_API_KEY",
     "novita": "NOVITA_API_KEY",
     "novita-image": "NOVITA_API_KEY",
     "nvidia": "NVIDIA_API_KEY",
     "nvidia-nim": "NVIDIA_API_KEY",
-    "fal": "FAL_KEY",
+    "fal": ("FAL_KEY", "FAL_API_KEY"),
     "replicate": "REPLICATE_API_TOKEN",
     "elevenlabs": "ELEVENLABS_API_KEY",
 }
+
+
+def env_names_for(provider_id: str) -> list[str]:
+    pid = provider_id.strip().lower()
+    alias = ENV_KEY_ALIASES.get(pid)
+    if alias is None:
+        return [f"{pid.upper().replace('-', '_')}_API_KEY"]
+    if isinstance(alias, str):
+        return [alias]
+    return [str(name) for name in alias]
 
 
 class SecretStore:
@@ -47,9 +57,11 @@ class SecretStore:
         pid = provider_id.strip().lower()
         if pid in self._file_keys:
             return self._file_keys[pid]
-        env_name = ENV_KEY_ALIASES.get(pid, f"{pid.upper().replace('-', '_')}_API_KEY")
-        value = os.environ.get(env_name, "").strip()
-        return value or None
+        for env_name in env_names_for(pid):
+            value = os.environ.get(env_name, "").strip()
+            if value:
+                return value
+        return None
 
     def set(self, provider_id: str, api_key: str | None) -> None:
         pid = provider_id.strip().lower()
@@ -61,9 +73,10 @@ class SecretStore:
         self._write()
 
     def present(self) -> dict[str, bool]:
-        ids = set(self._file_keys) | {
-            pid for pid, env_name in ENV_KEY_ALIASES.items() if os.environ.get(env_name)
-        }
+        ids = set(self._file_keys)
+        for pid in ENV_KEY_ALIASES:
+            if any(os.environ.get(name) for name in env_names_for(pid)):
+                ids.add(pid)
         return {pid: bool(self.get(pid)) for pid in sorted(ids)}
 
     def masked(self) -> dict[str, str]:

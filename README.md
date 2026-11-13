@@ -4,8 +4,9 @@ A small, private, **local-only** web app for AI **video**, **still-image**, and 
 
 Nothing is deployed to the cloud. The server binds to `127.0.0.1` by default. There are no accounts. API keys never leave this computer except as an `Authorization` header to the provider they belong to.
 
-Default video provider: **OpenRouter Video API**
+Default video providers: **OpenRouter Video API** and **fal.ai** (queue API for image-to-video / text-to-video)
 <https://openrouter.ai/docs/guides/overview/multimodal/video-generation>
+<https://fal.ai/docs/documentation/model-apis/inference/queue>
 
 Default image provider: **OpenRouter Image API** (chat completions with `modalities: ["image","text"]` as fallback)
 <https://openrouter.ai/docs/guides/overview/multimodal/image-generation>
@@ -73,6 +74,40 @@ OPENROUTER_API_KEY=sk-or-v1-...
 Keys are stored in `.env` and/or `data/secrets.json` (both gitignored). The UI only shows a mask such as `sk-o…9f2a`.
 
 Then open **Video**, click **Refresh** on the model list, pick a model, and submit. The server polls in the background, so you can close the tab.
+
+## Add a fal.ai key
+
+1. Create a key at <https://fal.ai/dashboard/keys>
+2. Either paste it on **Settings** as provider id `fal`, or put it in `.env`:
+
+```
+FAL_KEY=...
+```
+
+`FAL_API_KEY` is accepted as an alias. Atelier calls `https://queue.fal.run/<model>` with `Authorization: Key …`, polls status, fetches the result, and downloads the MP4 into the gallery. The key is never logged or printed.
+
+Shipped fal models (estimate → confirm uses the table below; overlay SKUs in `data/manual_models.json` if your contract differs):
+
+| Model | Mode | Estimate |
+|-------|------|----------|
+| `minimax/h3-max-turbo/image-to-video` (default i2v) | image-to-video | **$0.015 / s** |
+| `minimax/h3-max-turbo/text-to-video` | text-to-video | **$0.015 / s** |
+| `minimax/h3-max/image-to-video` | image-to-video | **$0.03 / s** |
+| `minimax/h3-max/text-to-video` | text-to-video | **$0.03 / s** |
+| `fal-ai/wan/v2.2-5b/text-to-video/fast-wan` | text-to-video | $0.025 / video at 720p |
+| `fal-ai/wan/v2.2-a14b/text-to-video/turbo` | text-to-video | $0.10 / video at 720p |
+| `fal-ai/ltxv-13b-098-distilled/image-to-video` | image-to-video | $0.02 / s |
+
+Hero beats on Montage use the project's video provider/model, so picking fal + H3 Max Turbo feeds the same estimate→confirm flow.
+
+Compare i2v models from one gallery still:
+
+```bash
+python -m app bench-i2v --image ASSET_ID --runs 3 --out ./bench-i2v.csv
+python -m app bench-i2v --image ./frame.png --models minimax/h3-max-turbo/image-to-video,fal-ai/ltxv-13b-098-distilled/image-to-video
+```
+
+The CSV columns are model, run, job_id, status, estimated/actual cost, latency, output path, error.
 
 Still images use the same OpenRouter key. Open **Images**, refresh the catalogue (models that **output images**), and generate.
 
@@ -226,9 +261,10 @@ python -m app jobs
 python -m app wait JOB_ID
 python -m app cancel JOB_ID
 python -m app retry JOB_ID
+python -m app bench-i2v --image ./frame.png --runs 2 --provider fal
 ```
 
-`--wait` polls until the video file is on disk and prints the output path and billed cost (default on for `narrate` / `render`). `--json` is available on `generate`, `image`, `jobs`, `wait`, `models`, `gallery`, `narrate`, and `render`.
+`--wait` polls until the video file is on disk and prints the output path and billed cost (default on for `narrate` / `render`). `--json` is available on `generate`, `image`, `jobs`, `wait`, `models`, `gallery`, `narrate`, `render`, and `bench-i2v`.
 
 First/last frames:
 
@@ -239,7 +275,7 @@ python -m app generate --model alibaba/wan-2.7 --prompt "…" --first-frame-asse
 
 ## Add a new provider
 
-Architecture: every video backend implements the same adapter (`submit`, `poll`, `download`, `list_models`, `estimate_cost`, `cancel`). Image backends implement `list_models`, `estimate_cost`, `generate`. OpenRouter has real Python adapters. Most other HTTP APIs can be added **without code** via a YAML file.
+Architecture: every video backend implements the same adapter (`submit`, `poll`, `download`, `list_models`, `estimate_cost`, `cancel`). Image backends implement `list_models`, `estimate_cost`, `generate`. OpenRouter and fal.ai have first-class Python adapters. Most other HTTP APIs can be added **without code** via a YAML file.
 
 1. Copy a template:
 
@@ -258,6 +294,7 @@ Shipped provider files:
 
 | File | Status | Notes |
 |------|--------|-------|
+| `app/providers/fal.py` | **Verified against fal queue docs** (2026-11-13) | First-class adapter. `POST https://queue.fal.run/<model>`, `Authorization: Key $FAL_KEY`, poll `status_url`, GET result, download CDN MP4 **without** the key. |
 | `config/providers/novita.yaml` | **Verified** (2026-11-13) | MiniMax-H3-Max / MiniMax-H3. `POST /v3/minimax-en/v2/video_generation`, poll `GET /v3/minimax-en/v2/query/video_generation/{task_id}`, result `task.content.url`. CDN download sends **no** auth header. |
 | `config/providers/novita.example.yaml` | Retired | Old `/v3/async/<slug>` T2V models (Wan 2.2, Vidu Q3, Seedance 1.5, Kling v2.5, …) now return `FUSION_MODEL_NOT_FOUND`. Kept only so the old mapping can be unit-tested. Do not copy into `data/providers/`. |
 | `config/providers/novita-image.example.yaml` | Unverified template | Still-image Novita mapping. Copy to `data/providers/` after you confirm fields. |
@@ -303,7 +340,7 @@ Optional per-job and daily USD caps in Settings block submission when the estima
 
 The server polls every ~10s, backing off to 30s, until `completed`, `failed`, `cancelled`, `expired`, or the local timeout (default 45 minutes). OpenRouter 400 responses that list supported values are shown as-is. 401 = bad/missing key. 402 = insufficient credits. Content-policy failures are labelled as such.
 
-Cancel calls `DELETE` on the OpenRouter job URL. If the API returns 404 (no cancel endpoint), Atelier stops local polling and says so — the remote job may still finish and bill.
+Cancel on OpenRouter calls `DELETE` on the job URL. If the API returns 404 (no cancel endpoint), Atelier stops local polling and says so — the remote job may still finish and bill. fal cancel is `PUT` on the queue cancel URL.
 
 ## Tests
 
@@ -312,7 +349,7 @@ python -m pip install -r requirements.txt
 python -m pytest
 ```
 
-Tests mock HTTP, TTS, and ffmpeg. They do not call OpenRouter, Novita, NVIDIA, or ElevenLabs and they do not spend money. Optional engines are not required to run the suite.
+Tests mock HTTP, TTS, and ffmpeg. They do not call OpenRouter, fal.ai, Novita, NVIDIA, or ElevenLabs and they do not spend money. Optional engines are not required to run the suite.
 
 ## Бърз старт (български)
 
@@ -324,7 +361,9 @@ Tests mock HTTP, TTS, and ffmpeg. They do not call OpenRouter, Novita, NVIDIA, o
 
 **Ключ за OpenRouter.** В Settings залепете ключа, или в `.env` сложете `OPENROUTER_API_KEY=...`. Същият ключ важи и за картини. Файлът е само на тази машина и е в `.gitignore`.
 
-**Видео.** Таб Video — промпт, модел, кадри. Novita MiniMax H3 е включен като проверен адаптер (`config/providers/novita.yaml`). NVIDIA hosted (build.nvidia.com) **не работи** с обикновен ключ — шаблонът е само за локален NIM.
+**Ключ за fal.ai.** `FAL_KEY` (или `FAL_API_KEY`). Queue API, i2v по подразбиране `minimax/h3-max-turbo/image-to-video` ($0.015/s). Ключът не се логва. Сравнение: `python -m app bench-i2v --image кадър.png --runs 3`.
+
+**Видео.** Таб Video — промпт, модел, кадри. OpenRouter и fal.ai са вградени. Novita MiniMax H3 е включен като проверен YAML адаптер (`config/providers/novita.yaml`). NVIDIA hosted (build.nvidia.com) **не работи** с обикновен ключ — шаблонът е само за локален NIM.
 
 **Картини.** Таб Images или `python -m app image --model … --prompt "…"`.
 
