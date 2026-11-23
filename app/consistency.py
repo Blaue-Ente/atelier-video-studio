@@ -30,6 +30,9 @@ class ConsistencyStore:
     def get_character(self, entity_id: str) -> ConsistencyEntity:
         return self._get(self.paths.characters_dir, entity_id, "character")
 
+    def has_character(self, entity_id: str) -> bool:
+        return (self.paths.characters_dir / entity_id / "meta.yaml").is_file()
+
     def get_style(self, entity_id: str) -> ConsistencyEntity:
         return self._get(self.paths.styles_dir, entity_id, "style")
 
@@ -97,6 +100,7 @@ class ConsistencyStore:
             created_at=(existing.created_at if existing else now),
             updated_at=now,
             kind=kind,
+            profile=dict(payload.get("profile") or (existing.profile if existing else {})),
         )
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "refs").mkdir(parents=True, exist_ok=True)
@@ -134,6 +138,7 @@ class ConsistencyStore:
             created_at=str(raw.get("created_at") or ""),
             updated_at=str(raw.get("updated_at") or ""),
             kind=kind,
+            profile=dict(raw.get("profile") or {}),
         )
 
     def _write_meta(self, folder: Path, entity: ConsistencyEntity) -> None:
@@ -152,6 +157,7 @@ class ConsistencyStore:
             "created_at": entity.created_at,
             "updated_at": entity.updated_at,
             "kind": entity.kind,
+            "profile": dict(entity.profile),
         }
         (folder / "meta.yaml").write_text(
             yaml.safe_dump(payload, sort_keys=False, allow_unicode=True),

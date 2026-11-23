@@ -708,6 +708,61 @@ async function saveStyle(ev) {
   await loadConsistency();
 }
 
+function mountCharacterGenerator() {
+  const form = $("character-form");
+  if (!form || form.dataset.gen) return;
+  form.dataset.gen = "1";
+  const box = document.createElement("div");
+  box.className = "panel char-gen";
+  const title = document.createElement("h3");
+  title.textContent = "Генерирай герой";
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "AI предлага уникален герой. Запази го, ако ти харесва, после генерирай портрети.";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.placeholder = "По желание: роля, възраст, стил (празно = произволен)";
+  const go = document.createElement("button");
+  go.type = "button";
+  go.textContent = "Генерирай герой";
+  const status = document.createElement("div");
+  status.className = "hint";
+  box.append(title, hint, input, go, status);
+  form.insertAdjacentElement("beforebegin", box);
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    status.textContent = "Генерирам профил… (локалният модел може да отнеме минути)";
+    try {
+      const res = await api("/api/characters/generate", { method: "POST", body: JSON.stringify({ prompt: input.value }) });
+      status.textContent = `Създаден герой: ${res.character.name}. `;
+      const portraits = document.createElement("button");
+      portraits.type = "button";
+      portraits.textContent = "Генерирай 3 портрета (локално)";
+      portraits.addEventListener("click", async () => {
+        portraits.disabled = true;
+        status.textContent = "Генерирам портрети… (около минута на портрет)";
+        try {
+          const r = await api(`/api/characters/${res.character.id}/portraits`, {
+            method: "POST",
+            body: JSON.stringify({ count: 3, confirm: true }),
+          });
+          status.textContent = `Готово: ${r.generated} портрета.`;
+          await loadConsistency();
+        } catch (err) {
+          status.textContent = `Грешка: ${err.message}`;
+          portraits.disabled = false;
+        }
+      });
+      status.append(portraits);
+      await loadConsistency();
+    } catch (err) {
+      status.textContent = `Грешка: ${err.message}`;
+    } finally {
+      go.disabled = false;
+    }
+  });
+}
+
 const ASSIST_FIELDS = ["prompt", "img_prompt", "img_negative", "ch_desc", "st_desc", "mt_script"];
 
 function mountAssistButtons() {
@@ -1487,6 +1542,7 @@ wireMontage();
 (async function boot() {
   try {
     mountAssistButtons();
+    mountCharacterGenerator();
     await loadProviders();
     await loadConsistency();
     await loadModels(false);

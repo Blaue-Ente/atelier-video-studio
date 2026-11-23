@@ -351,6 +351,7 @@ class ConsistencyEntity:
     created_at: str = ""
     updated_at: str = ""
     kind: str = "character"
+    profile: dict[str, Any] = field(default_factory=dict)
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
@@ -363,6 +364,7 @@ class ConsistencyEntity:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "kind": self.kind,
+            "profile": dict(self.profile),
             "image_urls": [
                 f"/api/consistency/{self.kind}s/{self.id}/images/{index}"
                 for index, _ in enumerate(self.image_paths)

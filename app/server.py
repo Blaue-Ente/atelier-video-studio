@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.errors import AtelierError
 from app.folder import open_folder
 from app.assist.client import suggest
+from app.characters.generator import generate_portraits, generate_profile
 from app.image_capabilities import reference_note
 from app.images import sniff_image_mime
 from app.providers.registry import delete_manual_model, save_manual_model
@@ -396,6 +397,33 @@ def create_app(
         entity = current.consistency.save_character(payload)
         return {"character": entity.to_public_dict()}
 
+    @app.post("/api/characters/generate")
+    async def generate_character(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        profile = await generate_profile(
+            str(payload.get("prompt") or ""),
+            model=current.settings.current.assist_model,
+            llm=current.montage.llm,
+        )
+        entity = current.consistency.save_character(
+            {"name": profile.name, "description": profile.description, "profile": profile.model_dump()}
+        )
+        return {"character": entity.to_public_dict()}
+
+    @app.post("/api/characters/{entity_id}/portraits")
+    async def character_portraits(request: Request, entity_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        result = await generate_portraits(
+            entity_id,
+            count=int(payload.get("count") or 3),
+            confirm=bool(payload.get("confirm")),
+            images=current.image_service,
+        )
+        entity = current.consistency.get_character(entity_id)
+        return {**result, "character": entity.to_public_dict()}
+
     @app.delete("/api/characters/{entity_id}")
     async def delete_character(request: Request, entity_id: str) -> dict[str, Any]:
         current = _rt(request)
@@ -477,7 +505,10 @@ def create_app(
 
     @app.get("/api/projects/{name}")
     async def get_project(request: Request, name: str) -> dict[str, Any]:
-        return {"project": _rt(request).montage.get_project(name).to_dict()}
+        current = _rt(request)
+        project = current.montage.get_project(name)
+        missing = bool(project.character_id) and not current.consistency.has_character(project.character_id)
+        return {"project": project.to_dict(), "missing_characters": [project.character_id] if missing else []}
 
     @app.put("/api/projects/{name}")
     async def put_project(request: Request, name: str) -> dict[str, Any]:
