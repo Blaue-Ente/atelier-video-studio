@@ -134,3 +134,66 @@ def test_manual_model_roundtrip(client):
     assert res.status_code == 200
     models = client.get("/api/models?provider=fake").json()["models"]
     assert any(m["id"] == "fake/custom" for m in models)
+
+
+def test_assist_suggest_endpoint(client, monkeypatch):
+    import app.server as server
+
+    async def fake_suggest(field, text, context, *, model, llm):
+        assert field == "prompt"
+        return "a rainy window at dusk"
+
+    monkeypatch.setattr(server, "suggest", fake_suggest)
+    res = client.post("/api/assist/suggest", json={"field": "prompt", "text": "window", "context": {}})
+    assert res.status_code == 200
+    assert res.json() == {"suggestion": "a rainy window at dusk"}
+
+
+def test_assist_settings_round_trip(client):
+    res = client.put("/api/settings", json={"ai_assist_enabled": True, "assist_model": "ollama:qwen2.5:7b"})
+    assert res.status_code == 200
+    settings = client.get("/api/settings").json()["settings"]
+    assert settings["ai_assist_enabled"] is True
+    assert settings["assist_model"] == "ollama:qwen2.5:7b"
+
+
+def test_character_generate_saves_draft_profile(client, monkeypatch):
+    import app.server as server
+    from app.characters.generator import CharacterProfile
+
+    async def fake_profile(prompt, *, model, llm):
+        return CharacterProfile(name="Mira Kol", description="a night-shift nurse with a grey coat")
+
+    monkeypatch.setattr(server, "generate_profile", fake_profile)
+    res = client.post("/api/characters/generate", json={"prompt": "nurse"})
+    assert res.status_code == 200
+    character = res.json()["character"]
+    assert character["name"] == "Mira Kol"
+    assert character["profile"]["description"] == "a night-shift nurse with a grey coat"
+    listed = client.get("/api/characters").json()["characters"]
+    assert any(c["id"] == character["id"] for c in listed)
+
+
+def test_portraits_need_confirmation(client, monkeypatch):
+    import app.server as server
+    from app.characters.generator import CharacterProfile
+
+    async def fake_profile(prompt, *, model, llm):
+        return CharacterProfile(name="Ada Lane", description="a stage magician")
+
+    monkeypatch.setattr(server, "generate_profile", fake_profile)
+    character = client.post("/api/characters/generate", json={"prompt": "magician"}).json()["character"]
+    res = client.post(f"/api/characters/{character['id']}/portraits", json={"count": 2, "confirm": False})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["confirm_required"] is True
+    assert body["character"]["image_count"] == 0
+
+
+def test_project_reports_missing_character(client):
+    client.post("/api/projects/missing-hero-test/split", json={"script": "## Scene 1\nA quiet street at night."})
+    project = client.get("/api/projects/missing-hero-test").json()["project"]
+    project["character_id"] = "ghost-hero"
+    client.put("/api/projects/missing-hero-test", json=project)
+    body = client.get("/api/projects/missing-hero-test").json()
+    assert body["missing_characters"] == ["ghost-hero"]
