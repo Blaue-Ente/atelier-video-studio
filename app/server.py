@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.errors import AtelierError
 from app.folder import open_folder
+from app.image_capabilities import reference_note
 from app.images import sniff_image_mime
 from app.providers.registry import delete_manual_model, save_manual_model
 from app.runtime import Runtime, build_runtime
@@ -271,10 +272,12 @@ def create_app(
         current = _rt(request)
         payload = await request.json()
         gen, model, cost = await current.image_service.prepare(payload)
+        has_refs = bool(gen.character_id and current.consistency.get_character(gen.character_id).image_paths)
         return {
             "model": model.to_dict(),
             "request": gen.to_public_dict(),
             "estimate": cost.to_dict(),
+            "reference_note": reference_note(model, has_refs),
         }
 
     @app.post("/api/images")

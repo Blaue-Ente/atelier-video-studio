@@ -42,6 +42,7 @@ class LocalImageSpec:
     sampler: str
     scheduler: str
     negative_prompt: bool
+    reference_images: bool = False
 
 
 LOCAL_MODELS: dict[str, LocalImageSpec] = {
@@ -60,6 +61,7 @@ LOCAL_MODELS: dict[str, LocalImageSpec] = {
         sampler="euler",
         scheduler="simple",
         negative_prompt=False,
+        reference_images=True,
     ),
     "realvisxl-lightning": LocalImageSpec(
         id="realvisxl-lightning",
@@ -238,7 +240,7 @@ class ComfyUIImageProvider:
                     max_n=1,
                     negative_prompt=spec.negative_prompt,
                     seed=True,
-                    input_images=False,
+                    input_images=spec.reference_images,
                     source="local",
                     extra={"installed": present, "files": spec.files, "server": self.base_url},
                 )
@@ -267,8 +269,17 @@ class ComfyUIImageProvider:
         return ImageGenerateResult(images=images, cost_usd=0.0, raw={"workflow": spec.workflow, "server": self.base_url})
 
     async def _generate_one(self, spec: LocalImageSpec, request: ImageGenerateRequest, seed: int) -> ImageBytes:
-        workflow = workflow_for(spec, request, seed)
+        # Local import: comfyui_reference imports this module, so a top-level import would be circular.
+        from app.images import decode_data_url
+        from app.providers.comfyui_reference import reference_workflow, upload_reference
+
         async with self._client(60.0) as client:
+            if request.input_images and spec.reference_images:
+                reference_png, _mime = decode_data_url(request.input_images[0])
+                await upload_reference(client, self.base_url, reference_png)
+                workflow = reference_workflow(spec, request, seed, reference_png)
+            else:
+                workflow = workflow_for(spec, request, seed)
             prompt_id = await self._submit(client, workflow)
             outputs = await self._wait(client, prompt_id)
             filename, subfolder = _first_image(outputs)

@@ -358,6 +358,9 @@ async function estimateImage() {
     } else {
       box.textContent = `Cost: ~$${Number(est.amount_usd).toFixed(4)} USD`;
     }
+    if (data.reference_note) {
+      box.textContent += ` · ${data.reference_note}`;
+    }
   } catch (err) {
     box.textContent = `Cost: cannot estimate (${err.message})`;
   }
