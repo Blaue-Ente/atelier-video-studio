@@ -4,6 +4,7 @@ from typing import Any
 
 from app.errors import AtelierError
 from app.paths import Paths
+from app.providers.comfyui import ComfyUIImageProvider
 from app.providers.generic_http_image import build_image_providers
 from app.providers.openrouter_images import OpenRouterImageProvider
 from app.schemas import ImageModel
@@ -25,6 +26,7 @@ class ImageRegistry:
         self._providers: dict[str, Any] = {}
         if include_openrouter:
             self.register(OpenRouterImageProvider(secrets, paths.cache_dir))
+        self.register(ComfyUIImageProvider())
         if not skip_disk_providers:
             for provider in build_image_providers(
                 paths.bundled_providers_dir,

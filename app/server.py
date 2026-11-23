@@ -204,6 +204,8 @@ def create_app(
             "output_dir",
             "default_provider",
             "default_model",
+            "default_image_provider",
+            "default_image_model",
             "per_job_spend_cap_usd",
             "daily_spend_cap_usd",
             "poll_interval_seconds",

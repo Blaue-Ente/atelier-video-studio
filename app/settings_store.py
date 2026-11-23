@@ -12,6 +12,8 @@ class AppSettings:
     output_dir: str = ""
     default_provider: str = "openrouter"
     default_model: str = ""
+    default_image_provider: str = "comfyui"
+    default_image_model: str = "flux2-klein-4b"
     per_job_spend_cap_usd: float | None = None
     daily_spend_cap_usd: float | None = None
     poll_interval_seconds: float = 10.0

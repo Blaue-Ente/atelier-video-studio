@@ -173,6 +173,15 @@ async function loadProviders() {
     opt.textContent = provider.unverified ? `${provider.display_name} (unverified)` : provider.display_name;
     $("img_provider").appendChild(opt);
   }
+  try {
+    const { settings } = await api("/api/settings");
+    state.defaultImage = { provider: settings.default_image_provider, model: settings.default_image_model };
+    if ([...$("img_provider").options].some((o) => o.value === state.defaultImage.provider)) {
+      $("img_provider").value = state.defaultImage.provider;
+    }
+  } catch (err) {
+    state.defaultImage = null;
+  }
 }
 
 async function loadModels(refresh = false) {
@@ -228,6 +237,10 @@ async function loadImageModels(refresh = false) {
       opt.value = model.id;
       opt.textContent = model.name ? `${model.name} (${model.id})` : model.id;
       $("img_model").appendChild(opt);
+    }
+    const pref = state.defaultImage;
+    if (pref && pref.provider === provider && state.imageModels.some((m) => m.id === pref.model)) {
+      $("img_model").value = pref.model;
     }
     applyImageCaps();
   } catch (err) {

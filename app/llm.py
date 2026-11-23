@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any, Callable, Awaitable
 
@@ -12,6 +13,18 @@ from app.secrets import SecretStore
 
 DEFAULT_STORYBOARD_MODEL = "x-ai/grok-4-fast"
 DEFAULT_VISION_MODEL = "x-ai/grok-2-vision-1212"
+
+# Local models served by Ollama. Use a model string such as "ollama:qwen2.5:7b".
+OLLAMA_PREFIX = "ollama:"
+DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
+
+
+def ollama_base_url() -> str:
+    return (os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_HOST).strip().rstrip("/")
+
+
+def is_ollama_model(model: str) -> bool:
+    return (model or "").strip().startswith(OLLAMA_PREFIX)
 
 ChatFn = Callable[..., Awaitable[str]]
 
@@ -114,6 +127,14 @@ class JsonLLM:
     ) -> str:
         if self.chat_fn:
             return await self.chat_fn(system=system, user=user, model=model, images=images)
+        if is_ollama_model(model):
+            return await self._ollama_once(
+                model=model.strip()[len(OLLAMA_PREFIX):],
+                system=system,
+                user=user,
+                images=images,
+                temperature=temperature,
+            )
         key = self.secrets.get("openrouter")
         if not key:
             raise MissingApiKey("openrouter")
@@ -156,6 +177,62 @@ class JsonLLM:
             )
         data = response.json()
         return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+
+    async def _ollama_once(
+        self,
+        *,
+        model: str,
+        system: str,
+        user: str,
+        images: list[str] | None,
+        temperature: float,
+    ) -> str:
+        """Local Ollama /api/chat with JSON output. No API key; nothing leaves this machine."""
+        message: dict[str, Any] = {"role": "user", "content": user}
+        if images:
+            encoded: list[str] = []
+            for url in images:
+                if not url:
+                    continue
+                if not url.startswith("data:") or ";base64," not in url:
+                    raise ProviderError(
+                        "Ollama vision needs images embedded as base64 data URLs.",
+                        status_code=400,
+                        kind="provider",
+                    )
+                encoded.append(url.split(";base64,", 1)[1])
+            if encoded:
+                message["images"] = encoded
+        payload = {
+            "model": model,
+            "messages": [{"role": "system", "content": system}, message],
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": temperature},
+        }
+        try:
+            # Local CPU/low-VRAM generation can take minutes per call.
+            async with httpx.AsyncClient(transport=self._transport, timeout=600.0) as client:
+                response = await client.post(f"{ollama_base_url()}/api/chat", json=payload)
+        except httpx.HTTPError as exc:
+            raise ProviderError(
+                "Ollama is not reachable. Start it (ollama serve) or set OLLAMA_HOST.",
+                status_code=502,
+                kind="provider",
+            ) from exc
+        if response.status_code >= 400:
+            detail = ""
+            try:
+                detail = str(response.json().get("error") or "")
+            except ValueError:
+                pass
+            raise ProviderError(
+                f"Ollama JSON call failed (HTTP {response.status_code}). {detail}".strip(),
+                status_code=response.status_code,
+                kind="provider",
+            )
+        data = response.json()
+        return str((data.get("message") or {}).get("content") or "")
 
 
 def parse_json_object(text: str) -> dict[str, Any]:

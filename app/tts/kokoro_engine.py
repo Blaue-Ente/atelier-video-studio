@@ -72,7 +72,7 @@ class KokoroEngine:
         return list(KOKORO_VOICES)
 
     def install_hint(self) -> dict[str, str]:
-        pip = "python -m pip install kokoro soundfile"
+        pip = "python -m pip install kokoro soundfile espeakng-loader"
         return {
             "linux": f"sudo apt install espeak-ng && {pip}   # CPU; default voice am_fenrir at speed 1.0",
             "windows": (

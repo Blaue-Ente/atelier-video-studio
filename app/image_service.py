@@ -38,8 +38,10 @@ class ImageService:
         self.jobs = jobs
 
     async def prepare(self, payload: dict[str, Any]) -> tuple[ImageGenerateRequest, ImageModel, CostEstimate]:
-        provider_id = (payload.get("provider") or self.settings.current.default_provider or "openrouter").strip()
+        provider_id = (payload.get("provider") or self.settings.current.default_image_provider or "comfyui").strip()
         model_id = (payload.get("model") or "").strip()
+        if not model_id and provider_id == self.settings.current.default_image_provider:
+            model_id = (self.settings.current.default_image_model or "").strip()
         if not model_id:
             raise ValidationFailed("Choose an image model.")
         character = None

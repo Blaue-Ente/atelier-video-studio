@@ -70,7 +70,10 @@ def _tokens_to_words(tokens: list[Any], offset: float) -> list[WordTimestamp]:
             start = ts
         buf += piece
         end = te
-        if piece.endswith((" ", "\n")) or piece[-1:] in ".!?,;:":
+        # Kokoro/misaki tokens keep the separating space in `whitespace`, not in `text`.
+        # Punctuation has no whitespace before the next word, so it stays attached.
+        gap = str(getattr(token, "whitespace", "") or "")
+        if piece.endswith((" ", "\n")) or gap:
             _flush(words, buf, start, end, offset)
             buf, start = "", None
     _flush(words, buf, start, end, offset)
