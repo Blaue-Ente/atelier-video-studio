@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.errors import AtelierError
 from app.folder import open_folder
+from app.assist.client import suggest
 from app.image_capabilities import reference_note
 from app.images import sniff_image_mime
 from app.providers.registry import delete_manual_model, save_manual_model
@@ -207,6 +208,8 @@ def create_app(
             "default_model",
             "default_image_provider",
             "default_image_model",
+            "ai_assist_enabled",
+            "assist_model",
             "per_job_spend_cap_usd",
             "daily_spend_cap_usd",
             "poll_interval_seconds",
@@ -266,6 +269,19 @@ def create_app(
         current = _rt(request)
         items = await current.image_registry.list_models(provider, force_refresh=refresh)
         return {"models": [m.to_dict() for m in items], "cached": not refresh}
+
+    @app.post("/api/assist/suggest")
+    async def assist_suggest(request: Request) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        text = await suggest(
+            str(payload.get("field") or ""),
+            str(payload.get("text") or ""),
+            payload.get("context") or {},
+            model=current.settings.current.assist_model,
+            llm=current.montage.llm,
+        )
+        return {"suggestion": text}
 
     @app.post("/api/images/estimate")
     async def estimate_image(request: Request) -> dict[str, Any]:

@@ -708,10 +708,87 @@ async function saveStyle(ev) {
   await loadConsistency();
 }
 
+const ASSIST_FIELDS = ["prompt", "img_prompt", "img_negative", "ch_desc", "st_desc", "mt_script"];
+
+function mountAssistButtons() {
+  for (const id of ASSIST_FIELDS) {
+    const field = $(id);
+    if (!field || field.dataset.assist) continue;
+    field.dataset.assist = "1";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "assist-btn secondary";
+    btn.textContent = "✨ Предложи";
+    btn.hidden = true;
+    const panel = document.createElement("div");
+    panel.className = "assist-panel hint";
+    panel.hidden = true;
+    btn.addEventListener("click", () => requestAssist(id, btn, panel));
+    field.insertAdjacentElement("afterend", btn);
+    btn.insertAdjacentElement("afterend", panel);
+  }
+}
+
+function applyAssistVisibility() {
+  const on = !!(state.settings && state.settings.settings && state.settings.settings.ai_assist_enabled);
+  document.querySelectorAll(".assist-btn").forEach((b) => {
+    b.hidden = !on;
+  });
+}
+
+async function requestAssist(id, btn, panel) {
+  const field = $(id);
+  const controller = new AbortController();
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Отказ";
+  cancel.addEventListener("click", () => controller.abort());
+  btn.disabled = true;
+  panel.hidden = false;
+  panel.replaceChildren(document.createTextNode("Мисли… (локалният модел може да отнеме минути). "), cancel);
+  try {
+    const res = await fetch("/api/assist/suggest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ field: id, text: field.value, context: {} }),
+      signal: controller.signal,
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || (data.error && data.error.message) || data.message || res.statusText);
+    }
+    const text = document.createElement("div");
+    text.textContent = data.suggestion;
+    const accept = document.createElement("button");
+    accept.type = "button";
+    accept.textContent = "Приеми";
+    const reject = document.createElement("button");
+    reject.type = "button";
+    reject.textContent = "Отхвърли";
+    const close = () => {
+      panel.hidden = true;
+      panel.replaceChildren();
+    };
+    accept.addEventListener("click", () => {
+      field.value = data.suggestion;
+      close();
+    });
+    reject.addEventListener("click", close);
+    panel.replaceChildren(text, accept, reject);
+  } catch (err) {
+    panel.textContent = err.name === "AbortError" ? "Отказано." : `Грешка: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function loadSettings() {
   const data = await api("/api/settings");
   state.settings = data;
   const s = data.settings;
+  $("ai_assist_enabled").checked = !!s.ai_assist_enabled;
+  $("assist_model").value = s.assist_model || "";
+  applyAssistVisibility();
   $("output_dir").value = s.output_dir || "";
   $("per_job_spend_cap_usd").value = s.per_job_spend_cap_usd ?? "";
   $("daily_spend_cap_usd").value = s.daily_spend_cap_usd ?? "";
@@ -765,6 +842,8 @@ async function saveSettings(ev) {
       poll_max_interval_seconds: Number($("poll_max_interval_seconds").value),
       job_timeout_seconds: Number($("job_timeout_seconds").value),
       block_unknown_cost_when_capped: $("block_unknown_cost_when_capped").checked,
+      ai_assist_enabled: $("ai_assist_enabled").checked,
+      assist_model: $("assist_model").value.trim() || "ollama:qwen2.5:7b",
     }),
   });
   $("settings-ok").hidden = false;
@@ -1407,6 +1486,7 @@ wireMontage();
 
 (async function boot() {
   try {
+    mountAssistButtons();
     await loadProviders();
     await loadConsistency();
     await loadModels(false);

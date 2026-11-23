@@ -14,6 +14,8 @@ class AppSettings:
     default_model: str = ""
     default_image_provider: str = "comfyui"
     default_image_model: str = "flux2-klein-4b"
+    ai_assist_enabled: bool = False
+    assist_model: str = "ollama:qwen2.5:7b"
     per_job_spend_cap_usd: float | None = None
     daily_spend_cap_usd: float | None = None
     poll_interval_seconds: float = 10.0
