@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from app.errors import ProviderError
 from app.providers.comfyui import LocalImageSpec, workflow_for
 from app.schemas import ImageGenerateRequest
 
@@ -17,13 +18,18 @@ def reference_filename(reference_png: bytes) -> str:
 async def upload_reference(client: httpx.AsyncClient, base_url: str, reference_png: bytes) -> str:
     """Store the reference in ComfyUI's input folder and return its name for LoadImage."""
     name = reference_filename(reference_png)
-    response = await client.post(
-        f"{base_url}/upload/image",
-        files={"image": (name, reference_png, "image/png")},
-        data={"overwrite": "true", "type": "input"},
-    )
-    response.raise_for_status()
-    return str(response.json().get("name") or name)
+    try:
+        response = await client.post(
+            f"{base_url}/upload/image",
+            files={"image": (name, reference_png, "image/png")},
+            data={"overwrite": "true", "type": "input"},
+        )
+        response.raise_for_status()
+        return str(response.json().get("name") or name)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ProviderError(
+            "ComfyUI не прие референтната снимка. Провери, че работи.", status_code=502, kind="provider"
+        ) from exc
 
 
 def reference_workflow(

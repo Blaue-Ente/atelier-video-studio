@@ -152,6 +152,7 @@ class ComfyUIImageProvider:
     def __init__(self, *, base_url: str | None = None, transport: Any = None) -> None:
         self.base_url = (base_url or comfyui_base_url()).rstrip("/")
         self._transport = transport
+        self._start_lock = asyncio.Lock()
 
     def has_key(self) -> bool:
         return True
@@ -179,7 +180,11 @@ class ComfyUIImageProvider:
             return False
 
     async def ensure_running(self) -> None:
-        """Start the bundled portable ComfyUI in the background when it is not already up."""
+        """Start the bundled portable ComfyUI in the background when it is not already up (one starter at a time)."""
+        async with self._start_lock:
+            await self._start_if_down()
+
+    async def _start_if_down(self) -> None:
         if await self._reachable():
             return
         root = comfyui_dir()
@@ -201,6 +206,7 @@ class ComfyUIImageProvider:
             stderr=log,
             creationflags=flags,
         )
+        log.close()  # the child process keeps its own handle
         waited = 0.0
         while waited < START_TIMEOUT_SECONDS:
             if await self._reachable():
@@ -242,7 +248,13 @@ class ComfyUIImageProvider:
                     seed=True,
                     input_images=spec.reference_images,
                     source="local",
-                    extra={"installed": present, "files": spec.files, "server": self.base_url},
+                    # Reference photos are the character's face; style photos must not be sent as the reference.
+                    extra={
+                        "installed": present,
+                        "files": spec.files,
+                        "server": self.base_url,
+                        "reference_scope": "character" if spec.reference_images else None,
+                    },
                 )
             )
         return models

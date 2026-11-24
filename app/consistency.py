@@ -94,6 +94,8 @@ class ConsistencyStore:
         name = str(payload.get("name") or "").strip()
         if not name:
             raise ValidationFailed("A name is required.")
+        if payload.get("profile") is not None and not isinstance(payload["profile"], dict):
+            raise ValidationFailed("Профилът трябва да е обект.")
         entity_id = str(payload.get("id") or slugify(name))
         folder = root / entity_id
         existing = None

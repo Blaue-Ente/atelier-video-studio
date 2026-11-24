@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app.errors import AtelierError
+from app.errors import AtelierError, ValidationFailed
 from app.folder import open_folder
 from app.assist.client import require_assist, suggest
 from app.characters.generator import generate_portraits, generate_profile
@@ -61,6 +63,20 @@ def create_app(
                 await rt.worker.stop()
 
     app = FastAPI(title="Atelier", docs_url=None, redoc_url=None, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def block_foreign_origins(request: Request, call_next):
+        # A web page open in the browser can POST to this local API. Browsers always send an Origin
+        # on such requests, so reject state changes whose Origin is not this machine. CLI/scripts send none.
+        origin = request.headers.get("origin")
+        if origin and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            allowed = {"127.0.0.1", "localhost", "[::1]"}
+            configured = os.environ.get("ATELIER_HOST", "").strip()
+            if configured:
+                allowed.add(configured)
+            if (urlparse(origin).hostname or "") not in allowed and urlparse(origin).netloc.split(":")[0] not in allowed:
+                return JSONResponse(status_code=403, content={"detail": "Cross-origin request blocked."})
+        return await call_next(request)
 
     @app.exception_handler(AtelierError)
     async def atelier_error_handler(_request: Request, exc: AtelierError) -> JSONResponse:
@@ -422,9 +438,13 @@ def create_app(
     async def character_portraits(request: Request, entity_id: str) -> dict[str, Any]:
         current = _rt(request)
         payload = await request.json()
+        try:
+            count = int(payload.get("count") or 3)
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailed("Броят портрети трябва да е число.") from exc
         result = await generate_portraits(
             entity_id,
-            count=int(payload.get("count") or 3),
+            count=count,
             confirm=bool(payload.get("confirm")),
             images=current.image_service,
         )

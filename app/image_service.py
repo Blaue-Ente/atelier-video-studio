@@ -64,7 +64,9 @@ class ImageService:
         if model.input_images is False:
             input_images = list(extras)
         else:
-            input_images = collect_reference_images(character=character, style=style, extra=extras)
+            # Models whose reference is the character's face do not take style photos as references.
+            ref_style = None if model.extra.get("reference_scope") == "character" else style
+            input_images = collect_reference_images(character=character, style=ref_style, extra=extras)
         n = int(payload.get("n") or payload.get("count") or 1)
         width, height = parse_size(payload.get("size"))
         if width is None:
