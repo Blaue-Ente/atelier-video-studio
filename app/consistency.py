@@ -45,6 +45,65 @@ class ConsistencyStore:
     def get_style(self, entity_id: str) -> ConsistencyEntity:
         return self._get(self.paths.styles_dir, entity_id, "style")
 
+    def has_style(self, entity_id: str) -> bool:
+        return (self.paths.styles_dir / entity_id / "meta.yaml").is_file()
+
+    def ensure_presets(self) -> None:
+        """Seed the built-in looks once. A preset the user deleted stays deleted."""
+        source = self.paths.root / "config" / "styles" / "presets.yaml"
+        if not source.is_file():
+            return
+        marker = self.paths.styles_dir / ".presets-seeded.yaml"
+        seeded: list[str] = []
+        if marker.is_file():
+            seeded = list(yaml.safe_load(marker.read_text(encoding="utf-8")) or [])
+        presets = yaml.safe_load(source.read_text(encoding="utf-8")) or []
+        changed = False
+        for preset in presets:
+            preset_id = str(preset.get("id") or "")
+            if not preset_id or preset_id in seeded:
+                continue
+            if not self.has_style(preset_id):
+                self.save_style(
+                    {
+                        "id": preset_id,
+                        "name": preset.get("name") or preset_id,
+                        "description": preset.get("description") or "",
+                        "profile": {"preset": True},
+                    }
+                )
+            seeded.append(preset_id)
+            changed = True
+        if changed:
+            self.paths.styles_dir.mkdir(parents=True, exist_ok=True)
+            marker.write_text(yaml.safe_dump(seeded, allow_unicode=True), encoding="utf-8")
+
+    def resolve_character(self, character_id: str, project: str | None = None) -> ConsistencyEntity:
+        """The project's confirmed hero (a frozen copy) when it matches, otherwise the catalog entry.
+        The copy keeps a series looking the same even if the catalog entry is edited or deleted."""
+        if project:
+            from app.projects import slugify
+
+            locked = self.read_folder(self.paths.projects_dir / slugify(project) / "hero")
+            if locked and locked.id == character_id:
+                return locked
+        return self.get_character(character_id)
+
+    def resolve_style_for(self, character: ConsistencyEntity | None, style_id: str | None) -> ConsistencyEntity | None:
+        """An explicit style wins; otherwise the hero's own fixed style (skipped if it was deleted)."""
+        if style_id:
+            return self.get_style(str(style_id))
+        hero_style = character.profile.get("style_id") if character else None
+        if hero_style and self.has_style(str(hero_style)):
+            return self.get_style(str(hero_style))
+        return None
+
+    def read_folder(self, folder: Path, kind: str = "character") -> ConsistencyEntity | None:
+        """A character stored outside the catalog (a project's locked hero), or None."""
+        if not (folder / "meta.yaml").is_file():
+            return None
+        return self._read(folder, kind)
+
     def save_character(self, payload: dict) -> ConsistencyEntity:
         return self._save(self.paths.characters_dir, payload, "character")
 

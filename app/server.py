@@ -418,6 +418,9 @@ def create_app(
     async def generate_character(request: Request) -> dict[str, Any]:
         current = _rt(request)
         payload = await request.json()
+        style_id = str(payload.get("style_id") or "").strip() or None
+        if style_id:
+            current.consistency.get_style(style_id)  # 404 before spending time on the model
         require_assist(current.settings.current.ai_assist_enabled, current.settings.current.assist_model)
         profile = await generate_profile(
             str(payload.get("prompt") or ""),
@@ -429,7 +432,7 @@ def create_app(
                 "id": current.consistency.unique_character_id(profile.name),
                 "name": profile.name,
                 "description": profile.description,
-                "profile": profile.model_dump(),
+                "profile": {**profile.model_dump(), **({"style_id": style_id} if style_id else {})},
             }
         )
         return {"character": entity.to_public_dict()}
@@ -554,8 +557,42 @@ def create_app(
     async def get_project(request: Request, name: str) -> dict[str, Any]:
         current = _rt(request)
         project = current.montage.get_project(name)
-        missing = bool(project.character_id) and not current.consistency.has_character(project.character_id)
-        return {"project": project.to_dict(), "missing_characters": [project.character_id] if missing else []}
+        hero = current.montage.store.hero_summary(project.name)
+        locked = bool(hero) and hero.get("id") == project.character_id
+        missing = (
+            bool(project.character_id) and not locked and not current.consistency.has_character(project.character_id)
+        )
+        return {
+            "project": project.to_dict(),
+            "hero": hero if locked else None,
+            "missing_characters": [project.character_id] if missing else [],
+        }
+
+    @app.post("/api/projects/{name}/hero")
+    async def project_hero(request: Request, name: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await _json_or_empty(request)
+        character_id = str(payload.get("character_id") or "").strip()
+        if not character_id:
+            raise ValidationFailed("Избери герой.")
+        if not payload.get("confirm"):
+            return current.montage.hero_preview(name, character_id)
+        project = current.montage.lock_hero(name, character_id)
+        return {"project": project.to_dict(), "hero": current.montage.store.hero_summary(project.name)}
+
+    @app.delete("/api/projects/{name}/hero")
+    async def project_hero_unlock(request: Request, name: str) -> dict[str, Any]:
+        project = _rt(request).montage.unlock_hero(name)
+        return {"project": project.to_dict(), "hero": None}
+
+    @app.get("/api/projects/{name}/hero/images/{index}")
+    async def project_hero_image(request: Request, name: str, index: int):
+        store = _rt(request).montage.store
+        entity = _rt(request).consistency.read_folder(store.hero_dir(name))
+        if entity is None or not 0 <= index < len(entity.image_paths):
+            raise HTTPException(status_code=404, detail="Hero image not found")
+        path = Path(entity.image_paths[index])
+        return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
 
     @app.put("/api/projects/{name}")
     async def put_project(request: Request, name: str) -> dict[str, Any]:

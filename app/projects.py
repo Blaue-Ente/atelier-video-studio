@@ -113,18 +113,42 @@ class ProjectStore:
     def __init__(self, paths: Paths) -> None:
         self.paths = paths
 
+    """Each project is its own folder: project.json (script, scenes, settings and preferences)
+    plus hero/ — a frozen copy of the character confirmed for the project."""
+
+    def folder_for(self, name: str) -> Path:
+        return self.paths.projects_dir / slugify(name)
+
     def path_for(self, name: str) -> Path:
-        slug = slugify(name)
-        return self.paths.projects_dir / f"{slug}.json"
+        return self.folder_for(name) / "project.json"
+
+    def hero_dir(self, name: str) -> Path:
+        return self.folder_for(name) / "hero"
+
+    def _migrate_legacy(self) -> None:
+        """Older versions kept one <slug>.json per project; move each into its own folder."""
+        self.paths.projects_dir.mkdir(parents=True, exist_ok=True)
+        for legacy in sorted(self.paths.projects_dir.glob("*.json")):
+            try:
+                target = self.path_for(legacy.stem)
+            except ValidationFailed:
+                continue
+            if target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            legacy.replace(target)
 
     def list(self) -> list[dict[str, Any]]:
-        self.paths.projects_dir.mkdir(parents=True, exist_ok=True)
+        self._migrate_legacy()
         items = []
-        for path in sorted(self.paths.projects_dir.glob("*.json")):
+        for folder in sorted(self.paths.projects_dir.iterdir()):
+            if not (folder / "project.json").is_file():
+                continue
             try:
-                project = self.load(path.stem)
+                project = self.load(folder.name)
             except Exception:
                 continue
+            hero = self.hero_summary(project.name)
             items.append(
                 {
                     "name": project.name,
@@ -132,13 +156,34 @@ class ProjectStore:
                     "updated_at": project.updated_at,
                     "engine": project.engine,
                     "aspect": project.aspect,
+                    "style_id": project.style_id,
+                    "hero": hero,
                     "path": str(self.path_for(project.name)),
                 }
             )
         return items
 
+    def hero_summary(self, name: str) -> dict[str, Any] | None:
+        folder = self.hero_dir(name)
+        if not (folder / "meta.yaml").is_file():
+            return None
+        import yaml
+
+        raw = yaml.safe_load((folder / "meta.yaml").read_text(encoding="utf-8")) or {}
+        images = [img for img in raw.get("images") or [] if (folder / img).is_file()]
+        return {
+            "id": raw.get("id"),
+            "name": raw.get("name"),
+            "style_id": (raw.get("profile") or {}).get("style_id"),
+            "image_count": len(images),
+            "image_urls": [f"/api/projects/{slugify(name)}/hero/images/{i}" for i in range(len(images))],
+        }
+
     def load(self, name: str) -> MontageProject:
         path = self.path_for(name)
+        legacy = self.paths.projects_dir / f"{slugify(name)}.json"
+        if not path.is_file() and legacy.is_file():
+            self._migrate_legacy()
         if not path.is_file():
             raise AtelierError(f"Project '{slugify(name)}' not found.", code="not_found", status_code=404)
         try:
@@ -159,9 +204,30 @@ class ProjectStore:
         return project
 
     def delete(self, name: str) -> None:
-        path = self.path_for(name)
-        if path.is_file():
-            path.unlink()
+        import shutil
+
+        folder = self.folder_for(name)
+        if folder.is_dir():
+            shutil.rmtree(folder)
+        legacy = self.paths.projects_dir / f"{slugify(name)}.json"
+        if legacy.is_file():
+            legacy.unlink()
+
+    def lock_hero(self, name: str, source_folder: Path) -> None:
+        """Freeze a copy of the character into the project so later catalog edits do not change the series."""
+        import shutil
+
+        target = self.hero_dir(name)
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(source_folder, target)
+
+    def unlock_hero(self, name: str) -> None:
+        import shutil
+
+        target = self.hero_dir(name)
+        if target.exists():
+            shutil.rmtree(target)
 
     def upsert(self, payload: dict[str, Any]) -> MontageProject:
         name = slugify(str(payload.get("name") or ""))

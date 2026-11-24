@@ -59,15 +59,17 @@ async def generate_portraits(char_id: str, *, count: int, confirm: bool, images:
     appearance = ", ".join(part for part in (profile.get("look"), profile.get("outfit"), profile.get("distinct_marks")) if part)
     added: list[str] = []
     for angle in PORTRAIT_ANGLES[:count]:
-        result = await images.generate(
-            {
-                "provider": PORTRAIT_PROVIDER,
-                "model": PORTRAIT_MODEL,
-                "prompt": f"head and shoulders portrait, {appearance or character.description}, {angle}, plain neutral background, studio light",
-                "n": 1,
-                "size": "1024x1024",
-            }
-        )
+        payload = {
+            "provider": PORTRAIT_PROVIDER,
+            "model": PORTRAIT_MODEL,
+            "prompt": f"head and shoulders portrait, {appearance or character.description}, {angle}, plain neutral background, studio light",
+            "n": 1,
+            "size": "1024x1024",
+        }
+        # A hero is drawn in one fixed look, so the portraits (later used as references) carry it too.
+        if profile.get("style_id"):
+            payload["style_id"] = profile["style_id"]
+        result = await images.generate(payload)
         # Portraits are only candidates in the gallery; the user chooses which ones become references.
         added.extend(asset["id"] for asset in result.get("assets", []))
     return {"generated": len(added), "asset_ids": added}

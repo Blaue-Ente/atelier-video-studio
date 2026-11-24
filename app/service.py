@@ -45,10 +45,12 @@ class JobService:
             raise ValidationFailed("Choose a model.")
         character = None
         style = None
-        if payload.get("character_id") and self.consistency:
-            character = self.consistency.get_character(str(payload["character_id"]))
-        if payload.get("style_id") and self.consistency:
-            style = self.consistency.get_style(str(payload["style_id"]))
+        if self.consistency:
+            if payload.get("character_id"):
+                character = self.consistency.resolve_character(
+                    str(payload["character_id"]), str(payload["project"]) if payload.get("project") else None
+                )
+            style = self.consistency.resolve_style_for(character, payload.get("style_id"))
         prompt = compose_prompt((payload.get("prompt") or "").strip(), character=character, style=style)
         first_frame = normalize_image_ref(payload.get("first_frame"))
         last_frame = normalize_image_ref(payload.get("last_frame"))

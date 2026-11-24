@@ -63,6 +63,7 @@ def build_runtime(
     db = Database(paths.db_path)
     gallery = Gallery(paths, db)
     consistency = ConsistencyStore(paths)
+    consistency.ensure_presets()
     registry = ProviderRegistry(
         paths,
         secrets,

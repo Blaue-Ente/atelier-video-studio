@@ -11,6 +11,7 @@ from app.errors import MissingApiKey, ValidationFailed
 from app.gallery import Gallery
 from app.images import normalize_image_ref
 from app.paths import Paths
+from app.projects import slugify
 from app.providers.image_registry import ImageRegistry
 from app.schemas import CostEstimate, ImageGenerateRequest, ImageModel, JobRecord
 from app.service import JobService
@@ -45,11 +46,10 @@ class ImageService:
         if not model_id:
             raise ValidationFailed("Choose an image model.")
         character = None
-        style = None
+        project = slugify(str(payload["project"])) if payload.get("project") else None
         if payload.get("character_id"):
-            character = self.consistency.get_character(str(payload["character_id"]))
-        if payload.get("style_id"):
-            style = self.consistency.get_style(str(payload["style_id"]))
+            character = self.consistency.resolve_character(str(payload["character_id"]), project)
+        style = self.consistency.resolve_style_for(character, payload.get("style_id"))
         prompt = compose_prompt(str(payload.get("prompt") or ""), character=character, style=style)
         extras = payload.get("input_images") or payload.get("style_references") or []
         if isinstance(extras, str):
@@ -87,6 +87,7 @@ class ImageService:
             style_id=style.id if style else None,
             width=width,
             height=height,
+            project=project,
         )
         validate_image_request(model, request)
         provider = self.registry.get(provider_id)
@@ -177,4 +178,6 @@ def _tags_for(request: ImageGenerateRequest) -> list[str]:
         tags.append(f"character:{request.character_id}")
     if request.style_id:
         tags.append(f"style:{request.style_id}")
+    if request.project:
+        tags.append(f"project:{request.project}")
     return tags

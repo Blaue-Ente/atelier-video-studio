@@ -260,6 +260,7 @@ class ImageGenerateRequest:
     style_id: str | None = None
     width: int | None = None
     height: int | None = None
+    project: str | None = None
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
@@ -267,6 +268,7 @@ class ImageGenerateRequest:
             "model": self.model,
             "prompt": self.prompt,
             "negative_prompt": self.negative_prompt,
+            "project": self.project,
             "n": self.n,
             "aspect_ratio": self.aspect_ratio,
             "size": self.size,

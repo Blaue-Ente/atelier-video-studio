@@ -64,7 +64,12 @@ class MontageService:
     def _character_id(self, project: MontageProject) -> str | None:
         """The project's character, or None when it was deleted (GET /api/projects reports it as missing)."""
         character_id = project.character_id
-        return character_id if character_id and self.images.consistency.has_character(character_id) else None
+        if not character_id:
+            return None
+        locked = self.store.hero_summary(project.name)
+        if locked and locked.get("id") == character_id:
+            return character_id
+        return character_id if self.images.consistency.has_character(character_id) else None
 
     def capabilities(self) -> dict[str, Any]:
         return {
@@ -91,7 +96,44 @@ class MontageService:
         return self.store.load(name)
 
     def save_project(self, payload: dict[str, Any]) -> MontageProject:
+        payload = dict(payload)
+        is_new = not self.store.path_for(str(payload.get("name") or "")).is_file()
+        if is_new:
+            # A new project starts from the app's current defaults (local ComfyUI unless changed).
+            settings = self.images.settings.current
+            if not payload.get("image_provider") and settings.default_image_provider:
+                payload["image_provider"] = settings.default_image_provider
+                if not payload.get("image_model"):
+                    payload["image_model"] = settings.default_image_model
         return self.store.upsert(payload)
+
+    def hero_preview(self, name: str, character_id: str) -> dict[str, Any]:
+        self.store.load(name)
+        hero = self.images.consistency.get_character(character_id)
+        style_id = hero.profile.get("style_id")
+        warnings = []
+        if not hero.image_paths:
+            warnings.append("Героят няма портрети. Без тях всяка сцена ще го рисува малко различно.")
+        return {
+            "confirm_required": True,
+            "hero": {**hero.to_public_dict(), "style_id": style_id},
+            "warnings": warnings,
+        }
+
+    def lock_hero(self, name: str, character_id: str) -> MontageProject:
+        project = self.store.load(name)
+        hero = self.images.consistency.get_character(character_id)
+        self.store.lock_hero(project.name, self.paths.characters_dir / hero.id)
+        project.character_id = hero.id
+        if hero.profile.get("style_id"):
+            project.style_id = hero.profile["style_id"]
+        return self.store.save(project)
+
+    def unlock_hero(self, name: str) -> MontageProject:
+        project = self.store.load(name)
+        self.store.unlock_hero(project.name)
+        project.character_id = None
+        return self.store.save(project)
 
     def split_into_project(self, name: str, script: str) -> MontageProject:
         slug = slugify(name)
@@ -174,6 +216,7 @@ class MontageService:
                 "prompt": scene.shot_prompt or scene.text,
                 "n": 1,
                 "aspect_ratio": project.aspect or "16:9",
+                "project": project.name,
                 "character_id": self._character_id(project),
                 "style_id": project.style_id,
             }
@@ -199,6 +242,7 @@ class MontageService:
                     "prompt": scene.shot_prompt or scene.text,
                     "duration": duration,
                     "aspect_ratio": project.aspect or "16:9",
+                    "project": project.name,
                     "character_id": self._character_id(project),
                     "style_id": project.style_id,
                 }
@@ -245,6 +289,7 @@ class MontageService:
                     "prompt": scene.shot_prompt or scene.text,
                     "n": 1,
                     "aspect_ratio": project.aspect or "16:9",
+                    "project": project.name,
                     "character_id": self._character_id(project),
                     "style_id": project.style_id,
                 }
@@ -263,6 +308,7 @@ class MontageService:
                         "prompt": scene.shot_prompt or scene.text,
                         "duration": duration,
                         "aspect_ratio": project.aspect or "16:9",
+                        "project": project.name,
                         "character_id": self._character_id(project),
                         "style_id": project.style_id,
                         "first_frame_asset_id": assets[0]["id"],
@@ -343,6 +389,7 @@ class MontageService:
                     "prompt": beat.prompt or beat.text,
                     "duration": duration,
                     "aspect_ratio": project.aspect or "16:9",
+                    "project": project.name,
                     "character_id": self._character_id(project) if beat.subject else None,
                     "style_id": project.style_id,
                 }
@@ -396,6 +443,7 @@ class MontageService:
                         "prompt": beat.prompt or beat.text,
                         "duration": duration,
                         "aspect_ratio": project.aspect or "16:9",
+                        "project": project.name,
                         "character_id": self._character_id(project) if beat.subject else None,
                         "style_id": project.style_id,
                         "first_frame_asset_id": assets[0]["id"],
@@ -424,6 +472,7 @@ class MontageService:
             "negative_prompt": NEGATIVE_STILL,
             "n": 1,
             "aspect_ratio": project.aspect or "16:9",
+            "project": project.name,
             "character_id": self._character_id(project) if beat.subject else None,
             "style_id": project.style_id,
             "reference_asset_ids": refs,

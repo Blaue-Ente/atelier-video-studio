@@ -36,7 +36,7 @@ def test_project_save_and_split(montage_client, montage_runtime):
     assert len(project["scenes"]) == 2
     listed = montage_client.get("/api/projects").json()["projects"]
     assert any(item["name"] == "ep-12" for item in listed)
-    disk = montage_runtime.paths.projects_dir / "ep-12.json"
+    disk = montage_runtime.paths.projects_dir / "ep-12" / "project.json"
     assert disk.is_file()
 
 

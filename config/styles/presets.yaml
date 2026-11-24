@@ -1,0 +1,30 @@
+# Built-in looks, seeded once into data/styles/. The user can edit or delete them;
+# a deleted preset is not recreated. Descriptions are image-prompt text (English works best for FLUX).
+# Picked from the styles most often named for AI video/Shorts in 2026 (vendor blogs, mostly opinion).
+- id: pixar-3d
+  name: 3D анимация (Pixar)
+  description: Pixar-style 3D animated film still, stylized character, expressive eyes, soft subsurface scattering, warm rim lighting, smooth rounded shapes
+- id: anime-ghibli
+  name: Аниме / Ghibli 2D
+  description: Studio Ghibli inspired hand-drawn 2D anime, clean line art, painterly watercolor background, soft pastel palette
+- id: claymation
+  name: Глинена анимация
+  description: stop-motion claymation, handmade plasticine figure, visible thumbprints, soft studio lighting, miniature handmade set
+- id: comic-manga
+  name: Комикс / манга
+  description: bold comic book illustration, thick ink outlines, halftone shading, vibrant flat colors, dynamic panel framing
+- id: cinematic-real
+  name: Кинематографичен реализъм
+  description: photorealistic cinematic film still, 35mm lens, shallow depth of field, natural film grain, dramatic motivated lighting
+- id: flat-2d
+  name: Плосък 2D cartoon
+  description: flat 2D vector cartoon, simple geometric shapes, clean outlines, bright limited palette, explainer video style
+- id: dark-3d-crime
+  name: Тъмно 3D (true crime)
+  description: dark moody 3D render, deep red key light against a black background, high contrast, true-crime documentary look
+- id: dark-cartoon
+  name: Тъмен cartoon (horror)
+  description: dark 2D cartoon, analog horror aesthetic, muted desaturated colors, slight VHS distortion, eerie atmosphere
+- id: cozy-lofi
+  name: Уютен lo-fi
+  description: cozy lo-fi illustration, warm interior light, soft grain, calm muted pastel colors, gentle mood
