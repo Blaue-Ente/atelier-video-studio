@@ -55,13 +55,17 @@ async def generate_portraits(char_id: str, *, count: int, confirm: bool, images:
     if not confirm:
         return {"confirm_required": True, "count": count}
     character = images.consistency.get_character(char_id)
+    # Reference portraits must carry only the person, not the story scene in the description,
+    # otherwise the background leaks into every later image that uses them as references.
+    profile = character.profile or {}
+    appearance = ", ".join(part for part in (profile.get("look"), profile.get("outfit"), profile.get("distinct_marks")) if part)
     added: list[str] = []
     for angle in PORTRAIT_ANGLES[:count]:
         result = await images.generate(
             {
                 "provider": PORTRAIT_PROVIDER,
                 "model": PORTRAIT_MODEL,
-                "prompt": f"{character.description}, {angle}, plain background",
+                "prompt": f"{appearance or character.description}, {angle}, plain neutral background, studio light",
                 "n": 1,
                 "size": "1024x1024",
             }

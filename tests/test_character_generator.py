@@ -49,3 +49,30 @@ def test_profile_accepts_numeric_age_from_the_model():
     # Local models often return "age": 68 as a number even when asked for text.
     profile = CharacterProfile.model_validate({"name": "Thomas", "age": 68, "description": "a lighthouse keeper"})
     assert profile.age == "68"
+
+
+class _RecordingImages(_FakeImages):
+    def __init__(self, entity):
+        super().__init__()
+        self.consistency = type("C", (), {"get_character": lambda self, _id: entity})()
+        self.prompts = []
+
+    async def generate(self, payload):
+        self.prompts.append(payload["prompt"])
+        return {"assets": []}
+
+
+@pytest.mark.asyncio
+async def test_portrait_prompt_uses_appearance_not_the_story_description():
+    entity = ConsistencyEntity(
+        id="h",
+        name="Thomas",
+        description="stands on a cliff by the lighthouse while the sea breeze blows",
+        profile={"look": "weathered face, white beard", "outfit": "olive field jacket", "distinct_marks": "scar over left eyebrow"},
+    )
+    images = _RecordingImages(entity)
+    await generate_portraits("h", count=1, confirm=True, images=images)
+    prompt = images.prompts[0]
+    assert "white beard" in prompt and "olive field jacket" in prompt and "scar over left eyebrow" in prompt
+    assert "lighthouse" not in prompt and "cliff" not in prompt
+    assert "neutral background" in prompt
