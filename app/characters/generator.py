@@ -63,7 +63,7 @@ async def generate_portraits(char_id: str, *, count: int, confirm: bool, images:
             {
                 "provider": PORTRAIT_PROVIDER,
                 "model": PORTRAIT_MODEL,
-                "prompt": f"{appearance or character.description}, {angle}, plain neutral background, studio light",
+                "prompt": f"head and shoulders portrait, {appearance or character.description}, {angle}, plain neutral background, studio light",
                 "n": 1,
                 "size": "1024x1024",
             }

@@ -76,3 +76,4 @@ async def test_portrait_prompt_uses_appearance_not_the_story_description():
     assert "white beard" in prompt and "olive field jacket" in prompt and "scar over left eyebrow" in prompt
     assert "lighthouse" not in prompt and "cliff" not in prompt
     assert "neutral background" in prompt
+    assert "head and shoulders" in prompt  # a face close-up is a better identity reference than a full-body shot
