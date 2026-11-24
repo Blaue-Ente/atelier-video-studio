@@ -19,7 +19,8 @@ def test_ui_index_and_static(client):
     assert "Images" in page.text
     assert "Gallery" in page.text
     assert "Montage" in page.text
-    assert "Постоянство" in page.text
+    assert "Герои и стилове" in page.text
+    assert "Проекти" in page.text
     css = client.get("/static/styles.css")
     assert css.status_code == 200
     health = client.get("/api/health")

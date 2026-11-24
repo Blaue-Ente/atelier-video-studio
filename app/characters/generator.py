@@ -18,7 +18,11 @@ PORTRAIT_PROVIDER = "comfyui"
 PROFILE_SYSTEM = (
     "Създай уникален герой за видео серия. Върни САМО JSON обект с ключове: "
     "name, age, look, outfit, temperament, distinct_marks, description. "
-    "description е едно подробно изречение с външен вид, годни за промпт на изображение."
+    "name и temperament пиши на езика на заявката. "
+    "look, outfit, distinct_marks и description пиши на английски: те отиват директно в промпта "
+    "за изображение, а моделът за картини разбира английски. Описвай само външен вид "
+    "(вид/раса, възраст, коса/козина, очи, дрехи, цветове, отличителни белези), без фон и сцена. "
+    "description е едно подробно изречение с външния вид."
 )
 
 
@@ -39,7 +43,13 @@ async def generate_profile(prompt: str, *, model: str, llm: JsonLLM) -> Characte
     parsed, _status = await llm.complete(
         model=model,
         system=PROFILE_SYSTEM,
-        user=prompt or "Създай произволен уникален герой.",
+        # Small local models drift to a generic hero unless the idea is stated as a hard requirement.
+        user=(
+            f"Задължително спазвай тази идея за героя (вид, роля, възраст, характер): {prompt.strip()}\n"
+            "Ако идеята е животно или същество, героят е това животно или същество, не човек."
+            if prompt and prompt.strip()
+            else "Създай произволен уникален герой."
+        ),
         schema=CharacterProfile,
         retries=1,
     )

@@ -43,6 +43,159 @@ function showTab(name) {
   if (name === "gallery") loadGallery();
   if (name === "consistency") loadConsistency();
   if (name === "montage") loadMontage();
+  if (name === "projects") loadProjects();
+}
+
+/* ---------- Projects: one folder per project, hero chosen and confirmed per project ---------- */
+
+function styleName(id) {
+  if (!id) return "";
+  const style = state.styles.find((s) => s.id === id);
+  return style ? style.name : id;
+}
+
+async function loadProjects() {
+  const [listed] = await Promise.all([api("/api/projects"), state.styles.length ? null : loadConsistency()]);
+  state.montage.projects = listed.projects || [];
+  renderProjects();
+  fillGalleryProjects();
+}
+
+function renderProjects() {
+  const grid = $("projects-grid");
+  grid.innerHTML = "";
+  $("projects-empty").hidden = state.montage.projects.length > 0;
+  for (const item of state.montage.projects) {
+    const card = document.createElement("article");
+    card.className = "project-card";
+    const hero = item.hero;
+    const face = hero && hero.image_urls && hero.image_urls[0]
+      ? `<img class="project-face" src="${hero.image_urls[0]}" alt="" />`
+      : `<div class="project-face is-empty">${hero ? "без портрет" : "няма герой"}</div>`;
+    const format = item.aspect === "9:16" ? "Shorts 9:16" : "YouTube 16:9";
+    card.innerHTML = `
+      ${face}
+      <div class="project-body">
+        <h3>${escapeHtml(item.name)}</h3>
+        <p class="meta">${escapeHtml(format)} · ${item.scenes} сцени · ${escapeHtml((item.updated_at || "").slice(0, 10))}</p>
+        <p class="meta">${hero ? `Герой: <strong>${escapeHtml(hero.name || hero.id)}</strong>` : "Героят не е избран"}${item.style_id ? ` · <span class="badge">${escapeHtml(styleName(item.style_id))}</span>` : ""}</p>
+        <div class="thumb-actions"></div>
+      </div>
+    `;
+    const actions = card.querySelector(".thumb-actions");
+    const open = actionButton("Отвори в Монтаж", () => openProject(item.name));
+    open.className = "primary";
+    actions.append(open);
+    actions.append(actionButton(hero ? "Смени героя" : "Избери герой", () => openHeroPicker(item.name)));
+    actions.append(actionButton("Изтрий", () => deleteProject(item.name)));
+    grid.appendChild(card);
+  }
+}
+
+async function createProject(ev) {
+  ev.preventDefault();
+  $("pj-error").hidden = true;
+  try {
+    const name = $("pj_name").value.trim();
+    const res = await api("/api/projects", {
+      method: "POST",
+      body: JSON.stringify({ name, aspect: $("pj_aspect").value, resolution: "1080p" }),
+    });
+    $("project-form").reset();
+    await loadProjects();
+    openHeroPicker(res.project.name);
+  } catch (err) {
+    $("pj-error").hidden = false;
+    $("pj-error").textContent = err.message;
+  }
+}
+
+async function deleteProject(name) {
+  if (!confirm(`Да изтрия ли проекта „${name}“ и папката му? Снимките в галерията остават.`)) return;
+  await api(`/api/projects/${encodeURIComponent(name)}`, { method: "DELETE" });
+  await loadProjects();
+}
+
+async function openProject(name) {
+  showTab("montage");
+  const data = await api(`/api/projects/${encodeURIComponent(name)}`);
+  applyProject(data.project, data.hero);
+}
+
+async function openHeroPicker(projectName) {
+  if (!state.characters.length) await loadConsistency();
+  const picker = $("hero-picker");
+  picker.hidden = false;
+  picker.dataset.project = projectName;
+  $("hero-picker-title").textContent = `Герой за „${projectName}“`;
+  $("hero-confirm").hidden = true;
+  const box = $("hero-choices");
+  box.innerHTML = "";
+  if (!state.characters.length) {
+    box.innerHTML = `<p class="empty">Каталогът е празен. Създай герой в „Герои и стилове“.</p>`;
+  }
+  for (const ch of state.characters) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "hero-choice";
+    const img = (ch.image_urls || [])[0];
+    const styleId = (ch.profile || {}).style_id;
+    card.innerHTML = `
+      ${img ? `<img src="${img}" alt="" />` : `<div class="project-face is-empty">без портрет</div>`}
+      <strong>${escapeHtml(ch.name)}</strong>
+      <span class="meta">${styleId ? escapeHtml(styleName(styleId)) : "без стил"} · ${ch.image_count} портрета</span>
+    `;
+    card.addEventListener("click", () => previewHero(projectName, ch.id));
+    box.appendChild(card);
+  }
+  picker.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function previewHero(projectName, characterId) {
+  const box = $("hero-confirm");
+  box.hidden = false;
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(projectName)}/hero`, {
+      method: "POST",
+      body: JSON.stringify({ character_id: characterId }),
+    });
+    const hero = res.hero;
+    const refs = (hero.image_urls || []).map((u) => `<img src="${u}" alt="" />`).join("");
+    box.innerHTML = `
+      <h3>${escapeHtml(hero.name)}</h3>
+      <p class="meta">${hero.style_id ? `Стил: ${escapeHtml(styleName(hero.style_id))} (ще стане стил на проекта)` : "Без фиксиран стил"}</p>
+      <p>${escapeHtml(hero.description || "")}</p>
+      <div class="refs">${refs}</div>
+      ${(res.warnings || []).map((w) => `<p class="warn">${escapeHtml(w)}</p>`).join("")}
+      <div class="actions"></div>
+    `;
+    const ok = actionButton("Потвърди героя за проекта", async () => {
+      await api(`/api/projects/${encodeURIComponent(projectName)}/hero`, {
+        method: "POST",
+        body: JSON.stringify({ character_id: characterId, confirm: true }),
+      });
+      $("hero-picker").hidden = true;
+      await loadProjects();
+    });
+    ok.className = "primary";
+    box.querySelector(".actions").append(ok, actionButton("Отказ", () => { box.hidden = true; }));
+  } catch (err) {
+    box.innerHTML = `<p class="error">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function fillGalleryProjects() {
+  const select = $("gal_project");
+  if (!select) return;
+  const previous = select.value;
+  select.innerHTML = `<option value="">Всички проекти</option>`;
+  for (const p of state.montage.projects) {
+    const o = document.createElement("option");
+    o.value = p.name;
+    o.textContent = p.name;
+    select.appendChild(o);
+  }
+  if ([...select.options].some((o) => o.value === previous)) select.value = previous;
 }
 
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -134,6 +287,7 @@ function fillEntitySelects() {
     ["img_style", state.styles, "No style"],
     ["mt_character", state.characters, "No character"],
     ["mt_style", state.styles, "No style"],
+    ["gen_style", state.styles, "Без стил (фотореализъм)"],
   ];
   for (const [id, items, empty] of pairs) {
     const select = $(id);
@@ -523,7 +677,10 @@ async function loadGallery() {
   const query = new URLSearchParams();
   if ($("gal_kind").value) query.set("kind", $("gal_kind").value);
   const filter = $("gal_tag").value.trim();
-  if (filter) {
+  if ($("gal_project") && $("gal_project").value) {
+    query.set("tag", `project:${$("gal_project").value}`);
+    if (filter) query.set("q", filter);
+  } else if (filter) {
     query.set("tag", filter);
     query.set("q", filter);
   }
@@ -642,8 +799,12 @@ function renderEntities(listId, items, kind) {
     const refs = (item.image_urls || [])
       .map((url, index) => `<span class="ref"><img src="${url}" alt="" /><button type="button" data-remove="${index}" title="Премахни снимката">✕</button></span>`)
       .join("");
+    const profile = item.profile || {};
+    const badge = kind === "character"
+      ? (profile.style_id ? `<span class="badge">${escapeHtml(styleName(profile.style_id))}</span>` : `<span class="badge is-muted">без стил</span>`)
+      : (profile.preset ? `<span class="badge is-muted">готов стил</span>` : "");
     card.innerHTML = `
-      <h3>${escapeHtml(item.name)}</h3>
+      <h3>${escapeHtml(item.name)} ${badge}</h3>
       <p class="meta">${escapeHtml(item.id)}${item.seed != null ? " · seed " + item.seed : ""}</p>
       <p>${escapeHtml(item.description || "")}</p>
       <div class="refs">${refs}</div>
@@ -779,19 +940,28 @@ function mountCharacterGenerator() {
   hint.textContent = "AI предлага уникален герой. Запази го, ако ти харесва, после генерирай портрети.";
   const input = document.createElement("input");
   input.type = "text";
-  input.placeholder = "По желание: роля, възраст, стил (празно = произволен)";
+  input.placeholder = "По желание: роля, възраст, характер (празно = произволен)";
+  const styleLabel = document.createElement("label");
+  styleLabel.innerHTML = `<span>Стил на героя (фиксиран за всички видеа)</span>`;
+  const styleSelect = document.createElement("select");
+  styleSelect.id = "gen_style";
+  styleLabel.append(styleSelect);
   const go = document.createElement("button");
   go.type = "button";
+  go.className = "primary";
   go.textContent = "Генерирай герой";
   const status = document.createElement("div");
   status.className = "hint";
-  box.append(title, hint, input, go, status);
+  box.append(title, hint, input, styleLabel, go, status);
   form.insertAdjacentElement("beforebegin", box);
   go.addEventListener("click", async () => {
     go.disabled = true;
     status.textContent = "Генерирам профил… (локалният модел може да отнеме минути)";
     try {
-      const res = await api("/api/characters/generate", { method: "POST", body: JSON.stringify({ prompt: input.value }) });
+      const res = await api("/api/characters/generate", {
+        method: "POST",
+        body: JSON.stringify({ prompt: input.value, style_id: styleSelect.value || null }),
+      });
       status.textContent = `Създаден герой: ${res.character.name}. `;
       const portraits = document.createElement("button");
       portraits.type = "button";
@@ -1036,8 +1206,8 @@ function montagePayload() {
     extra,
     engine: $("mt_engine").value || (state.montage.defaults && state.montage.defaults.engine) || "kokoro",
     voice: $("mt_voice").value || (state.montage.defaults && state.montage.defaults.voice) || "am_fenrir",
-    aspect: "16:9",
-    resolution: "1080p",
+    aspect: state.montage.project?.aspect || "16:9",
+    resolution: state.montage.project?.resolution || "1080p",
     grade: $("mt_grade").value,
     grain: $("mt_grain").checked,
     burn_subs: $("mt_subs").checked,
@@ -1045,7 +1215,11 @@ function montagePayload() {
     watermark: $("mt_watermark").value || null,
     intro_text: $("mt_intro").value || null,
     outro_text: $("mt_outro").value || null,
-    character_id: $("mt_character").value || null,
+    // A confirmed hero is changed only from Projects (it is a frozen copy in the project folder).
+    // It belongs to that project only: a different name typed here does not inherit it.
+    character_id: state.montage.hero && state.montage.project?.name === ($("mt_name").value.trim() || "untitled")
+      ? state.montage.project.character_id
+      : ($("mt_character").value || null),
     style_id: $("mt_style").value || null,
     image_provider: $("img_provider").value || "openrouter",
     image_model: $("mt_image_model").value || null,
@@ -1057,9 +1231,27 @@ function montagePayload() {
   };
 }
 
-function applyProject(project) {
+function renderMontageHero(hero) {
+  const box = $("mt-hero");
+  state.montage.hero = hero || null;
+  $("mt_character").disabled = Boolean(hero);
+  if (!hero) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const img = (hero.image_urls || [])[0];
+  box.innerHTML = `
+    ${img ? `<img src="${img}" alt="" />` : ""}
+    <div><strong>Герой на проекта: ${escapeHtml(hero.name || hero.id)}</strong>
+    <span class="meta">${hero.style_id ? escapeHtml(styleName(hero.style_id)) + " · " : ""}${hero.image_count} портрета · заключено копие. Смяна от „Проекти“.</span></div>
+  `;
+}
+
+function applyProject(project, hero) {
   if (!project) return;
   state.montage.project = project;
+  if (hero !== undefined) renderMontageHero(hero);
   $("mt_name").value = project.name || "";
   $("mt_script").value = project.script || "";
   $("mt_engine").value = project.engine || $("mt_engine").value;
@@ -1284,10 +1476,12 @@ async function loadMontage() {
 
 async function saveMontage() {
   $("mt-error").hidden = true;
-  const project = await api("/api/projects", { method: "POST", body: JSON.stringify(montagePayload()) });
-  applyProject(project.project);
+  const payload = montagePayload();
+  const switched = state.montage.project && state.montage.project.name !== payload.name;
+  const project = await api("/api/projects", { method: "POST", body: JSON.stringify(payload) });
+  applyProject(project.project, switched ? null : undefined);
   $("mt-ok").hidden = false;
-  $("mt-ok").textContent = `Saved data/projects/${project.project.name}.json`;
+  $("mt-ok").textContent = `Запазено в data/projects/${project.project.name}/project.json`;
   setTimeout(() => { $("mt-ok").hidden = true; }, 2000);
   await loadMontage();
   return project.project;
@@ -1331,7 +1525,7 @@ async function loadSavedProject() {
   const name = $("mt_saved").value;
   if (!name) return;
   const data = await api(`/api/projects/${encodeURIComponent(name)}`);
-  applyProject(data.project);
+  applyProject(data.project, data.hero);
 }
 
 async function enqueueMontage(path, body) {
@@ -1580,6 +1774,10 @@ $("gal_tag").addEventListener("input", () => {
   window.__gal = setTimeout(loadGallery, 300);
 });
 $("gal_upload").addEventListener("change", uploadGallery);
+$("gal_project").addEventListener("change", loadGallery);
+$("project-form").addEventListener("submit", createProject);
+$("pj_refresh").addEventListener("click", () => loadProjects().catch((e) => alert(e.message)));
+$("hero-picker-close").addEventListener("click", () => { $("hero-picker").hidden = true; });
 wireFiles();
 wireMontage();
 
@@ -1587,8 +1785,9 @@ wireMontage();
   try {
     mountAssistButtons();
     mountCharacterGenerator();
-    await loadProviders();
     await loadConsistency();
+    await loadProjects();  // the start page; model catalogues below can be slow
+    await loadProviders();
     await loadModels(false);
     await loadImageModels(false);
     await loadSettings();
@@ -1598,6 +1797,8 @@ wireMontage();
   } catch (err) {
     $("form-error").hidden = false;
     $("form-error").textContent = err.message;
+    $("pj-error").hidden = false;
+    $("pj-error").textContent = `Грешка при зареждане: ${err.message}`;
   }
   setInterval(loadJobs, 2500);
 })();

@@ -15,19 +15,65 @@
         <span class="sub">Local studio · Nikolay &amp; bot</span>
       </div>
       <nav class="tabs" role="tablist">
-        <button class="tab is-active" data-tab="generate">Video</button>
-        <button class="tab" data-tab="images">Images</button>
-        <button class="tab" data-tab="gallery">Gallery</button>
-        <button class="tab" data-tab="montage">Montage</button>
-        <button class="tab" data-tab="queue">Queue</button>
-        <button class="tab" data-tab="consistency">Постоянство</button>
-        <button class="tab" data-tab="settings">Settings</button>
+        <button class="tab is-active" data-tab="projects">Проекти</button>
+        <button class="tab" data-tab="consistency">Герои и стилове</button>
+        <button class="tab" data-tab="montage">Монтаж</button>
+        <span class="tab-sep" aria-hidden="true"></span>
+        <button class="tab" data-tab="images">Изображения</button>
+        <button class="tab" data-tab="generate">Видео</button>
+        <button class="tab" data-tab="gallery">Галерия</button>
+        <button class="tab" data-tab="queue">Опашка</button>
+        <button class="tab" data-tab="settings">Настройки</button>
       </nav>
       <div class="bind-note" id="bind-note">127.0.0.1 only</div>
     </header>
 
     <main>
-      <section id="view-generate" class="view is-active">
+      <section id="view-projects" class="view is-active">
+        <ol class="steps" aria-label="Как се прави видео">
+          <li><strong>1. Герой</strong><span>Създай или избери герой в „Герои и стилове“. Стилът му е фиксиран.</span></li>
+          <li><strong>2. Проект</strong><span>Нов проект и потвърди героя за него. Проектът пази свое копие на героя.</span></li>
+          <li><strong>3. Монтаж</strong><span>Сценарий, озвучаване, кадри и рендер. Всичко се пази в папката на проекта.</span></li>
+        </ol>
+        <div class="layout">
+          <div class="panel">
+            <div class="queue-head">
+              <h2>Проекти</h2>
+              <button type="button" id="pj_refresh" class="ghost">Обнови</button>
+            </div>
+            <div id="projects-empty" class="empty" hidden>Още няма проекти. Създай първия вдясно.</div>
+            <div id="projects-grid" class="project-grid"></div>
+          </div>
+          <form id="project-form" class="panel side">
+            <h2>Нов проект</h2>
+            <label>
+              <span>Име (латиница, без интервали)</span>
+              <input id="pj_name" type="text" required placeholder="fox-shorts" pattern="[a-z0-9][a-z0-9_\-]{0,80}" />
+            </label>
+            <label>
+              <span>Формат</span>
+              <select id="pj_aspect">
+                <option value="9:16">YouTube Shorts 9:16</option>
+                <option value="16:9">YouTube 16:9</option>
+              </select>
+            </label>
+            <p class="hint">Всеки проект е отделна папка в <code>data/projects/</code> със сценарий, сцени, настройки и копие на героя. Новият проект взема текущите модели по подразбиране.</p>
+            <button type="submit">Създай проект</button>
+            <p class="error" id="pj-error" hidden></p>
+          </form>
+        </div>
+        <div id="hero-picker" class="panel hero-picker" hidden>
+          <div class="queue-head">
+            <h2 id="hero-picker-title">Избери герой</h2>
+            <button type="button" id="hero-picker-close" class="ghost">Затвори</button>
+          </div>
+          <p class="hint">Героят се копира в проекта при потвърждаване. По-късни промени в каталога не променят серията.</p>
+          <div id="hero-choices" class="hero-grid"></div>
+          <div id="hero-confirm" class="hero-confirm" hidden></div>
+        </div>
+      </section>
+
+      <section id="view-generate" class="view">
         <div class="layout">
           <form id="generate-form" class="panel">
             <label>
@@ -215,6 +261,7 @@
               <option value="video">Videos</option>
               <option value="audio">Audio</option>
             </select>
+            <select id="gal_project"><option value="">Всички проекти</option></select>
             <input id="gal_tag" type="text" placeholder="Filter tag or character" />
             <button type="button" id="gal_refresh" class="ghost">Refresh</button>
             <label class="file compact">
@@ -284,6 +331,7 @@ The radio clicks. A job uptown, cash only.</textarea>
               </label>
             </div>
             <p class="hint" id="mt-engine-hint"></p>
+            <div id="mt-hero" class="hero-banner" hidden></div>
             <div class="row">
               <label>
                 <span>Character</span>
@@ -405,8 +453,8 @@ The radio clicks. A job uptown, cash only.</textarea>
       <section id="view-consistency" class="view">
         <div class="layout">
           <div class="panel">
-            <h2>Characters</h2>
-            <p class="hint">Name, description, optional fixed seed, and 1…N reference photos. Selected characters are prepended to prompts and their photos are sent as input images.</p>
+            <h2>Герои</h2>
+            <p class="hint">Всеки герой има фиксиран стил и портрети-референции, за да изглежда еднакво във всяко видео от серията. Описанието се добавя към промпта, портретите се подават като референции (FLUX.2 локално).</p>
             <form id="character-form">
               <label>
                 <span>Name</span>
@@ -431,8 +479,8 @@ The radio clicks. A job uptown, cash only.</textarea>
             <div id="character-list" class="entity-list"></div>
           </div>
           <div class="panel">
-            <h2>Styles</h2>
-            <p class="hint">Reusable look: lighting, palette, lens. Works the same way as characters.</p>
+            <h2>Стилове</h2>
+            <p class="hint">Визията на героя и сцените. Готовите стилове са най-често споменаваните за YouTube/Shorts през 2026; можеш да ги редактираш или да добавиш свой.</p>
             <form id="style-form">
               <label>
                 <span>Name</span>

@@ -170,3 +170,32 @@ def test_project_path_is_validated(client):
     # The slug is sanitised, so a path never escapes data/projects/.
     assert res.status_code == 200
     assert "project:etc" in res.json()["assets"][0]["tags"]
+
+
+def test_cyrillic_names_get_readable_ids(runtime):
+    assert runtime.consistency.unique_character_id("Филя") == "filya"
+    assert runtime.consistency.unique_character_id("Щастлив Жоро") == "shtastliv-zhoro"
+
+
+def test_profile_prompt_asks_for_english_appearance():
+    from app.characters.generator import PROFILE_SYSTEM
+
+    assert "английски" in PROFILE_SYSTEM
+    for key in ("look", "outfit", "distinct_marks", "description"):
+        assert key in PROFILE_SYSTEM
+
+
+@pytest.mark.asyncio
+async def test_user_idea_is_sent_as_a_hard_requirement():
+    from app.characters.generator import CharacterProfile, generate_profile
+
+    seen = {}
+
+    class _LLM:
+        async def complete(self, *, model, system, user, schema, retries):
+            seen["user"] = user
+            return CharacterProfile(name="Филя", description="a fox"), "ok"
+
+    await generate_profile("млад механик-лисица", model="ollama:x", llm=_LLM())
+    assert "млад механик-лисица" in seen["user"]
+    assert "задължително" in seen["user"].lower()

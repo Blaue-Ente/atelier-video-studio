@@ -245,8 +245,19 @@ class ConsistencyStore:
         )
 
 
+# Bulgarian streamlined transliteration, so "Филя" becomes "filya" instead of a random id.
+_TRANSLIT = str.maketrans(
+    {
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z", "и": "i",
+        "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s",
+        "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sht",
+        "ъ": "a", "ь": "y", "ю": "yu", "я": "ya", "ё": "yo", "э": "e", "ы": "y", "і": "i", "ї": "yi", "є": "ye",
+    }
+)
+
+
 def slugify(name: str) -> str:
-    slug = _SLUG.sub("-", name.strip().lower()).strip("-")
+    slug = _SLUG.sub("-", name.strip().lower().translate(_TRANSLIT)).strip("-")
     return slug or uuid.uuid4().hex[:8]
 
 

@@ -139,7 +139,7 @@ Every generated image and video is copied into `data/assets/` with metadata (pro
 
 The **Montage** tab turns a script plus Gallery assets into a finished episode.
 
-Target: **10–12 minute YouTube** cuts at **16:9 1080p**, plus a **9:16 Shorts** export. Projects live in `data/projects/<name>.json` so a twelve-minute episode can be edited and re-rendered.
+Target: **10–12 minute YouTube** cuts at **16:9 1080p**, plus a **9:16 Shorts** export. Each project is a folder `data/projects/<name>/` (`project.json` plus `hero/`, a frozen copy of the confirmed hero) so a twelve-minute episode can be edited and re-rendered.
 
 ### Narration (pluggable TTS)
 
@@ -316,7 +316,7 @@ You can also add **manual model entries** per video provider from Settings (id, 
 | `data/styles/` | Consistency styles |
 | `data/cache/` | Cached OpenRouter catalogues |
 | `data/cache/tts/` | Narration WAV cache (engine/voice/hash) |
-| `data/projects/` | Montage project JSON (`<name>.json`) |
+| `data/projects/` | One folder per project: `project.json` + `hero/` (locked hero copy) |
 | `data/render/` | Working files for an episode (WAV, SRT, preview/final MP4, contact sheet) |
 | `data/sfx/` | Runtime copies of CC0 procedural SFX (phone buzz, knock, bed) |
 | `assets/sfx/` | Bundled CC0 SFX metadata; WAVs are synthesized on first run |
