@@ -482,6 +482,26 @@ def create_app(
         current.consistency.delete_style(entity_id)
         return {"ok": True}
 
+    @app.post("/api/characters/{entity_id}/references")
+    async def add_character_references(request: Request, entity_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        gallery = current.image_service.gallery
+        entity = current.consistency.get_character(entity_id)
+        for asset_id in payload.get("asset_ids") or []:
+            entity = current.consistency.add_image("character", entity_id, gallery.data_url(gallery.get(str(asset_id))))
+        return {"character": entity.to_public_dict()}
+
+    @app.delete("/api/characters/{entity_id}/images/{index}")
+    async def remove_character_image(request: Request, entity_id: str, index: int) -> dict[str, Any]:
+        entity = _rt(request).consistency.remove_image("character", entity_id, index)
+        return {"character": entity.to_public_dict()}
+
+    @app.delete("/api/styles/{entity_id}/images/{index}")
+    async def remove_style_image(request: Request, entity_id: str, index: int) -> dict[str, Any]:
+        entity = _rt(request).consistency.remove_image("style", entity_id, index)
+        return {"style": entity.to_public_dict()}
+
     @app.post("/api/styles/{entity_id}/images")
     async def add_style_image(request: Request, entity_id: str) -> dict[str, Any]:
         current = _rt(request)

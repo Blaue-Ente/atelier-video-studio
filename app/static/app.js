@@ -639,15 +639,27 @@ function renderEntities(listId, items, kind) {
   for (const item of items) {
     const card = document.createElement("article");
     card.className = "entity";
-    const refs = (item.image_urls || []).map((url) => `<img src="${url}" alt="" />`).join("");
+    const refs = (item.image_urls || [])
+      .map((url, index) => `<span class="ref"><img src="${url}" alt="" /><button type="button" data-remove="${index}" title="Премахни снимката">✕</button></span>`)
+      .join("");
     card.innerHTML = `
       <h3>${escapeHtml(item.name)}</h3>
       <p class="meta">${escapeHtml(item.id)}${item.seed != null ? " · seed " + item.seed : ""}</p>
       <p>${escapeHtml(item.description || "")}</p>
       <div class="refs">${refs}</div>
       <div class="thumb-actions"></div>
+      <div class="hint portrait-status"></div>
     `;
+    card.querySelectorAll("[data-remove]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        await api(`/api/${kind}s/${item.id}/images/${btn.dataset.remove}`, { method: "DELETE" });
+        await loadConsistency();
+      })
+    );
     const actions = card.querySelector(".thumb-actions");
+    if (kind === "character") {
+      actions.append(actionButton("Портрети", () => generatePortraitCandidates(item.id, card.querySelector(".portrait-status"))));
+    }
     actions.append(actionButton("Add photo", () => addEntityImage(kind, item.id)));
     actions.append(actionButton("Delete", () => deleteEntity(kind, item.id)));
     box.appendChild(card);
@@ -708,6 +720,52 @@ async function saveStyle(ev) {
   await loadConsistency();
 }
 
+async function generatePortraitCandidates(characterId, status) {
+  status.textContent = "Генерирам портрети… (около минута на портрет)";
+  try {
+    const r = await api(`/api/characters/${characterId}/portraits`, {
+      method: "POST",
+      body: JSON.stringify({ count: 3, confirm: true }),
+    });
+    showPortraitChoices(characterId, r.asset_ids || [], status);
+  } catch (err) {
+    status.textContent = `Грешка: ${err.message}`;
+  }
+}
+
+function showPortraitChoices(characterId, assetIds, status) {
+  status.replaceChildren(document.createTextNode("Избери кои портрети да станат референции: "));
+  const checks = [];
+  for (const id of assetIds) {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    box.value = id;
+    const img = document.createElement("img");
+    img.src = `/api/assets/${id}/file`;
+    img.alt = "";
+    img.width = 96;
+    label.append(box, img);
+    status.append(label);
+    checks.push(box);
+  }
+  const save = document.createElement("button");
+  save.type = "button";
+  save.textContent = "Запази избраните";
+  save.addEventListener("click", async () => {
+    const chosen = checks.filter((c) => c.checked).map((c) => c.value);
+    try {
+      await api(`/api/characters/${characterId}/references`, { method: "POST", body: JSON.stringify({ asset_ids: chosen }) });
+      status.textContent = `Запазени: ${chosen.length}.`;
+      await loadConsistency();
+    } catch (err) {
+      status.textContent = `Грешка: ${err.message}`;
+    }
+  });
+  status.append(save);
+}
+
 function mountCharacterGenerator() {
   const form = $("character-form");
   if (!form || form.dataset.gen) return;
@@ -738,21 +796,7 @@ function mountCharacterGenerator() {
       const portraits = document.createElement("button");
       portraits.type = "button";
       portraits.textContent = "Генерирай 3 портрета (локално)";
-      portraits.addEventListener("click", async () => {
-        portraits.disabled = true;
-        status.textContent = "Генерирам портрети… (около минута на портрет)";
-        try {
-          const r = await api(`/api/characters/${res.character.id}/portraits`, {
-            method: "POST",
-            body: JSON.stringify({ count: 3, confirm: true }),
-          });
-          status.textContent = `Готово: ${r.generated} портрета.`;
-          await loadConsistency();
-        } catch (err) {
-          status.textContent = `Грешка: ${err.message}`;
-          portraits.disabled = false;
-        }
-      });
+      portraits.addEventListener("click", () => generatePortraitCandidates(res.character.id, status));
       status.append(portraits);
       await loadConsistency();
     } catch (err) {

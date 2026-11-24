@@ -95,3 +95,49 @@ def test_local_origin_and_plain_clients_still_work(client):
     also_ok = client.put("/api/settings", json={"ai_assist_enabled": False}, headers={"Origin": "http://localhost:8765"})
     assert also_ok.status_code == 200
     assert client.put("/api/settings", json={"ai_assist_enabled": True}).status_code == 200  # no Origin: CLI, scripts
+
+
+def _asset(runtime):
+    return runtime.gallery.ingest_bytes(TINY_PNG, kind="image", mime="image/png", title="portrait", source="generated")
+
+
+class _CandidateImages:
+    """Fake image service: one generated portrait per call; records reference additions."""
+
+    def __init__(self, asset_id):
+        self.asset_id = asset_id
+        self.added = []
+        self.consistency = type(
+            "C",
+            (),
+            {
+                "get_character": lambda s, _id: __import__("app.schemas", fromlist=["ConsistencyEntity"]).ConsistencyEntity(
+                    id="h", name="H", description="d"
+                ),
+                "add_image": lambda s, *a: self.added.append(a),
+            },
+        )()
+
+    async def generate(self, payload):
+        return {"assets": [{"id": self.asset_id, "path": "unused.png"}]}
+
+
+@pytest.mark.asyncio
+async def test_portraits_are_candidates_and_do_not_become_references_on_their_own():
+    from app.characters.generator import generate_portraits
+
+    images = _CandidateImages("a1")
+    out = await generate_portraits("h", count=2, confirm=True, images=images)
+    assert out["asset_ids"] == ["a1", "a1"]
+    assert images.added == []
+
+
+def test_only_chosen_portraits_become_references_and_can_be_removed(client, runtime):
+    cid = client.post("/api/characters", json={"name": "Pick"}).json()["character"]["id"]
+    asset = _asset(runtime)
+    res = client.post(f"/api/characters/{cid}/references", json={"asset_ids": [asset.id]})
+    assert res.status_code == 200, res.text
+    assert res.json()["character"]["image_count"] == 1
+    gone = client.delete(f"/api/characters/{cid}/images/0")
+    assert gone.status_code == 200
+    assert gone.json()["character"]["image_count"] == 0

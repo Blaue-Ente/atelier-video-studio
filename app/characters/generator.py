@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -70,9 +68,6 @@ async def generate_portraits(char_id: str, *, count: int, confirm: bool, images:
                 "size": "1024x1024",
             }
         )
-        for asset in result.get("assets", []):
-            data = Path(asset["path"]).read_bytes()
-            data_url = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
-            images.consistency.add_image("character", char_id, data_url)
-            added.append(asset["id"])
+        # Portraits are only candidates in the gallery; the user chooses which ones become references.
+        added.extend(asset["id"] for asset in result.get("assets", []))
     return {"generated": len(added), "asset_ids": added}

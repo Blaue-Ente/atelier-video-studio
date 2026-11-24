@@ -72,6 +72,16 @@ class ConsistencyStore:
         self._write_meta(root / entity.id, entity)
         return entity
 
+    def remove_image(self, kind: str, entity_id: str, index: int) -> ConsistencyEntity:
+        root = self.paths.characters_dir if kind == "character" else self.paths.styles_dir
+        entity = self._get(root, entity_id, kind)
+        if not 0 <= index < len(entity.image_paths):
+            raise ValidationFailed("Няма такава снимка.")
+        Path(entity.image_paths.pop(index)).unlink(missing_ok=True)
+        entity.updated_at = utcnow()
+        self._write_meta(root / entity.id, entity)
+        return entity
+
     def _list(self, root: Path, kind: str) -> list[ConsistencyEntity]:
         if not root.is_dir():
             return []
