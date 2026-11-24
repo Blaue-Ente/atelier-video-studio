@@ -4,7 +4,7 @@ import base64
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.errors import ValidationFailed
 from app.llm import JsonLLM
@@ -25,6 +25,9 @@ PROFILE_SYSTEM = (
 
 
 class CharacterProfile(BaseModel):
+    # Local models often answer "age": 68 as a number; accept it as text.
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
     name: str = Field(min_length=1)
     age: str = ""
     look: str = ""

@@ -43,3 +43,9 @@ async def test_portraits_fail_clearly_when_comfyui_is_down():
     with pytest.raises(ProviderError) as exc:
         await generate_portraits("hero-1", count=2, confirm=True, images=images)
     assert "ComfyUI" in str(exc.value)
+
+
+def test_profile_accepts_numeric_age_from_the_model():
+    # Local models often return "age": 68 as a number even when asked for text.
+    profile = CharacterProfile.model_validate({"name": "Thomas", "age": 68, "description": "a lighthouse keeper"})
+    assert profile.age == "68"
