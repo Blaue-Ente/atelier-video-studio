@@ -58,7 +58,13 @@ class ImageService:
         extras = [item for item in extras if item]
         for asset_id in payload.get("reference_asset_ids") or []:
             extras.append(self.gallery.data_url(self.gallery.get(str(asset_id))))
-        input_images = collect_reference_images(character=character, style=style, extra=extras)
+        model = await self.registry.resolve_model(provider_id, model_id)
+        # A model that cannot take reference photos ignores the character's photos (the UI explains this)
+        # instead of rejecting the request; photos the user attached explicitly still fail validation.
+        if model.input_images is False:
+            input_images = list(extras)
+        else:
+            input_images = collect_reference_images(character=character, style=style, extra=extras)
         n = int(payload.get("n") or payload.get("count") or 1)
         width, height = parse_size(payload.get("size"))
         if width is None:
@@ -80,7 +86,6 @@ class ImageService:
             width=width,
             height=height,
         )
-        model = await self.registry.resolve_model(provider_id, model_id)
         validate_image_request(model, request)
         provider = self.registry.get(provider_id)
         estimate = provider.estimate_cost(model, request)

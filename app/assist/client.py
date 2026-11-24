@@ -13,6 +13,17 @@ class _Suggestion(BaseModel):
     text: str
 
 
+def require_assist(enabled: bool, model: str) -> None:
+    """AI help is opt-in, and a model name that is neither local nor a clear cloud id must not reach the cloud."""
+    if not enabled:
+        raise ValidationFailed("AI помощта е изключена. Включи я от Settings.")
+    name = (model or "").strip()
+    if not (name.startswith("ollama:") or "/" in name):
+        raise ValidationFailed(
+            "Помощният модел трябва да започва с „ollama:“ (локален) или да е облачен модел във вида vendor/model."
+        )
+
+
 def _system_prompt(field_key: str) -> str:
     help_ = load_field_help().get(field_key)
     if help_ is None:

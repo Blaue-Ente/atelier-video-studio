@@ -144,6 +144,7 @@ def test_assist_suggest_endpoint(client, monkeypatch):
         return "a rainy window at dusk"
 
     monkeypatch.setattr(server, "suggest", fake_suggest)
+    client.put("/api/settings", json={"ai_assist_enabled": True})
     res = client.post("/api/assist/suggest", json={"field": "prompt", "text": "window", "context": {}})
     assert res.status_code == 200
     assert res.json() == {"suggestion": "a rainy window at dusk"}
@@ -165,6 +166,7 @@ def test_character_generate_saves_draft_profile(client, monkeypatch):
         return CharacterProfile(name="Mira Kol", description="a night-shift nurse with a grey coat")
 
     monkeypatch.setattr(server, "generate_profile", fake_profile)
+    client.put("/api/settings", json={"ai_assist_enabled": True})
     res = client.post("/api/characters/generate", json={"prompt": "nurse"})
     assert res.status_code == 200
     character = res.json()["character"]
@@ -182,6 +184,7 @@ def test_portraits_need_confirmation(client, monkeypatch):
         return CharacterProfile(name="Ada Lane", description="a stage magician")
 
     monkeypatch.setattr(server, "generate_profile", fake_profile)
+    client.put("/api/settings", json={"ai_assist_enabled": True})
     character = client.post("/api/characters/generate", json={"prompt": "magician"}).json()["character"]
     res = client.post(f"/api/characters/{character['id']}/portraits", json={"count": 2, "confirm": False})
     assert res.status_code == 200

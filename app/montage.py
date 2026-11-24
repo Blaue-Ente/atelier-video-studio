@@ -61,6 +61,11 @@ class MontageService:
         self.narration = NarrationService(paths, tts)
         self.renderer = Renderer(paths, ffmpeg, gallery)
 
+    def _character_id(self, project: MontageProject) -> str | None:
+        """The project's character, or None when it was deleted (GET /api/projects reports it as missing)."""
+        character_id = project.character_id
+        return character_id if character_id and self.images.consistency.has_character(character_id) else None
+
     def capabilities(self) -> dict[str, Any]:
         return {
             "ffmpeg": self.ffmpeg.public_info(),
@@ -169,7 +174,7 @@ class MontageService:
                 "prompt": scene.shot_prompt or scene.text,
                 "n": 1,
                 "aspect_ratio": project.aspect or "16:9",
-                "character_id": project.character_id,
+                "character_id": self._character_id(project),
                 "style_id": project.style_id,
             }
             _req, _model, cost = await self.images.prepare(payload)
@@ -194,7 +199,7 @@ class MontageService:
                     "prompt": scene.shot_prompt or scene.text,
                     "duration": duration,
                     "aspect_ratio": project.aspect or "16:9",
-                    "character_id": project.character_id,
+                    "character_id": self._character_id(project),
                     "style_id": project.style_id,
                 }
                 _vreq, _vmodel, vcost = await self.jobs.prepare_request(video_payload)
@@ -240,7 +245,7 @@ class MontageService:
                     "prompt": scene.shot_prompt or scene.text,
                     "n": 1,
                     "aspect_ratio": project.aspect or "16:9",
-                    "character_id": project.character_id,
+                    "character_id": self._character_id(project),
                     "style_id": project.style_id,
                 }
             )
@@ -258,7 +263,7 @@ class MontageService:
                         "prompt": scene.shot_prompt or scene.text,
                         "duration": duration,
                         "aspect_ratio": project.aspect or "16:9",
-                        "character_id": project.character_id,
+                        "character_id": self._character_id(project),
                         "style_id": project.style_id,
                         "first_frame_asset_id": assets[0]["id"],
                     }
@@ -338,7 +343,7 @@ class MontageService:
                     "prompt": beat.prompt or beat.text,
                     "duration": duration,
                     "aspect_ratio": project.aspect or "16:9",
-                    "character_id": project.character_id if beat.subject else None,
+                    "character_id": self._character_id(project) if beat.subject else None,
                     "style_id": project.style_id,
                 }
                 _vreq, _vmodel, vcost = await self.jobs.prepare_request(video_payload)
@@ -391,7 +396,7 @@ class MontageService:
                         "prompt": beat.prompt or beat.text,
                         "duration": duration,
                         "aspect_ratio": project.aspect or "16:9",
-                        "character_id": project.character_id if beat.subject else None,
+                        "character_id": self._character_id(project) if beat.subject else None,
                         "style_id": project.style_id,
                         "first_frame_asset_id": assets[0]["id"],
                     }
@@ -419,7 +424,7 @@ class MontageService:
             "negative_prompt": NEGATIVE_STILL,
             "n": 1,
             "aspect_ratio": project.aspect or "16:9",
-            "character_id": project.character_id if beat.subject else None,
+            "character_id": self._character_id(project) if beat.subject else None,
             "style_id": project.style_id,
             "reference_asset_ids": refs,
         }

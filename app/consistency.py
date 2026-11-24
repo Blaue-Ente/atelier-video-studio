@@ -33,6 +33,15 @@ class ConsistencyStore:
     def has_character(self, entity_id: str) -> bool:
         return (self.paths.characters_dir / entity_id / "meta.yaml").is_file()
 
+    def unique_character_id(self, name: str) -> str:
+        """A slug that does not collide with an existing character (saving a taken id would overwrite it)."""
+        base = slugify(name)
+        candidate, number = base, 2
+        while self.has_character(candidate):
+            candidate = f"{base}-{number}"
+            number += 1
+        return candidate
+
     def get_style(self, entity_id: str) -> ConsistencyEntity:
         return self._get(self.paths.styles_dir, entity_id, "style")
 

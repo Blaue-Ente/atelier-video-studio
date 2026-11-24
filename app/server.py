@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.errors import AtelierError
 from app.folder import open_folder
-from app.assist.client import suggest
+from app.assist.client import require_assist, suggest
 from app.characters.generator import generate_portraits, generate_profile
 from app.image_capabilities import reference_note
 from app.images import sniff_image_mime
@@ -275,6 +275,7 @@ def create_app(
     async def assist_suggest(request: Request) -> dict[str, Any]:
         current = _rt(request)
         payload = await request.json()
+        require_assist(current.settings.current.ai_assist_enabled, current.settings.current.assist_model)
         text = await suggest(
             str(payload.get("field") or ""),
             str(payload.get("text") or ""),
@@ -401,13 +402,19 @@ def create_app(
     async def generate_character(request: Request) -> dict[str, Any]:
         current = _rt(request)
         payload = await request.json()
+        require_assist(current.settings.current.ai_assist_enabled, current.settings.current.assist_model)
         profile = await generate_profile(
             str(payload.get("prompt") or ""),
             model=current.settings.current.assist_model,
             llm=current.montage.llm,
         )
         entity = current.consistency.save_character(
-            {"name": profile.name, "description": profile.description, "profile": profile.model_dump()}
+            {
+                "id": current.consistency.unique_character_id(profile.name),
+                "name": profile.name,
+                "description": profile.description,
+                "profile": profile.model_dump(),
+            }
         )
         return {"character": entity.to_public_dict()}
 
