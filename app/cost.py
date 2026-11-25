@@ -156,13 +156,30 @@ def _normalize_resolution(value: str | None) -> str | None:
     return token
 
 
+# OpenRouter bills a generated image as output tokens: flat-priced models are listed at their price / 1670,
+# Gemini images are about 1290 tokens. 1670 never underestimates those.
+IMAGE_OUTPUT_TOKENS = 1670
+
+
 def estimate_image_cost(model: ImageModel, request: ImageGenerateRequest) -> CostEstimate:
     n = max(1, int(request.n or 1))
     extra = model.extra or {}
     pricing = extra.get("pricing")
     if isinstance(pricing, dict):
-        unit = _to_float(pricing.get("image") or pricing.get("output_image") or pricing.get("image_output"))
-        if unit is not None:
+        # OpenRouter prices most image models per output token ("image_output"); "image" there is the price
+        # of an *input* image and is often "0". A zero is no estimate: it would let paid images pass as free.
+        per_token = _to_float(pricing.get("image_output"))
+        if per_token:
+            unit = per_token * IMAGE_OUTPUT_TOKENS
+            return CostEstimate(
+                known=True,
+                amount_usd=round(unit * n, 6),
+                sku_used="pricing.image_output",
+                reason=f"About {IMAGE_OUTPUT_TOKENS} output tokens per image; the bill may differ a little.",
+                components=[{"sku": "pricing.image_output", "unit_usd": round(unit, 6), "count": n}],
+            )
+        unit = _to_float(pricing.get("output_image") or pricing.get("image"))
+        if unit:
             return CostEstimate(
                 known=True,
                 amount_usd=round(unit * n, 6),

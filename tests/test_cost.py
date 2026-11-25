@@ -1,3 +1,5 @@
+import pytest
+
 from app.cost import estimate_cost, estimate_image_cost
 from app.schemas import GenerateRequest, ImageGenerateRequest, ImageModel, VideoModel
 
@@ -64,6 +66,26 @@ def test_missing_duration_for_per_second_is_unknown():
 def test_empty_skus_unknown():
     est = estimate_cost(_model({}), _req())
     assert est.known is False
+
+
+def _or_image(pricing: dict) -> ImageModel:
+    return ImageModel(id="img", name="img", provider="openrouter", extra={"pricing": pricing})
+
+
+def test_token_priced_image_models_are_not_free():
+    """OpenRouter prices most image models per output token, with pricing.image = 0 (input images)."""
+    req = ImageGenerateRequest(provider="openrouter", model="img", prompt="x", n=2)
+    est = estimate_image_cost(_or_image({"prompt": "0", "image": "0", "image_output": "0.00000167664670658683"}), req)
+    assert est.known is True
+    assert est.amount_usd == pytest.approx(2 * 0.0028, rel=0.01)  # 1670 output tokens per image
+    gemini = estimate_image_cost(_or_image({"prompt": "0.0000015", "image_output": "0.00003"}), req)
+    assert gemini.amount_usd == pytest.approx(2 * 0.0501, rel=0.01)
+
+
+def test_zero_image_price_alone_is_not_an_estimate():
+    req = ImageGenerateRequest(provider="openrouter", model="img", prompt="x", n=1)
+    est = estimate_image_cost(_or_image({"prompt": "0", "image": "0"}), req)
+    assert not (est.known and est.amount_usd == 0)
 
 
 def test_image_pricing_times_n():
