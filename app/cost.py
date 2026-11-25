@@ -163,6 +163,9 @@ IMAGE_OUTPUT_TOKENS = 1670
 
 def estimate_image_cost(model: ImageModel, request: ImageGenerateRequest) -> CostEstimate:
     n = max(1, int(request.n or 1))
+    if model.provider == "openrouter" and model.id.endswith(":free"):
+        return CostEstimate(known=True, amount_usd=0.0, sku_used="free",
+                            reason="OpenRouter free variant (rate-limited).")
     extra = model.extra or {}
     pricing = extra.get("pricing")
     if isinstance(pricing, dict):
