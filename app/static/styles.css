@@ -291,6 +291,9 @@ select:disabled { opacity: 0.55; }
 .sr-episode textarea { margin: 0.6rem 0; }
 .sr-review { display: grid; grid-template-columns: auto 1fr auto; gap: 0.6rem; align-items: center; margin-top: 0.6rem; }
 .sr-settings { margin: 0.6rem 0; }
+.join-panel { margin: 0.8rem 0; }
+.join-order { margin: 0.3rem 0 0.6rem 1.2rem; padding: 0; font-size: 0.86rem; }
+.beat-media { max-width: 12rem; }
 .tiers-settings { display: grid; gap: 0.45rem; margin: 0.8rem 0; }
 .tiers-settings .label { font-weight: 600; }
 .tier-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); align-items: center; gap: 0.2rem 0.6rem; }

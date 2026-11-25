@@ -9,6 +9,8 @@
 - Per-series settings (model, language, aspect, producer notes) in the tab and via `series set`.
 - „Продължи“ / `series generate --resume` repeats the stopped request and skips finished parts; runs from the CLI and the server see each other.
 - Local Ollama calls get a context window sized to the prompt (8k–32k tokens) instead of Ollama's small default; a model that does not fit the graphics card is retried on the CPU.
+- **Join clips and photos** into one video (Gallery „+ Съедини“, `POST /api/join`, `python -m app join`): every piece is normalised to one size, frame rate and audio format; clips keep their whole frame and (optionally) their sound, photos get a slow Ken Burns move; cuts or crossfades; optional music under.
+- **Your own media as Montage shots**: a „кадър“ column in the beat table (`PUT /api/projects/{name}/beats/{beat}/media`), and `python -m app import FILE...` to bring photos, clips and music into the gallery.
 - **Style references** (step „0 Референции“, `series refs`): videos dropped in the series folder or links to videos/channels are turned into transcripts, pace and shot-length numbers and still frames, then into style notes every prompt follows (style only, never content). Optional tools: `yt-dlp`, `faster-whisper`.
 - Writer tiers **Базов / Добър / Фронтиър / Локален** (models set in Settings, `series tiers`); bible and outline can run one tier up.
 - „Обнови каталога“ loads the public OpenRouter model list and flags tier models that disappeared.

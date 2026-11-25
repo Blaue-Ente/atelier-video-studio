@@ -720,10 +720,72 @@ function renderGallery() {
       actions.append(actionButton("Last frame", () => useAsFrame(asset, "last")));
       actions.append(actionButton("Reference", () => useAsReference(asset)));
     }
+    if (asset.kind === "image" || asset.kind === "video") {
+      const place = state.joinPick.indexOf(asset.id);
+      actions.append(actionButton(place >= 0 ? `✓ ${place + 1}` : "+ Съедини", () => toggleJoin(asset)));
+    }
     actions.append(actionButton("Rename", () => renameAsset(asset)));
     actions.append(actionButton("Tag", () => tagAsset(asset)));
     actions.append(actionButton("Delete", () => deleteAsset(asset)));
     grid.appendChild(card);
+  }
+}
+
+/* ---------- join clips and photos into one video ---------- */
+
+state.joinPick = [];
+
+function toggleJoin(asset) {
+  const at = state.joinPick.indexOf(asset.id);
+  if (at >= 0) state.joinPick.splice(at, 1);
+  else state.joinPick.push(asset.id);
+  renderJoinPanel();
+  renderGallery();
+}
+
+function renderJoinPanel() {
+  const panel = $("join-panel");
+  panel.hidden = state.joinPick.length === 0;
+  const byId = Object.fromEntries((state.assets || []).map((a) => [a.id, a]));
+  $("join-count").textContent = `${state.joinPick.length} избрани`;
+  $("join-order").innerHTML = state.joinPick
+    .map((id) => `<li>${escapeHtml(byId[id]?.kind === "image" ? "🖼" : "🎞")} ${escapeHtml(byId[id]?.title || id)}</li>`)
+    .join("");
+  const music = $("join_music");
+  const chosen = music.value;
+  music.innerHTML = `<option value="">Без музика</option>` + (state.assets || [])
+    .filter((a) => a.kind === "audio")
+    .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.title || a.id)}</option>`)
+    .join("");
+  music.value = chosen;
+}
+
+async function runJoin() {
+  const btn = $("join_run");
+  btn.disabled = true;
+  $("join-status").textContent = "Съединявам… (може да отнеме няколко минути)";
+  try {
+    const res = await api("/api/join", {
+      method: "POST",
+      body: JSON.stringify({
+        items: state.joinPick.map((asset_id) => ({ asset_id })),
+        aspect: $("join_aspect").value,
+        fade: Number($("join_fade").value || 0),
+        image_seconds: Number($("join_image_seconds").value || 4),
+        keep_audio: $("join_keep_audio").checked,
+        music_asset_id: $("join_music").value || null,
+        title: $("join_title").value.trim(),
+      }),
+    });
+    $("join-status").textContent = `Готово: „${res.asset.title}“ е в галерията.`;
+    state.joinPick = [];
+    await loadGallery();
+    renderJoinPanel();
+    $("join-panel").hidden = false;
+  } catch (err) {
+    $("join-status").textContent = err.message;
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1223,8 +1285,11 @@ function collectBeats() {
     const prev = (state.montage.project?.scenes || [])
       .flatMap((s) => s.beats || [])
       .find((b) => b.id === row.dataset.id) || {};
+    const chosen = row.querySelector(".beat-media")?.value || null;
+    const media = chosen !== (prev.asset_id || null) ? { asset_id: chosen, reuse_of: chosen ? null : prev.reuse_of } : {};
     return {
       ...prev,
+      ...media,
       id: row.dataset.id,
       text: row.querySelector(".beat-text").value,
       key_visual: row.querySelector(".beat-visual").value,
@@ -1385,9 +1450,16 @@ function renderBeats(beats) {
   }
   const table = document.createElement("table");
   table.className = "beat-table";
-  table.innerHTML = `<thead><tr><th>id</th><th>t</th><th>line</th><th>key visual</th><th>shot</th><th>motion</th><th>overlay</th></tr></thead>`;
+  table.innerHTML = `<thead><tr><th>id</th><th>t</th><th>line</th><th>key visual</th><th>shot</th><th>motion</th><th>overlay</th><th>кадър</th></tr></thead>`;
   const body = document.createElement("tbody");
+  // Any gallery image or clip (generated or uploaded by you) can be a beat's shot.
+  const media = (state.assets || []).filter((a) => a.kind === "image" || a.kind === "video");
   for (const beat of beats) {
+    const mediaOptions = [`<option value="">${beat.reuse_of ? "повтаря " + escapeHtml(beat.reuse_of) : "генерирай / няма"}</option>`]
+      .concat(media.map((a) => `<option value="${escapeHtml(a.id)}"${a.id === beat.asset_id ? " selected" : ""}>${escapeHtml(a.kind === "video" ? "🎞" : "🖼")} ${escapeHtml((a.title || a.id).slice(0, 40))}</option>`));
+    if (beat.asset_id && !media.some((a) => a.id === beat.asset_id)) {
+      mediaOptions.push(`<option value="${escapeHtml(beat.asset_id)}" selected>${escapeHtml(beat.asset_id)}</option>`);
+    }
     const tr = document.createElement("tr");
     tr.className = "beat-row" + ((beat.flags || []).length ? " is-flag" : "");
     tr.dataset.id = beat.id;
@@ -1400,6 +1472,7 @@ function renderBeats(beats) {
       <td><input class="beat-shot" type="text" value="${escapeHtml(beat.shot_type || "")}" /></td>
       <td><input class="beat-motion" type="text" value="${escapeHtml(beat.motion || "")}" /></td>
       <td><input class="beat-overlay" type="text" value="${escapeHtml(overlay)}" /></td>
+      <td><select class="beat-media">${mediaOptions.join("")}</select></td>
     `;
     body.appendChild(tr);
   }
@@ -1825,6 +1898,12 @@ $("generate-form").addEventListener("submit", submitJob);
 $("image-form").addEventListener("submit", submitImage);
 $("settings-form").addEventListener("submit", saveSettings);
 $("refresh-catalog").addEventListener("click", refreshCatalog);
+$("join_run").addEventListener("click", runJoin);
+$("join_clear").addEventListener("click", () => {
+  state.joinPick = [];
+  renderJoinPanel();
+  renderGallery();
+});
 $("key-form").addEventListener("submit", saveKey);
 $("manual-model-form").addEventListener("submit", addManualModel);
 $("character-form").addEventListener("submit", saveCharacter);

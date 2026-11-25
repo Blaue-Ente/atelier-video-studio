@@ -366,6 +366,29 @@
             </label>
           </div>
         </div>
+        <div id="join-panel" class="panel join-panel" hidden>
+          <div class="queue-head">
+            <strong>Съедини в едно видео</strong>
+            <span class="meta" id="join-count"></span>
+          </div>
+          <p class="hint">Натисни „+ Съедини“ на клиповете и снимките в реда, в който да вървят. Снимките стоят на екрана с бавно приближаване.</p>
+          <ol id="join-order" class="join-order"></ol>
+          <div class="row">
+            <label><span>Формат</span>
+              <select id="join_aspect"><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option></select>
+            </label>
+            <label><span>Преливане (сек)</span><input id="join_fade" type="number" min="0" max="2" step="0.25" value="0.5" /></label>
+            <label><span>Снимка (сек)</span><input id="join_image_seconds" type="number" min="1" max="20" step="0.5" value="4" /></label>
+            <label><span>Музика</span><select id="join_music"></select></label>
+          </div>
+          <div class="inline">
+            <label class="check"><input id="join_keep_audio" type="checkbox" checked /><span>Запази звука на клиповете</span></label>
+            <input id="join_title" type="text" placeholder="Заглавие (по желание)" />
+            <button type="button" id="join_run" class="primary">Съедини</button>
+            <button type="button" id="join_clear" class="ghost">Изчисти</button>
+          </div>
+          <p class="hint" id="join-status"></p>
+        </div>
         <div id="gallery-empty" class="empty">Nothing in the gallery yet. Generate an image or video, or upload a still.</div>
         <div id="gallery-grid" class="gallery-grid"></div>
       </section>

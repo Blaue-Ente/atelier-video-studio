@@ -22,6 +22,7 @@ from app.tts.registry import TTSRegistry
 from app.worker import JobWorker
 from app.writers.engine import WritersRoom
 from app.writers.runner import SeriesRunner
+from app.joiner import ClipJoiner
 from app.model_catalog import ModelCatalog
 from app.writers.store import SeriesStore
 
@@ -46,6 +47,7 @@ class Runtime:
     writers: WritersRoom
     series_runner: SeriesRunner
     model_catalog: ModelCatalog
+    joiner: ClipJoiner
 
 
 def build_runtime(
@@ -119,4 +121,5 @@ def build_runtime(
         writers=writers,
         series_runner=series_runner,
         model_catalog=ModelCatalog(paths),
+        joiner=ClipJoiner(paths, gallery, ffmpeg),
     )

@@ -747,6 +747,45 @@ def create_app(
         project = _rt(request).montage.save_project(payload)
         return {"project": project.to_dict()}
 
+    @app.put("/api/projects/{name}/beats/{beat_id}/media")
+    async def set_beat_media(request: Request, name: str, beat_id: str) -> dict[str, Any]:
+        """Use a gallery image or clip (for example one the person uploaded) as this beat's shot."""
+        current = _rt(request)
+        payload = await request.json()
+        asset_id = payload.get("asset_id") or None
+        if asset_id:
+            asset = current.gallery.get(str(asset_id))
+            if asset.kind not in {"image", "video"}:
+                raise ValidationFailed("За кадър става само снимка или видео.")
+        store = current.montage.store
+        project = store.load(name)
+        beat = next((b for scene in project.scenes for b in scene.beats if b.id == beat_id), None)
+        if beat is None:
+            raise AtelierError("Няма такъв кадър.", code="not_found", status_code=404)
+        beat.asset_id = asset_id
+        beat.reuse_of = None
+        store.save(project)
+        return {"project": store.load(name).to_dict()}
+
+    @app.post("/api/join")
+    async def join_clips(request: Request) -> dict[str, Any]:
+        import asyncio
+
+        current = _rt(request)
+        payload = await request.json()
+        asset = await asyncio.to_thread(
+            current.joiner.join,
+            list(payload.get("items") or []),
+            aspect=str(payload.get("aspect") or "16:9"),
+            keep_audio=payload.get("keep_audio", True) is not False,
+            fade=float(payload.get("fade") or 0),
+            image_seconds=float(payload.get("image_seconds") or 4),
+            music_asset_id=payload.get("music_asset_id") or None,
+            music_volume=float(payload.get("music_volume") or 0.25),
+            title=str(payload.get("title") or ""),
+        )
+        return {"asset": asset.to_public_dict()}
+
     @app.delete("/api/projects/{name}")
     async def delete_project(request: Request, name: str) -> dict[str, Any]:
         _rt(request).montage.store.delete(name)

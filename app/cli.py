@@ -101,6 +101,25 @@ def main(argv: list[str] | None = None) -> int:
     gallery.add_argument("--json", action="store_true", dest="as_json")
     gallery.add_argument("--limit", type=int, default=50)
 
+    imp = sub.add_parser("import", help="Copy your own photos, clips or music into the gallery")
+    imp.add_argument("files", nargs="+")
+    imp.add_argument("--tag", action="append", default=[], dest="tags")
+    imp.add_argument("--json", action="store_true", dest="as_json")
+
+    join = sub.add_parser("join", help="Join clips and photos into one video (in the order given)")
+    join.add_argument("--asset", action="append", default=[], dest="pieces", type=lambda v: ("asset", v),
+                      help="Gallery asset id (repeatable)")
+    join.add_argument("--file", action="append", default=[], dest="pieces", type=lambda v: ("file", v),
+                      help="Local clip or photo (imported first; repeatable)")
+    join.add_argument("--aspect", default="16:9", choices=["16:9", "9:16", "1:1"])
+    join.add_argument("--fade", type=float, default=0.0, help="Crossfade seconds between pieces (0 = cut)")
+    join.add_argument("--no-audio", action="store_true", help="Drop the clips' own sound")
+    join.add_argument("--image-seconds", type=float, default=4.0, help="How long each photo stays on screen")
+    join.add_argument("--music", default=None, help="Gallery asset id or local file of music to mix under")
+    join.add_argument("--music-volume", type=float, default=0.25)
+    join.add_argument("--title", default="")
+    join.add_argument("--json", action="store_true", dest="as_json")
+
     narrate = sub.add_parser("narrate", help="Turn a script into narration WAV + SRT")
     narrate.add_argument("--text-file", required=True, help="Plain text or markdown script")
     narrate.add_argument("--engine", default="kokoro")
@@ -194,6 +213,61 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
+MEDIA_KINDS = {
+    **{s: "image" for s in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")},
+    **{s: "video" for s in (".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi")},
+    **{s: "audio" for s in (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")},
+}
+
+
+def _import_file(rt, path_text: str, tags: list[str]):
+    from app.errors import ValidationFailed
+
+    path = Path(path_text).expanduser()
+    kind = MEDIA_KINDS.get(path.suffix.lower())
+    if kind is None:
+        raise ValidationFailed(f"Непознат вид файл: {path.name}")
+    return rt.gallery.ingest_path(path, kind=kind, title=path.stem, tags=tags or ["upload"], source="upload")
+
+
+async def _media_cmd(rt, args: argparse.Namespace) -> int:
+    from app.errors import AtelierError
+
+    try:
+        if args.command == "import":
+            assets = [_import_file(rt, f, args.tags) for f in args.files]
+            if args.as_json:
+                print(json.dumps([a.to_public_dict() for a in assets], indent=2, ensure_ascii=False))
+            else:
+                for a in assets:
+                    print(f"{a.id}  {a.kind:5}  {a.title}")
+            return 0
+        if not args.pieces:
+            print("error: give at least one --asset or --file", file=sys.stderr)
+            return 1
+        items = []
+        for source, value in args.pieces:
+            asset_id = _import_file(rt, value, ["upload"]).id if source == "file" else value
+            items.append({"asset_id": asset_id})
+        music = args.music
+        if music and Path(music).expanduser().is_file():
+            music = _import_file(rt, music, ["music"]).id
+        asset = await asyncio.to_thread(
+            rt.joiner.join, items, aspect=args.aspect, keep_audio=not args.no_audio, fade=args.fade,
+            image_seconds=args.image_seconds, music_asset_id=music, music_volume=args.music_volume,
+            title=args.title,
+        )
+        if args.as_json:
+            print(json.dumps(asset.to_public_dict(), indent=2, ensure_ascii=False))
+        else:
+            print(f"asset     {asset.id}")
+            print(f"file      {asset.path}")
+        return 0
+    except AtelierError as exc:
+        print(f"error: {exc.message}", file=sys.stderr)
+        return 1
+
+
 async def _async_cmd(args: argparse.Namespace) -> int:
     rt = build_runtime()
     try:
@@ -204,6 +278,8 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                 job = await rt.worker.wait_for(job.id)
             _print_job(job, as_json=args.as_json)
             return 0 if job.status == "completed" or not args.wait else 1
+        if args.command in {"import", "join"}:
+            return await _media_cmd(rt, args)
         if args.command == "jobs":
             items = rt.db.list_jobs(status=args.status, limit=args.limit)
             if args.as_json:

@@ -273,6 +273,18 @@ python -m app series generate fox-tales --resume               # continue a run 
 
 A run that stops (error, closed server) keeps what it finished; „Продължи“ in the tab, or `--resume`, repeats the same request and skips the finished parts. A run started from the CLI shows as running in the tab too, and the other side refuses to start a second one on the same series.
 
+## Your own photos and clips
+
+- **Import:** upload in the Gallery, or `python -m app import clip1.mp4 photo.jpg song.mp3`.
+- **As a Montage shot:** pick any gallery image or clip in the beat table's „кадър“ column; the renderer uses it instead of generating one (clips are sped, looped or trimmed to the line; photos get the beat's motion).
+- **Join into one video:** in the Gallery press „+ Съедини“ on clips and photos in the order you want, then „Съедини“. Or from the CLI:
+
+```bash
+python -m app join --file intro.mp4 --file photo.jpg --asset <gallery-id> --aspect 9:16 --fade 0.5 --music song.mp3
+```
+
+Each piece is re-encoded to the same size (clips keep their whole frame on a black background), 30 fps and stereo 48 kHz; photos stay `--image-seconds` (default 4) with a slow zoom; `--no-audio` drops the clips' own sound. The result lands in the gallery.
+
 ## CLI (assistant bot)
 
 ```bash
