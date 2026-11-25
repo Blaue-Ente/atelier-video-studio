@@ -317,7 +317,29 @@ class WritersRoom:
                 if part
             )
             text = await self._ask(series, "scene", scene_user, SceneText, temperature=WRITE_TEMPERATURE)
-            written.append((scene.title, trim_words(clean_text(text.text), round(scene_words * 1.15))))
+            draft = clean_text(text.text)
+            limit = round(scene_words * 1.15)
+            if len(draft.split()) > limit * 1.3:
+                # Small models overshoot many times over; cutting the text would lose the scene's ending.
+                shorter = await self._ask(
+                    series,
+                    "scene",
+                    "\n".join(
+                        (
+                            header,
+                            f"Shorten this scene to about {scene_words} words. Keep its key moments, "
+                            "its last beat and its ending line; cut descriptions first.",
+                            f"Words: {scene_words}. Never write more than {limit} words.",
+                            "",
+                            "Scene:",
+                            draft,
+                        )
+                    ),
+                    SceneText,
+                    temperature=PLAN_TEMPERATURE,
+                )
+                draft = clean_text(shorter.text)
+            written.append((scene.title, trim_words(draft, limit)))
         markdown = scenes_markdown(episode.title or f"Episode {episode.number}", written)
         summary = await self._ask(
             series,

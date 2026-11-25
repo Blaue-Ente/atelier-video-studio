@@ -530,3 +530,27 @@ async def test_long_winded_model_still_fits_the_episode(room):
     await room.generate_episodes(slug)
     meta = room.store.read_episode(slug, 1)[1]
     assert meta["checks"]["length_ok"], meta["checks"]
+
+
+async def test_overlong_scene_is_shortened_by_the_model_keeping_its_ending(room):
+    """Trimming alone cut the punchline off a live qwen2.5:7b scene; the model is asked to shorten first."""
+    slug = await _ready(room, episode_count=1, episode_minutes=0.5)
+    original = room.fake.__call__
+    asks = []
+
+    async def long_then_short(*, system, user, model, images=None):
+        if system.startswith("[stage:scene]"):
+            words = int(_re.search(r"Words: (\d+)", user).group(1))
+            asks.append(user)
+            if "Shorten this scene" in user:
+                assert "Word five." in user  # the long draft is passed back
+                return _json.dumps({"text": " ".join(["short"] * (words - 3)) + " THE PUNCHLINE."})
+            return _json.dumps({"text": " ".join(["Word five."] * (words * 5 // 2))})
+        return await original(system=system, user=user, model=model, images=images)
+
+    room.llm.chat_fn = long_then_short
+    await room.generate_episodes(slug)
+    md, meta = room.store.read_episode(slug, 1)
+    assert len(asks) == 2
+    assert md.rstrip().endswith("THE PUNCHLINE.")
+    assert meta["checks"]["length_ok"]
