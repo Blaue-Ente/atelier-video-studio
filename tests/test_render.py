@@ -73,6 +73,22 @@ def test_final_render_uses_xfade_loudnorm_subs(montage_runtime, fake_ffmpeg):
     assert "sidechaincompress" not in blob
 
 
+def test_render_keeps_only_the_finished_video(montage_runtime, fake_ffmpeg):
+    """Per-shot clips and intermediate mixes are gigabytes for a few minutes of video."""
+    project = _project(montage_runtime, name="tidy")
+    still = montage_runtime.gallery.ingest_bytes(TINY_PNG, kind="image", mime="image/png", title="alley")
+    project.scenes[0].asset_ids = [still.id]
+    montage_runtime.montage.store.save(project)
+    montage_runtime.montage.narrate(project.name)
+    work = montage_runtime.paths.render_dir / project.name / "final"
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "my-notes.txt").write_text("keep me")  # not something the renderer made
+    result = montage_runtime.montage.render(project.name, preview=False)
+    left = sorted(p.name for p in work.iterdir())
+    assert left == ["final.mp4", "my-notes.txt"], left
+    assert Path(result["path"]).is_file()
+
+
 def test_music_ducking(montage_runtime):
     from app.wavutil import write_tone_wav
 

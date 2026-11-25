@@ -363,6 +363,12 @@ class Renderer:
             progress(90, "Grade / subs / watermark")
         dest = dest or work / ("preview.mp4" if preview else ("shorts.mp4" if shorts else "final.mp4"))
         self._finish(plan, mixed, dest)
+        # Per-shot clips and intermediate mixes can be gigabytes; only the finished video is kept.
+        made = [*clip_paths, work / "visual.mp4", work / "visual-padded.mp4", mixed,
+                work / "visual.concat.txt", work / "visual.silence.wav"]
+        for path in made:
+            if path != dest:
+                path.unlink(missing_ok=True)
         if progress:
             progress(100, "Render complete")
         return dest, plan
