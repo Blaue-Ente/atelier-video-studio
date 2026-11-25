@@ -627,10 +627,12 @@ class Renderer:
         filters = ["[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo[narr]"]
         map_audio = "[narr]"
         if music and music.is_file():
+            # The voice both drives the ducking and is mixed in; a labelled output feeds one filter only.
+            filters[0] = "[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[narr][narrkey]"
             args += ["-i", str(music)]
             filters.append("[2:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.35[mus]")
             filters.append(
-                "[mus][narr]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
+                "[mus][narrkey]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
             )
             filters.append("[ducked][narr]amix=inputs=2:duration=longest:dropout_transition=2[mix]")
             map_audio = "[mix]"
@@ -667,6 +669,8 @@ class Renderer:
         music = Path(plan.music) if plan.music else None
         map_voice = "[narr]"
         if music and music.is_file():
+            # The voice both drives the ducking and is mixed in; a labelled output feeds one filter only.
+            filters[0] = "[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[narr][narrkey]"
             args += ["-i", str(music)]
             mus_label = f"{next_index}:a"
             next_index += 1
@@ -678,7 +682,7 @@ class Renderer:
             mus_chain += "[mus]"
             filters.append(mus_chain)
             filters.append(
-                "[mus][narr]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
+                "[mus][narrkey]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
             )
             filters.append("[ducked][narr]amix=inputs=2:duration=longest:dropout_transition=2[mix]")
             map_voice = "[mix]"
