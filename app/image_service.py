@@ -69,7 +69,11 @@ class ImageService:
             input_images = collect_reference_images(character=character, style=ref_style, extra=extras)
         negative = _clean(payload.get("negative_prompt"))
         if negative and model.negative_prompt is False and payload.get("negative_prompt_optional"):
-            # A built-in default (Montage's), not the person's own words: the model just goes without it.
+            # A built-in default (Montage's), not the person's own words: the model goes without the field.
+            # Cloud models read plain language, so it goes into the prompt (cleaner stills in the
+            # Nov 2026 Seedream test); local flux tends to draw what a prompt names, so it gets nothing.
+            if provider_id != "comfyui":
+                prompt = f"{prompt.rstrip().rstrip('.')}. Avoid: {negative.rstrip('.')}."
             negative = None
         n = int(payload.get("n") or payload.get("count") or 1)
         width, height = parse_size(payload.get("size"))

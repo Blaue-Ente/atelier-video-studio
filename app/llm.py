@@ -6,7 +6,7 @@ import re
 from typing import Any, Callable, Awaitable
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.errors import MissingApiKey, ProviderError, ValidationFailed
 from app.secrets import SecretStore
@@ -52,6 +52,30 @@ class BeatLLM(BaseModel):
     music_cue: str | None = None
     reuse_of: str | None = None
     is_hook: bool = False
+
+    # Side fields are often loosely typed by the model (a sentence for sfx, a name for subject).
+    # Coerce them instead of rejecting the whole storyboard over a sound-effect note.
+    @field_validator("sfx", mode="before")
+    @classmethod
+    def _sfx_list(cls, value: Any) -> list:
+        return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+    @field_validator("subject", mode="before")
+    @classmethod
+    def _subject_list(cls, value: Any) -> list:
+        if isinstance(value, str):
+            return [value] if value.strip() else []
+        return [str(item) for item in value if item] if isinstance(value, list) else []
+
+    @field_validator("overlay", mode="before")
+    @classmethod
+    def _overlay_dict(cls, value: Any) -> dict | None:
+        return value if isinstance(value, dict) else None
+
+    @field_validator("location_id", "music_cue", "reuse_of", mode="before")
+    @classmethod
+    def _optional_text(cls, value: Any) -> str | None:
+        return str(value) if isinstance(value, (str, int)) and str(value).strip() else None
 
 
 class StoryboardLLM(BaseModel):

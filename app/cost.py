@@ -156,9 +156,16 @@ def _normalize_resolution(value: str | None) -> str | None:
     return token
 
 
-# OpenRouter bills a generated image as output tokens: flat-priced models are listed at their price / 1670,
-# Gemini images are about 1290 tokens. 1670 never underestimates those.
-IMAGE_OUTPUT_TOKENS = 1670
+# OpenRouter bills a generated image as output tokens. Measured in Nov 2026 on 16:9 / 9:16 stills,
+# Seedream 5.0 Flash and Flux-3 Klein billed ~4096 tokens per image (one per 16x16 patch of ~1 MP),
+# 2.3x the 1670 once assumed. Gemini images are about 1290 tokens; 1670 keeps a margin for those.
+IMAGE_OUTPUT_TOKENS = 4096
+GEMINI_IMAGE_OUTPUT_TOKENS = 1670
+
+
+def _image_output_tokens(model: ImageModel) -> int:
+    model_id = (model.id or "").lower()
+    return GEMINI_IMAGE_OUTPUT_TOKENS if model_id.startswith("google/") or "gemini" in model_id else IMAGE_OUTPUT_TOKENS
 
 
 def estimate_image_cost(model: ImageModel, request: ImageGenerateRequest) -> CostEstimate:
@@ -173,12 +180,13 @@ def estimate_image_cost(model: ImageModel, request: ImageGenerateRequest) -> Cos
         # of an *input* image and is often "0". A zero is no estimate: it would let paid images pass as free.
         per_token = _to_float(pricing.get("image_output"))
         if per_token:
-            unit = per_token * IMAGE_OUTPUT_TOKENS
+            tokens = _image_output_tokens(model)
+            unit = per_token * tokens
             return CostEstimate(
                 known=True,
                 amount_usd=round(unit * n, 6),
                 sku_used="pricing.image_output",
-                reason=f"About {IMAGE_OUTPUT_TOKENS} output tokens per image; the bill may differ a little.",
+                reason=f"About {tokens} output tokens per image; the bill may differ a little.",
                 components=[{"sku": "pricing.image_output", "unit_usd": round(unit, 6), "count": n}],
             )
         unit = _to_float(pricing.get("output_image") or pricing.get("image"))

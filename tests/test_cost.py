@@ -68,8 +68,8 @@ def test_empty_skus_unknown():
     assert est.known is False
 
 
-def _or_image(pricing: dict) -> ImageModel:
-    return ImageModel(id="img", name="img", provider="openrouter", extra={"pricing": pricing})
+def _or_image(pricing: dict, model_id: str = "img") -> ImageModel:
+    return ImageModel(id=model_id, name=model_id, provider="openrouter", extra={"pricing": pricing})
 
 
 def test_token_priced_image_models_are_not_free():
@@ -77,8 +77,21 @@ def test_token_priced_image_models_are_not_free():
     req = ImageGenerateRequest(provider="openrouter", model="img", prompt="x", n=2)
     est = estimate_image_cost(_or_image({"prompt": "0", "image": "0", "image_output": "0.00000167664670658683"}), req)
     assert est.known is True
-    assert est.amount_usd == pytest.approx(2 * 0.0028, rel=0.01)  # 1670 output tokens per image
-    gemini = estimate_image_cost(_or_image({"prompt": "0.0000015", "image_output": "0.00003"}), req)
+    assert est.amount_usd > 0
+
+
+def test_token_priced_estimates_match_measured_bills():
+    """Nov 2026, 16:9 and 9:16 stills: Seedream 5.0 Flash billed $0.477 for 29, Flux-3 Klein $0.126 for 16.
+    The old 1670-token guess estimated $0.21 and $0.05, so a spend cap would have let ~2.3x through."""
+    seedream = _or_image({"image_output": "0.0000043113772455"}, "bytedance-seed/seedream-5-0-flash")
+    flux = _or_image({"image_output": "0.0000019161676646"}, "black-forest-labs/flux-3-image-klein")
+    for model, n, billed in ((seedream, 29, 0.477), (flux, 16, 0.126)):
+        req = ImageGenerateRequest(provider="openrouter", model=model.id, prompt="x", n=n)
+        assert estimate_image_cost(model, req).amount_usd == pytest.approx(billed, rel=0.1)
+    # Gemini images stay at their documented ~1290 tokens (1670 keeps a margin).
+    req = ImageGenerateRequest(provider="openrouter", model="g", prompt="x", n=2)
+    gemini = estimate_image_cost(_or_image({"prompt": "0.0000015", "image_output": "0.00003"},
+                                           "google/gemini-3-flash-image"), req)
     assert gemini.amount_usd == pytest.approx(2 * 0.0501, rel=0.01)
 
 

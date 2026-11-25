@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -71,6 +72,23 @@ class MontageService:
             return character_id
         return character_id if self.images.consistency.has_character(character_id) else None
 
+    def _hero_for_beat(self, project: MontageProject, beat) -> str | None:
+        """The locked hero, only for beats that show them, so other people do not get the hero's face."""
+        hero = self._character_id(project)
+        if not hero or not beat.subject:
+            return None
+        names = {hero.lower()}
+        try:
+            full = (self.images.consistency.get_character(hero).name or "").lower()
+        except Exception:
+            full = ""
+        names |= {full, *full.split()} - {""}
+        if any(str(item).strip().lower() in names for item in beat.subject):
+            return hero
+        # Deterministic beats only know that *someone* is on screen; trust the line naming the hero.
+        words = set(re.findall(r"[\w'-]+", (beat.text or "").lower()))
+        return hero if words & names else None
+
     def capabilities(self) -> dict[str, Any]:
         return {
             "ffmpeg": self.ffmpeg.public_info(),
@@ -113,7 +131,7 @@ class MontageService:
         style_id = hero.profile.get("style_id")
         warnings = []
         if not hero.image_paths:
-            warnings.append("Героят няма портрети. Без тях всяка сцена ще го рисува малко различно.")
+            warnings.append("Ð“ÐµÑ€Ð¾ÑÑ‚ Ð½ÑÐ¼Ð° Ð¿Ð¾Ñ€Ñ‚Ñ€ÐµÑ‚Ð¸. Ð‘ÐµÐ· Ñ‚ÑÑ… Ð²ÑÑÐºÐ° ÑÑ†ÐµÐ½Ð° Ñ‰Ðµ Ð³Ð¾ Ñ€Ð¸ÑÑƒÐ²Ð° Ð¼Ð°Ð»ÐºÐ¾ Ñ€Ð°Ð·Ð»Ð¸Ñ‡Ð½Ð¾.")
         return {
             "confirm_required": True,
             "hero": {**hero.to_public_dict(), "style_id": style_id},
@@ -140,7 +158,7 @@ class MontageService:
         scenes = [SceneState.from_script(s) for s in split_script(script)]
         if not scenes:
             raise ValidationFailed(
-                "No scenes found. A # title is not a scene — use ## headings, Scene: labels, "
+                "No scenes found. A # title is not a scene â€” use ## headings, Scene: labels, "
                 "or paragraphs. The grey placeholder text is not the script; type or keep the sample."
             )
         hook = []
@@ -482,7 +500,7 @@ class MontageService:
             "n": 1,
             "aspect_ratio": project.aspect or "16:9",
             "project": project.name,
-            "character_id": self._character_id(project) if beat.subject else None,
+            "character_id": self._hero_for_beat(project, beat),
             "style_id": project.style_id,
             "reference_asset_ids": refs,
         }

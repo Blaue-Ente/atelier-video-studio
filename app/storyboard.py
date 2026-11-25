@@ -30,10 +30,11 @@ transition_in default cut; dip_black only for time jumps.
 Phone/screen/message text MUST be overlay {kind:phone_msg,text:...} and MUST NOT appear in prompt. Prompt never asks for letters, watermark, logo, or on-screen text.
 Hook beats (first 30s): 1.5–3s, punch_in or push_in.
 No two equal shot_type in a row. Character face in 30–50% of beats (subject list). About one new image per two beats (reuse_of).
-Style: stylized, not photoreal skin.
+prompt describes only what the camera sees (people by appearance, place, light, action). Never copy narration sentences or quoted dialogue into it, and never name an art style: the project style sets the look.
+subject lists only who is visible in the shot. Use character_id for the hero only when the hero is on screen; anyone else by name.
 """
 
-NEGATIVE_STILL = "text, letters, watermark, logo, extra fingers, photoreal skin"
+NEGATIVE_STILL = "text, letters, watermark, logo, extra fingers"
 
 
 def split_project_beats(project: MontageProject) -> list[Beat]:

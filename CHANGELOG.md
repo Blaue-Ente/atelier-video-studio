@@ -17,6 +17,11 @@
 - `x-ai/grok-4-fast` and `x-ai/grok-2-vision-1212` were removed from OpenRouter: the defaults are now `openai/gpt-6-luna`, and saved projects naming the old ids are redirected.
 - CLI `python -m app series …` for an AI agent, guide in `docs/writers-room-agent.md`.
 - The CLI now prints UTF-8 even when its output is piped on Windows.
+- Fix: the Montage storyboard was thrown away whenever the model wrote a side field loosely (e.g. `sfx` as a sentence), so stills were drawn from raw narration lines. Loose fields are now coerced and the storyboard kept.
+- Stills: no forced "stylized" look or "photoreal skin" negative (the project style sets the look), no quoted dialogue in fallback prompts, and the locked hero's face only in beats that show the hero.
+- Cloud image models without a negative-prompt field get Montage's default negatives as "Avoid: …" in the prompt.
+- One still refused by a provider (e.g. a content filter) is skipped and reported; the episode's other stills are kept.
+- Token-priced OpenRouter image estimates use ~4096 output tokens per image (measured), not 1670, which under-estimated by about 2.3x.
 
 ## 1.4.0
 
