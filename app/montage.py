@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from app.beats import flatten_beats
 from app.db import Database, dump_params, utcnow
-from app.errors import ValidationFailed
+from app.errors import ProviderError, ValidationFailed
 from app.ffmpeg_util import Ffmpeg, GRADE_PRESETS
 from app.gallery import Gallery
 from app.hook import apply_hook, propose_hooks
@@ -424,14 +424,21 @@ class MontageService:
         project = self.store.load(name)
         beats = flatten_beats(project.scenes)
         filled = []
+        failed = []
         spent = 0.0
         for beat in unique_image_beats(beats):
             if beat.asset_id:
                 continue
-            image = await self.images.generate(self._beat_image_payload(project, beat))
+            try:
+                image = await self.images.generate(self._beat_image_payload(project, beat))
+            except ProviderError as exc:
+                # One refused still (a content filter, a provider hiccup) must not cost the ones already made.
+                failed.append({"beat_id": beat.id, "error": getattr(exc, "message", None) or str(exc)})
+                continue
             assets = image.get("assets") or []
             if assets:
                 beat.asset_id = assets[0]["id"]
+                self.store.save(project)  # keep paid stills even if a later step stops the run
             spent += float(image.get("actual_cost") or 0)
             hero = animate or beat.motion == "i2v" or "hero" in (beat.flags or [])
             if hero and project.video_model and assets:
@@ -457,7 +464,8 @@ class MontageService:
             filled.append({"beat_id": beat.id, "asset_id": beat.asset_id})
         apply_reuse_assets(beats)
         self.store.save(project)
-        return {"project": project.to_dict(), "filled": filled, "spent_usd": spent, "estimate": preview["estimate"]}
+        return {"project": project.to_dict(), "filled": filled, "failed": failed, "spent_usd": spent,
+                "estimate": preview["estimate"]}
 
     def _beat_image_payload(self, project: MontageProject, beat) -> dict[str, Any]:
         refs = []
