@@ -99,6 +99,8 @@ class WritersRoom:
             schema=schema,
             temperature=temperature,
             retries=1,
+            # A scene answered as plain narration is still the scene; structured stages stay strict.
+            text_field="text" if stage == "scene" else None,
         )
         if parsed is None:
             raise ValidationFailed(

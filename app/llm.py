@@ -100,9 +100,13 @@ class JsonLLM:
         images: list[str] | None = None,
         temperature: float = 0.3,
         retries: int = 1,
+        text_field: str | None = None,
     ) -> tuple[BaseModel | None, str]:
+        """`text_field`: when the answer is plain prose instead of JSON, use the prose as that field.
+        Some models answer a "write the narration" request with the narration itself."""
         last = "empty"
         for _attempt in range(max(1, retries + 1)):
+            raw = ""
             try:
                 raw = await self._once(
                     model=model,
@@ -116,6 +120,12 @@ class JsonLLM:
                 return schema.model_validate(data), "ok"
             except (ValidationError, ValidationFailed, json.JSONDecodeError) as exc:
                 last = str(exc)
+                prose = (raw or "").strip()
+                if text_field and prose and not prose.startswith(("{", "[", "```")):
+                    try:
+                        return schema.model_validate({text_field: prose}), "plain text"
+                    except ValidationError:
+                        pass
                 continue
             except MissingApiKey:
                 raise

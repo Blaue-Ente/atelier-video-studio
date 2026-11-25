@@ -194,6 +194,39 @@ def test_cli_series_set_changes_model_language_and_clears_notes(mrt, monkeypatch
     assert "ollama:gemma4:12b" in capsys.readouterr().out
 
 
+async def test_scene_written_as_plain_prose_is_accepted(mrt):
+    """Some models answer a scene with the narration itself instead of {"text": ...}; the prose is the scene."""
+    fake = mrt.writers.fake
+
+    async def chat(*, system, user, model, images=None):
+        if system.startswith("[stage:scene]"):
+            words = int(__import__("re").search(r"Words: (\d+)", user).group(1))
+            return "At 3:01 a.m. the radio crackles.\n\n" + " ".join(["word"] * (words - 6))
+        return await fake(system=system, user=user, model=model, images=images)
+
+    mrt.montage.llm.chat_fn = chat
+    slug = _new_series(mrt.writers, episode_count=1)
+    await mrt.writers.run(slug, "all")
+    script = mrt.series.read_episode(slug, 1)[0]
+    assert "At 3:01 a.m. the radio crackles." in script and "{" not in script
+
+
+async def test_plain_text_is_not_accepted_where_structure_is_needed(mrt):
+    from app.errors import ValidationFailed
+
+    fake = mrt.writers.fake
+
+    async def chat(*, system, user, model, images=None):
+        if system.startswith("[stage:outline]"):
+            return "Episode one: the call. Episode two: the reef."
+        return await fake(system=system, user=user, model=model, images=images)
+
+    mrt.montage.llm.chat_fn = chat
+    slug = _new_series(mrt.writers, episode_count=2)
+    with pytest.raises(ValidationFailed):
+        await mrt.writers.run(slug, "all")
+
+
 # ---------- Important 5: local models get enough context ----------
 
 
