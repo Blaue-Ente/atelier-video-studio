@@ -185,6 +185,9 @@ def main(argv: list[str] | None = None) -> int:
     from app.writers.cli import add_series_parser
 
     add_series_parser(sub)
+    from app.musicvideo.cli import add_musicvideo_parser
+
+    add_musicvideo_parser(sub)
 
     args = parser.parse_args(argv)
     if not args.command:
@@ -468,6 +471,10 @@ async def _async_cmd(args: argparse.Namespace) -> int:
             from app.writers.cli import run_series_command
 
             return await run_series_command(rt, args)
+        if args.command == "musicvideo":
+            from app.musicvideo.cli import run_musicvideo_command
+
+            return await run_musicvideo_command(rt, args)
         if args.command == "gallery":
             items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
             if args.as_json:

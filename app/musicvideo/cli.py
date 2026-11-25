@@ -1,0 +1,104 @@
+"""`python -m app musicvideo ...`: a song folder in, a clip out (for MeloForge or an agent)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from app.errors import AtelierError
+
+
+def add_musicvideo_parser(sub: Any) -> None:
+    mv = sub.add_parser("musicvideo", help="Music video from a MeloForge song folder")
+    cmds = mv.add_subparsers(dest="mv_command", required=True)
+
+    create = cmds.add_parser("create", help="Analyse the song, plan shots and estimate (confirm to spend)")
+    create.add_argument("--song-dir", required=True)
+    create.add_argument("--mode", choices=["stills", "mixed", "video"], default="mixed")
+    create.add_argument("--aspect", choices=["16x9", "9x16"], default="16x9")
+    create.add_argument("--lyrics", action="store_true", dest="lyrics_on_screen", help="Show the lyrics on screen")
+    create.add_argument("--local", action="store_true", dest="local_only", help="Free: local writer and local stills")
+    create.add_argument("--budget", type=float, default=None, dest="budget_usd")
+    create.add_argument("--notes", default="", help="Producer notes for the writer")
+    create.add_argument("--writer-model", default=None)
+    create.add_argument("--image-model", default=None)
+    create.add_argument("--video-model", default=None)
+    create.add_argument("--hd", action="store_true", help="1080p instead of 720p")
+    create.add_argument("--name", default=None)
+    create.add_argument("--confirm", action="store_true", help="Spend and render now, wait until done")
+    create.add_argument("--json", action="store_true", dest="as_json")
+
+    confirm = cmds.add_parser("confirm", help="Confirm the estimate, generate and render (waits)")
+    confirm.add_argument("name")
+    confirm.add_argument("--json", action="store_true", dest="as_json")
+
+    status = cmds.add_parser("status", help="Show a clip project")
+    status.add_argument("name")
+    status.add_argument("--json", action="store_true", dest="as_json")
+
+    lst = cmds.add_parser("list", help="List clip projects")
+    lst.add_argument("--json", action="store_true", dest="as_json")
+
+
+def _print(data: dict[str, Any], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+    est = data.get("estimate") or {}
+    print(f"project   {data.get('project')}")
+    print(f"title     {data.get('title')}")
+    print(f"status    {data.get('status')}  {data.get('stage') or ''}  {data.get('pct') or 0}%")
+    opts = data.get("options") or {}
+    print(f"mode      {opts.get('mode_used') or opts.get('mode')}  aspect {opts.get('aspect')}  writer {opts.get('writer_model')}")
+    print(f"estimate  ${est.get('amount_usd')}  budget {est.get('budget_usd')}  fits {est.get('fits_budget')}")
+    for item in est.get("breakdown") or []:
+        print(f"  - {item.get('item')}: ${item.get('usd')} {item.get('count', '')} {item.get('model') or ''}")
+    if est.get("downgraded_to_stills"):
+        print(f"  stills instead of video (budget): {', '.join(est['downgraded_to_stills'])}")
+    shots = data.get("shots") or []
+    if shots:
+        moving = sum(1 for s in shots if s.get("motion") == "video")
+        print(f"shots     {len(shots)} ({moving} moving)")
+    print(f"spent     ${data.get('spent_usd')}")
+    if data.get("outputs", {}).get("video"):
+        print(f"video     {data['outputs']['video']}")
+    if data.get("sync_report"):
+        rep = data["sync_report"]
+        print(f"sync      cuts {rep['cuts']}, max cut offset {rep['max_cut_offset_ms']} ms, drift {rep['drift_ms']} ms, "
+              f"lyrics {rep['lyric_source']} ({rep['lines_heard']}/{rep['lines']} heard)")
+    for warning in data.get("warnings") or []:
+        print(f"warning   {warning}")
+    if data.get("error"):
+        print(f"error     {data['error']}")
+
+
+async def run_musicvideo_command(rt: Any, args: Any) -> int:
+    service = rt.musicvideo
+    try:
+        if args.mv_command == "create":
+            payload = {k: getattr(args, k) for k in ("song_dir", "mode", "aspect", "lyrics_on_screen", "local_only",
+                                                       "budget_usd", "notes", "writer_model", "image_model",
+                                                       "video_model", "hd", "name") if getattr(args, k) not in (None, "")}
+            data = await service.create(payload)
+            if args.confirm:
+                data = await service.confirm(data["project"], wait=True)
+            _print(data, args.as_json)
+            return 1 if data.get("status") == "failed" else 0
+        if args.mv_command == "confirm":
+            data = await service.confirm(args.name, wait=True)
+            _print(data, args.as_json)
+            return 1 if data.get("status") == "failed" else 0
+        if args.mv_command == "status":
+            _print(service.public(service.load(args.name)), args.as_json)
+            return 0
+        if args.mv_command == "list":
+            clips = service.list()
+            if args.as_json:
+                print(json.dumps(clips, ensure_ascii=False, indent=2))
+            for clip in clips:
+                print(f"{clip['project']}\t{clip['status']}\t{clip['title']}")
+            return 0
+    except AtelierError as exc:
+        print(f"error: {exc.message}")
+        return 2
+    return 2

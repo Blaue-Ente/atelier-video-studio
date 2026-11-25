@@ -13,7 +13,7 @@ DEFAULT_WRITER_TIERS = {
     "basic": "openai/gpt-6-luna",
     "good": "anthropic/claude-sonnet-5.5",
     "frontier": "anthropic/claude-opus-5.5",
-    "local": "ollama:gemma4:12b",
+    "local": "ollama:qwen2.5:7b",
 }
 
 

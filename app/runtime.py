@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -48,6 +49,7 @@ class Runtime:
     series_runner: SeriesRunner
     model_catalog: ModelCatalog
     joiner: ClipJoiner
+    musicvideo: Any = None
 
 
 def build_runtime(
@@ -102,7 +104,7 @@ def build_runtime(
     writers = WritersRoom(paths, series, llm, consistency, settings)
     writers.analyzer.ffmpeg = ffmpeg  # reference videos are probed with the same ffmpeg as Montage
     series_runner = SeriesRunner(series, writers)
-    return Runtime(
+    runtime = Runtime(
         paths=paths,
         secrets=secrets,
         settings=settings,
@@ -123,3 +125,7 @@ def build_runtime(
         model_catalog=ModelCatalog(paths),
         joiner=ClipJoiner(paths, gallery, ffmpeg),
     )
+    from app.musicvideo.service import MusicVideoService
+
+    runtime.musicvideo = MusicVideoService(runtime)
+    return runtime

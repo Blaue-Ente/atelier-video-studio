@@ -1,0 +1,380 @@
+"""Music-video mode: song package, analysis on a synthetic beat, shot plan on bars, budget, writer, render, service."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from app.errors import ValidationFailed
+from app.musicvideo.analysis import SR, SongAnalysis, align_lines, analyse
+from app.musicvideo.package import SongPackage, load_package, parse_sections, section_kind
+from app.musicvideo.render import frame_plan, render_clip, sync_report, write_lyrics_ass
+from app.musicvideo.script import full_prompt, write_script
+from app.musicvideo.shots import Shot, fit_budget, plan_shots
+
+LYRICS = """[Intro]
+
+[Verse 1]
+Градът заспива под дъжда
+светят прозорци в тъмнина
+
+[Chorus]
+Нощни светлини, водете ме до теб
+през улици и сенки
+
+[Outro]
+До твоята врата
+"""
+
+
+def click_track(bpm: float = 120.0, seconds: float = 40.0, first_downbeat: float = 0.5, beats_per_bar: int = 4,
+                loud_from: float = 0.0) -> np.ndarray:
+    """Kick on every beat, twice as loud on the bar line; louder overall after `loud_from`."""
+    t = np.arange(int(seconds * SR)) / SR
+    out = np.zeros_like(t, dtype=np.float32)
+    period = 60.0 / bpm
+    k = 0
+    beat = first_downbeat
+    burst = np.exp(-np.arange(int(0.08 * SR)) / (0.012 * SR)) * np.sin(2 * np.pi * 60 * np.arange(int(0.08 * SR)) / SR)
+    while beat < seconds - 0.1:
+        gain = 1.0 if k % beats_per_bar == 0 else 0.45
+        gain *= 1.0 if beat >= loud_from else 0.4
+        i = int(beat * SR)
+        out[i:i + burst.size] += (gain * burst[: out.size - i]).astype(np.float32)
+        k += 1
+        beat += period
+    out += (np.random.default_rng(1).standard_normal(out.size) * 0.002).astype(np.float32)
+    return out
+
+
+def package(tmp_path: Path, **kw) -> SongPackage:
+    audio = tmp_path / "master.wav"
+    audio.write_bytes(b"")
+    return SongPackage(folder=tmp_path, title="Нощни светлини", audio=audio, lyrics=kw.pop("lyrics", LYRICS),
+                       bpm=kw.pop("bpm", 120.0), genre="synthwave", prompt="synthwave pop, night drive", **kw)
+
+
+# ---------------------------------------------------------------- package
+
+def test_schema_package_loads_relative_files(tmp_path):
+    (tmp_path / "master.wav").write_bytes(b"RIFF")
+    (tmp_path / "vocals.wav").write_bytes(b"RIFF")
+    (tmp_path / "song.json").write_text(json.dumps({
+        "schema": "meloforge.song/1", "title": "Кръчма", "bpm": 96, "timesignature": "3", "duration": 150.2,
+        "lyrics": LYRICS, "language": "bg", "files": {"master": "master.wav", "vocals": "vocals.wav"},
+        "lyric_timing": [{"start": 1, "end": 2, "text": "ред"}, {"start": 1, "text": "без край"}],
+    }), encoding="utf-8")
+    pkg = load_package(tmp_path)
+    assert pkg.title == "Кръчма" and pkg.bpm == 96 and pkg.beats_per_bar == 3
+    assert pkg.vocals.name == "vocals.wav" and pkg.audio.name == "master.wav"
+    assert pkg.lyric_timing == [{"start": 1.0, "end": 2.0, "text": "ред"}]  # the line without an end is dropped
+
+
+def test_package_refuses_files_outside_its_folder(tmp_path):
+    (tmp_path / "song.json").write_text(json.dumps({"schema": "meloforge.song/1",
+                                                    "files": {"master": "../secret.wav"}}), encoding="utf-8")
+    with pytest.raises(ValidationFailed):
+        load_package(tmp_path)
+
+
+def test_legacy_meloforge_song_folder(tmp_path):
+    (tmp_path / "master.mp3").write_bytes(b"ID3")
+    (tmp_path / "lyrics.txt").write_text(LYRICS, encoding="utf-8")
+    (tmp_path / "song.json").write_text(json.dumps({"job_id": "abc", "payload": {"title": "Нощни"},
+                                                    "metadata": {"bpm": 104, "timesignature": "4", "genres": "N/A"}}),
+                                        encoding="utf-8")
+    pkg = load_package(tmp_path)
+    assert (pkg.title, pkg.bpm, pkg.genre, pkg.song_id) == ("Нощни", 104, "", "abc")
+    assert "[Chorus]" in pkg.lyrics
+
+
+def test_sections_and_kinds():
+    blocks = parse_sections(LYRICS)
+    assert [b["tag"] for b in blocks] == ["Intro", "Verse 1", "Chorus", "Outro"]
+    assert blocks[0]["lines"] == [] and len(blocks[1]["lines"]) == 2
+    assert [section_kind(t) for t in ("Pre-Chorus", "Chorus 2", "Bridge", "Outro", "Verse 2")] == [
+        "prechorus", "chorus", "bridge", "outro", "verse"]
+
+
+# ---------------------------------------------------------------- analysis
+
+def test_beat_grid_and_bars_follow_the_kick(tmp_path):
+    analysis = analyse(package(tmp_path, bpm=120.0), samples=click_track(first_downbeat=0.5))
+    assert analysis.bpm == pytest.approx(120.0, rel=0.01)
+    assert analysis.bar_seconds == pytest.approx(2.0, rel=0.01)
+    # Bar lines sit on the loud kicks (0.5 + 2k), not on the off-beats.
+    inner = [b for b in analysis.bars[1:8]]
+    assert all(min(abs(b - (0.5 + 2 * k)) for k in range(30)) < 0.04 for b in inner)
+
+
+def test_bpm_is_estimated_when_missing(tmp_path):
+    analysis = analyse(package(tmp_path, bpm=None), samples=click_track(bpm=100.0))
+    assert analysis.bpm == pytest.approx(100.0, rel=0.03)
+    assert any("estimated" in w for w in analysis.warnings)
+
+
+def test_sections_cover_the_song_in_order(tmp_path):
+    analysis = analyse(package(tmp_path), samples=click_track(loud_from=20.0))
+    kinds = [s.kind for s in analysis.sections]
+    assert kinds[0] == "intro" and "chorus" in kinds and kinds[-1] == "outro"
+    assert analysis.sections[0].start == 0 and analysis.sections[-1].end == pytest.approx(analysis.duration)
+    for a, b in zip(analysis.sections, analysis.sections[1:]):
+        assert a.end == pytest.approx(b.start)
+    lines = [l for s in analysis.sections for l in s.lines]
+    assert [l.text for l in lines][0] == "Градът заспива под дъжда" and len(lines) == 5
+    assert all(a.start <= b.start for a, b in zip(lines, lines[1:]))
+    assert analysis.lyric_source == "estimate"
+
+
+def test_whisper_only_runs_on_a_vocal_stem(tmp_path):
+    heard = []
+
+    def recogniser(path, language):
+        heard.append(path.name)
+        return [("Градът", 6.0, 6.4), ("заспива", 6.4, 7.0), ("под", 7.0, 7.2), ("дъжда", 7.2, 8.0),
+                ("светят", 9.0, 9.5), ("прозорци", 9.5, 10.0), ("в", 10.0, 10.1), ("тъмнина", 10.1, 11.0),
+                ("Вношни", 20.1, 20.6), ("светлини", 20.6, 21.2), ("водете", 21.2, 21.6), ("ме", 21.6, 21.7),
+                ("до", 21.7, 21.8), ("теб", 21.8, 22.3), ("през", 23.0, 23.3), ("улици", 23.3, 23.8),
+                ("и", 23.8, 23.9), ("сенки", 23.9, 24.6)]
+
+    mix_only = analyse(package(tmp_path), samples=click_track(), recogniser=recogniser)
+    assert heard == [] and mix_only.lyric_source == "estimate"  # the full mix is not trusted
+
+    vocals = tmp_path / "vocals.wav"
+    vocals.write_bytes(b"")
+    stem = analyse(package(tmp_path, vocals=vocals), samples=click_track(), recogniser=recogniser)
+    assert heard == ["vocals.wav"] and stem.lyric_source == "whisper-vocals"
+    lines = {l.text: l for s in stem.sections for l in s.lines}
+    assert lines["Градът заспива под дъжда"].start == pytest.approx(6.0)
+    chorus = lines["Нощни светлини, водете ме до теб"]
+    assert chorus.start == pytest.approx(20.1) and chorus.confidence > 0.9  # "Вношни" is a loose match
+
+
+def test_align_lines_ignores_misheard_words():
+    times = align_lines(["едно две три", "четири пет"],
+                        [("едно", 1, 1.5), ("дфе", 1.5, 2), ("три", 2, 2.5), ("мляко", 3, 3.4), ("пет", 4, 4.5)])
+    assert times[0][0] == 1 and times[0][1] == 2.5
+    assert times[1][0] == 4 and times[1][2] == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------- shots + budget
+
+@pytest.fixture
+def analysis(tmp_path) -> SongAnalysis:
+    return analyse(package(tmp_path), samples=click_track(seconds=60.0, loud_from=20.0))
+
+
+def test_shots_cover_the_song_and_cut_on_bars(analysis):
+    shots = plan_shots(analysis, "mixed")
+    assert shots[0].start == 0 and shots[-1].end == pytest.approx(analysis.duration)
+    for a, b in zip(shots, shots[1:]):
+        assert a.end == pytest.approx(b.start)
+        assert min(abs(b.start - bar) for bar in analysis.bars) < 1e-6  # every cut is a bar line
+    chorus = [s for s in shots if s.kind == "chorus"]
+    verse = [s for s in shots if s.kind == "verse"]
+    assert chorus and all(s.motion == "video" for s in chorus)
+    assert max(s.duration for s in chorus) <= max(s.duration for s in verse)  # choruses cut faster
+
+
+def test_modes(analysis):
+    assert all(s.motion == "still" for s in plan_shots(analysis, "stills"))
+    assert all(s.motion == "video" for s in plan_shots(analysis, "video"))
+    with pytest.raises(ValueError):
+        plan_shots(analysis, "slideshow")
+
+
+def test_budget_turns_the_least_important_clips_into_stills(analysis):
+    shots = plan_shots(analysis, "video")
+    total, downgraded = fit_budget(shots, still_cost=0.01, video_cost_per_second=0.015, fixed_cost=0.1, budget=0.5)
+    assert total <= 0.5 and downgraded
+    kept = [s for s in shots if s.motion == "video"]
+    dropped = [s for s in shots if s.id in downgraded]
+    assert min(s.energy + (1 if s.kind == "chorus" else 0) for s in kept) >= max(
+        s.energy + (1 if s.kind == "chorus" else 0) for s in dropped) - 0.51
+
+
+def test_frame_plan_never_drifts():
+    shots = [Shot(id=f"s{i}", section_id="x", kind="verse", start=i * 2.3077, end=(i + 1) * 2.3077,
+                  bar_start=i, bar_end=i + 1, energy=0.5) for i in range(80)]
+    frames = frame_plan(shots, 30)
+    assert sum(frames) == round(80 * 2.3077 * 30)
+
+
+# ---------------------------------------------------------------- writer
+
+class FakeLLM:
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    async def complete(self, *, model, system, user, schema, **kw):
+        self.calls.append(json.loads(user))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return schema.model_validate(self.reply), "ok"
+
+
+async def test_writer_fills_every_slot_and_keeps_the_cast(analysis, tmp_path):
+    shots = plan_shots(analysis, "mixed")
+    reply = {"concept": "Мъж върви в дъжда.", "look": "wet neon reflections, teal and amber",
+             "cast": [{"id": "ivan", "name": "Ivan", "look": "40s, grey coat, stubble"}],
+             "shots": [{"id": shots[0].id, "prompt": "a man under a streetlamp in rain", "subject": "ivan",
+                        "camera": "wide"},
+                       {"id": shots[1].id, "prompt": "rain on a window", "subject": ["nobody"]}]}
+    llm = FakeLLM(reply)
+    script = await write_script(llm, "anthropic/x", package(tmp_path), analysis, shots, notes="без пушене")
+    brief = llm.calls[0]
+    assert brief["producer_notes"] == "без пушене" and len(brief["slots"]) == len(shots)
+    assert any(line.endswith("Градът заспива под дъжда") for s in brief["sections"] for line in s["lyrics"])
+    assert script["source"] == "llm" and len(script["missing"]) == len(shots) - 2
+    assert shots[0].subject == ["ivan"] and shots[1].subject == []  # unknown cast ids are dropped
+    prompt = full_prompt(shots[0], script)
+    assert "grey coat" in prompt and "teal and amber" in prompt and "wide shot" in prompt
+    assert all(s.prompt for s in shots)  # missing slots get the fallback
+
+
+async def test_writer_failure_still_gives_a_clip(analysis, tmp_path):
+    shots = plan_shots(analysis, "stills")
+    script = await write_script(FakeLLM(RuntimeError("down")), "m", package(tmp_path), analysis, shots)
+    assert script["source"] == "fallback" and "RuntimeError" in script["status"]
+    assert all(s.prompt for s in shots)
+
+
+# ---------------------------------------------------------------- render (real ffmpeg)
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+
+@needs_ffmpeg
+def test_render_is_exactly_as_long_as_the_song(tmp_path, analysis):
+    from app.ffmpeg_util import Ffmpeg
+
+    ff = Ffmpeg()
+    audio = tmp_path / "song.wav"
+    subprocess.run([ff.binary, "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=9",
+                    str(audio)], check=True)
+    still = tmp_path / "still.png"
+    clip = tmp_path / "clip.mp4"
+    subprocess.run([ff.binary, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=1",
+                    "-frames:v", "1", str(still)], check=True)
+    subprocess.run([ff.binary, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=2",
+                    "-pix_fmt", "yuv420p", str(clip)], check=True)
+    short = SongAnalysis(duration=9.0, bpm=120, beats_per_bar=4, beats=[i * 0.5 for i in range(18)],
+                         bars=[0.0, 2.0, 4.0, 6.0, 8.0], bar_energy=[0.2, 0.5, 1, 0.8, 0.3], sections=analysis.sections[:0],
+                         lyric_source="estimate")
+    shots = [Shot(id="sh001", section_id="a", kind="intro", start=0, end=4, bar_start=0, bar_end=2, energy=0.3),
+             Shot(id="sh002", section_id="b", kind="chorus", start=4, end=6, bar_start=2, bar_end=3, energy=1, motion="video"),
+             Shot(id="sh003", section_id="c", kind="outro", start=6, end=9, bar_start=3, bar_end=5, energy=0.3)]
+    sources = {"sh001": (still, False), "sh002": (clip, True), "sh003": (still, False)}
+    result = render_clip(ff, shots=shots, sources=sources, audio=audio, analysis=short, work_dir=tmp_path / "w",
+                         dest=tmp_path / "out.mp4")
+    assert result["frames"] == 270
+    assert ff.probe_duration(Path(result["path"])) == pytest.approx(9.0, abs=0.1)
+    report = sync_report(shots, short)
+    assert report["drift_ms"] == 0 and report["max_cut_offset_ms"] < 40
+
+
+def test_lyrics_subtitles_have_every_line(tmp_path, analysis):
+    path = write_lyrics_ass(analysis, tmp_path / "l.ass", 1280, 720)
+    text = path.read_text(encoding="utf-8")
+    assert text.count("Dialogue:") == 5 and "Градът заспива под дъжда" in text
+
+
+# ---------------------------------------------------------------- service + API
+
+@pytest.fixture
+def song_dir(tmp_path):
+    folder = tmp_path / "song"
+    folder.mkdir()
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        pytest.skip("ffmpeg not installed")
+    import soundfile
+
+    soundfile.write(str(folder / "master.wav"), click_track(seconds=30.0, loud_from=12.0), SR)
+    (folder / "song.json").write_text(json.dumps({"schema": "meloforge.song/1", "title": "Тест", "bpm": 120,
+                                                  "timesignature": "4", "lyrics": LYRICS,
+                                                  "files": {"master": "master.wav"}}), encoding="utf-8")
+    return folder
+
+
+def _service(runtime, monkeypatch, reply=None):
+    service = runtime.musicvideo
+    monkeypatch.setattr(runtime.montage, "llm", FakeLLM(reply or {"concept": "c", "look": "l", "shots": []}))
+    rendered = {}
+
+    def fake_render(ffmpeg, **kw):
+        rendered.update(kw)
+        kw["dest"].parent.mkdir(parents=True, exist_ok=True)
+        kw["dest"].write_bytes(b"mp4")
+        return {"path": str(kw["dest"]), "frames": 900, "seconds": 30.0}
+
+    monkeypatch.setattr("app.musicvideo.service.render_clip", fake_render)
+    return service, rendered
+
+
+OPTS = {"image_provider": "fake-image", "image_model": "fake/image", "video_provider": "fake",
+        "video_model": "fake/demo", "writer_model": "fake/writer"}
+
+
+async def test_nothing_is_spent_before_confirm_then_clip_is_made(runtime, monkeypatch, song_dir, fake_image_provider,
+                                                                 fake_provider):
+    service, rendered = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "mixed", "budget_usd": 5, **OPTS})
+    assert created["status"] == "needs_confirm" and created["estimate"]["known"]
+    assert fake_image_provider.submitted == [] and fake_provider.submitted == []
+    done = await service.confirm(created["project"], wait=True)
+    assert done["status"] == "done", done["error"]
+    shots = done["shots"]
+    assert len(fake_image_provider.submitted) == len(shots)
+    moving = [s for s in shots if s["motion"] == "video"]
+    assert moving and len(fake_provider.submitted) == len(moving)
+    assert all(s["video_path"] for s in moving)
+    assert rendered["audio"].name == "master.wav"
+    assert {sid for sid, (_p, is_video) in rendered["sources"].items() if is_video} == {s["id"] for s in moving}
+    assert done["outputs"]["video"].endswith(".mp4") and done["sync_report"]["drift_ms"] == 0
+    assert done["spent_usd"] > 0
+
+
+async def test_budget_is_never_exceeded(runtime, monkeypatch, song_dir, fake_provider):
+    service, _ = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "video", "budget_usd": 1.2, **OPTS})
+    est = created["estimate"]
+    assert est["fits_budget"] and est["amount_usd"] <= 1.2 and est["downgraded_to_stills"]
+    done = await service.confirm(created["project"], wait=True)
+    assert done["spent_usd"] <= 1.2 + 1e-9
+
+
+async def test_too_small_budget_refuses_to_start(runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 0.01, **OPTS})
+    assert created["estimate"]["fits_budget"] is False
+    with pytest.raises(ValidationFailed):
+        await service.confirm(created["project"])
+
+
+async def test_local_only_forces_stills(runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "mixed", "local_only": True,
+                                    "image_provider": "fake-image", "image_model": "fake/image"})
+    assert created["options"]["mode_used"] == "stills"
+    assert all(s["motion"] == "still" for s in created["shots"])
+    assert any("Local only" in w for w in created["warnings"])
+
+
+def test_api_create_status_and_missing_video(client, runtime, monkeypatch, song_dir):
+    _service(runtime, monkeypatch)
+    res = client.post("/api/musicvideo", json={"song_dir": str(song_dir), "mode": "stills", **OPTS})
+    assert res.status_code == 200, res.text
+    name = res.json()["project"]
+    got = client.get(f"/api/musicvideo/{name}").json()
+    assert got["status"] == "needs_confirm" and got["sections"]
+    assert client.get(f"/api/musicvideo/{name}/video").status_code == 404
+    assert client.get("/api/musicvideo/nope-not-here").status_code == 404
+    assert any(c["project"] == name for c in client.get("/api/musicvideo").json()["clips"])
+    assert client.post("/api/musicvideo", json={"mode": "stills"}).status_code == 400
