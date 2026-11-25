@@ -227,6 +227,7 @@ def create_app(
             "default_image_model",
             "ai_assist_enabled",
             "assist_model",
+            "writer_model",
             "per_job_spend_cap_usd",
             "daily_spend_cap_usd",
             "poll_interval_seconds",
@@ -527,6 +528,98 @@ def create_app(
         if not path.is_file():
             raise HTTPException(status_code=404, detail="Reference image missing on disk")
         return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
+
+    # ---------- Writers room: series written from one idea ----------
+
+    @app.get("/api/writing-formats")
+    async def writing_formats(request: Request) -> dict[str, Any]:
+        from app.writers.formats import list_formats
+
+        return {"formats": [f.model_dump() for f in list_formats(_rt(request).paths)]}
+
+    @app.get("/api/series")
+    async def list_series(request: Request) -> dict[str, Any]:
+        return {"series": _rt(request).series.list()}
+
+    @app.post("/api/series")
+    async def create_series_api(request: Request) -> dict[str, Any]:
+        from app.writers.api import create_series
+
+        series = create_series(_rt(request), await request.json())
+        return {"series": series.model_dump()}
+
+    @app.get("/api/series/{slug}")
+    async def get_series(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import series_payload
+
+        return series_payload(_rt(request), slug)
+
+    @app.put("/api/series/{slug}")
+    async def put_series(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import series_payload, update_series
+
+        update_series(_rt(request), slug, await request.json())
+        return series_payload(_rt(request), slug)
+
+    @app.delete("/api/series/{slug}")
+    async def delete_series_api(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import delete_series
+
+        delete_series(_rt(request), slug)
+        return {"ok": True}
+
+    @app.post("/api/series/{slug}/generate")
+    async def generate_series(request: Request, slug: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        numbers = [int(n) for n in payload.get("episodes") or []]
+        progress = _rt(request).series_runner.start(
+            slug,
+            str(payload.get("stage") or "all"),
+            numbers or None,
+            regenerate=bool(payload.get("regenerate")),
+        )
+        return {"progress": progress}
+
+    @app.put("/api/series/{slug}/episodes/{number}")
+    async def put_series_episode(request: Request, slug: str, number: int) -> dict[str, Any]:
+        from app.writers.api import save_episode, series_payload
+
+        payload = await request.json()
+        save_episode(_rt(request), slug, number, str(payload.get("script") or ""))
+        return series_payload(_rt(request), slug)
+
+    @app.put("/api/series/{slug}/pilot")
+    async def put_series_pilot(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import save_pilot, series_payload
+
+        payload = await request.json()
+        save_pilot(_rt(request), slug, str(payload.get("script") or ""))
+        return series_payload(_rt(request), slug)
+
+    @app.post("/api/series/{slug}/pilot/review")
+    async def review_series_pilot(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import review_pilot
+
+        payload = await request.json()
+        series = review_pilot(_rt(request), slug, bool(payload.get("approved")), str(payload.get("notes") or ""))
+        return {"series": series.model_dump()}
+
+    @app.post("/api/series/{slug}/export")
+    async def export_series(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.export import export_episode, export_pilot
+
+        current = _rt(request)
+        payload = await request.json()
+        overwrite = bool(payload.get("overwrite"))
+        if str(payload.get("target") or "") == "pilot":
+            name = export_pilot(current.montage, current.series, slug, overwrite=overwrite)
+        else:
+            try:
+                number = int(payload.get("number"))
+            except (TypeError, ValueError) as exc:
+                raise ValidationFailed("Избери номер на епизод.") from exc
+            name = export_episode(current.montage, current.series, slug, number, overwrite=overwrite)
+        return {"project": name}
 
     @app.get("/api/tts")
     async def tts_engines(request: Request) -> dict[str, Any]:
