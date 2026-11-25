@@ -239,10 +239,19 @@ class JsonLLM:
         return str((data.get("message") or {}).get("content") or "")
 
     async def _ollama_post(self, payload: dict[str, Any]) -> httpx.Response:
+        # Local generation can take minutes per call; on the CPU alone, much longer.
+        on_cpu = (payload.get("options") or {}).get("num_gpu") == 0
+        seconds = OLLAMA_CPU_TIMEOUT if on_cpu else OLLAMA_TIMEOUT
         try:
-            # Local CPU/low-VRAM generation can take minutes per call.
-            async with httpx.AsyncClient(transport=self._transport, timeout=600.0) as client:
+            async with httpx.AsyncClient(transport=self._transport, timeout=seconds) as client:
                 return await client.post(f"{ollama_base_url()}/api/chat", json=payload)
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                f"The local model {payload.get('model')} did not answer within {round(seconds / 60)} minutes. "
+                "It is too slow on this computer: pick a smaller local model or a cloud tier.",
+                status_code=504,
+                kind="provider",
+            ) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(
                 "Ollama is not reachable. Start it (ollama serve) or set OLLAMA_HOST.",
@@ -251,6 +260,8 @@ class JsonLLM:
             ) from exc
 
 
+OLLAMA_TIMEOUT = 600.0
+OLLAMA_CPU_TIMEOUT = 1800.0
 _OUT_OF_MEMORY = re.compile(r"out[ -]of[ -]memory", re.I)
 # Ollama models that did not fit the graphics card in this process; they run with num_gpu=0.
 _OLLAMA_CPU_ONLY: set[str] = set()

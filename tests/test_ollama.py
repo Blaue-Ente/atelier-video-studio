@@ -100,6 +100,20 @@ async def test_ollama_out_of_gpu_memory_retries_on_cpu_and_remembers(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_ollama_timeout_says_the_model_is_slow_not_missing(monkeypatch):
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    llm = JsonLLM(_NoSecrets(), transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderError) as exc:
+        await llm.complete(model="ollama:big:12b", system="s", user="u", schema=StoryboardLLM, retries=0)
+    assert "not reachable" not in str(exc.value)
+    assert "big:12b" in str(exc.value) and "minutes" in str(exc.value)
+
+
+@pytest.mark.asyncio
 async def test_ollama_unreachable_is_a_clear_provider_error(monkeypatch):
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
 
