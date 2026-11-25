@@ -240,6 +240,31 @@ python -m pip install faster-whisper
 
 Or extras: `pip install -e ".[tts-kokoro]"`, `".[tts-piper]"`, `".[align]"`.
 
+## Writers room (Сценарий)
+
+The **Сценарий** tab writes a whole series from one idea, before any image or video is made:
+
+1. **Bible**: the world, the tone and every character (want, need, flaw, voice, what they never do). Heroes picked from the catalog keep their names and looks.
+2. **Season outline**: exactly the requested number of episodes. In **serial** mode the season follows a three-act arc (turns at about 25%, 50% and 75%) and every episode ends on a cliffhanger. In **episodic** mode every episode is standalone and the characters never change (for example funny situations with the same cast).
+3. **Pilot**: a 60-second spot to test the style. Send it to Montage, watch it, then approve it or send it back with notes. Notes become mandatory producer notes for everything written afterwards.
+4. **Episodes**: written scene by scene (so small local models can handle long episodes), with quick checks for length, greeting and ending.
+5. **To Montage**: each episode becomes a Montage project with its scenes split, the series style and the main hero locked.
+
+Writing formats (horror narration, true story, micro-series, sitcom shorts, explainer, history POV, sleep story) are YAML files in `config/writing_formats/`. Copy one to `data/writing_formats/` with the same `id` to change it, or add your own.
+
+The writer model is set in Settings (`writer_model`, default `x-ai/grok-4-fast`) or per series. A model named `ollama:<name>` writes fully locally; bigger local models write better prose.
+
+An agent can run the same flow from the CLI. See [docs/writers-room-agent.md](docs/writers-room-agent.md):
+
+```bash
+python -m app series formats
+python -m app series new --title "Fox Tales" --format sitcom-shorts --episodes 8 --minutes 2 --cast pip --json
+python -m app series generate fox-tales --stage pilot
+python -m app series pilot-review fox-tales --approve
+python -m app series generate fox-tales --stage episodes
+python -m app series export fox-tales --episode 1
+```
+
 ## CLI (assistant bot)
 
 ```bash
@@ -316,6 +341,8 @@ You can also add **manual model entries** per video provider from Settings (id, 
 | `data/styles/` | Consistency styles |
 | `data/cache/` | Cached OpenRouter catalogues |
 | `data/cache/tts/` | Narration WAV cache (engine/voice/hash) |
+| `data/series/` | One folder per series: `series.json`, `bible.json`, `outline.json`, `pilot.md`, `episodes/eNN.md` |
+| `data/writing_formats/` | Your own or changed writing formats (override `config/writing_formats/`) |
 | `data/projects/` | One folder per project: `project.json` + `hero/` (locked hero copy) |
 | `data/render/` | Working files for an episode (WAV, SRT, preview/final MP4, contact sheet) |
 | `data/sfx/` | Runtime copies of CC0 procedural SFX (phone buzz, knock, bed) |

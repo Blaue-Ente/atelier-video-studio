@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- New **Сценарий** tab (writers room): a whole series from one idea. It writes the bible, then the season outline, then a 60-second pilot for style approval, then the episodes scene by scene, and sends each to Montage as a ready project.
+- Two modes: **serial** (three-act season arc, cliffhangers) and **episodic** (standalone episodes, characters never change).
+- Seven writing formats as editable YAML (`config/writing_formats/`, overrides in `data/writing_formats/`).
+- Works with cloud models or fully local `ollama:` models; new setting `writer_model`.
+- CLI `python -m app series …` for an AI agent, guide in `docs/writers-room-agent.md`.
+- The CLI now prints UTF-8 even when its output is piped on Windows.
+
 ## 1.4.0
 
 - fal.ai is a first-class video provider next to OpenRouter. Atelier submits to `https://queue.fal.run/<model>` with `Authorization: Key $FAL_KEY`, polls status, fetches the result, and stores the MP4 in the gallery.
