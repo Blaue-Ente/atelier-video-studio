@@ -470,6 +470,7 @@ class MontageService:
             "model": project.image_model,
             "prompt": beat.prompt or beat.text,
             "negative_prompt": NEGATIVE_STILL,
+            "negative_prompt_optional": True,  # local flux models take none; skip it instead of failing
             "n": 1,
             "aspect_ratio": project.aspect or "16:9",
             "project": project.name,
