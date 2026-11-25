@@ -16,6 +16,7 @@
       </div>
       <nav class="tabs" role="tablist">
         <button class="tab is-active" data-tab="projects">Проекти</button>
+        <button class="tab" data-tab="series">Сценарий</button>
         <button class="tab" data-tab="consistency">Герои и стилове</button>
         <button class="tab" data-tab="montage">Монтаж</button>
         <span class="tab-sep" aria-hidden="true"></span>
@@ -71,6 +72,91 @@
           <div id="hero-choices" class="hero-grid"></div>
           <div id="hero-confirm" class="hero-confirm" hidden></div>
         </div>
+      </section>
+
+      <section id="view-series" class="view">
+        <ol class="steps" aria-label="Как се пише серия">
+          <li><strong>1. Идея</strong><span>Заглавие, идея, стил на писане, брой и дължина на епизодите, герои.</span></li>
+          <li><strong>2. Библия и план</strong><span>Светът, героите и разпределението на историята по епизоди.</span></li>
+          <li><strong>3. Пилот</strong><span>Едноминутен спот за проба на стила. Одобряваш или връщаш с бележки.</span></li>
+          <li><strong>4. Епизоди → Монтаж</strong><span>Всеки епизод се пише сцена по сцена и става проект в Монтаж.</span></li>
+        </ol>
+        <div class="layout">
+          <div class="panel">
+            <div class="queue-head">
+              <h2>Серии</h2>
+              <button type="button" id="sr_refresh" class="ghost">Обнови</button>
+            </div>
+            <div id="series-empty" class="empty" hidden>Още няма серии. Създай първата вдясно.</div>
+            <div id="series-list" class="series-list"></div>
+          </div>
+          <form id="series-form" class="panel side">
+            <h2>Нова серия</h2>
+            <label>
+              <span>Заглавие</span>
+              <input id="sr_title" type="text" required placeholder="After the Shutdown" />
+            </label>
+            <label>
+              <span>Идея</span>
+              <textarea id="sr_idea" rows="4" placeholder="Токът спира завинаги. Една млада жена в празен жилищен блок разбира, че не е сама…"></textarea>
+            </label>
+            <label>
+              <span>Стил на писане</span>
+              <select id="sr_format"></select>
+              <small class="hint" id="sr_format_desc"></small>
+            </label>
+            <label>
+              <span>Режим</span>
+              <select id="sr_mode">
+                <option value="serial">Сериал (една история през сезона)</option>
+                <option value="episodic">Отделни случки (същите герои, без обща линия)</option>
+              </select>
+            </label>
+            <div class="row">
+              <label>
+                <span>Епизоди</span>
+                <input id="sr_episodes" type="number" min="1" max="30" value="6" />
+              </label>
+              <label>
+                <span>Минути</span>
+                <input id="sr_minutes" type="number" min="0.5" max="60" step="0.5" value="5" />
+              </label>
+              <label>
+                <span>Формат</span>
+                <select id="sr_aspect">
+                  <option value="16:9">16:9</option>
+                  <option value="9:16">9:16</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              <span>Герои от каталога</span>
+              <div id="sr_cast" class="sr-cast"></div>
+            </label>
+            <label>
+              <span>Други герои <em>(по желание)</em></span>
+              <textarea id="sr_extra_cast" rows="2" placeholder="Мо — бавна, мъдра къртица, най-добрата приятелка на Пип"></textarea>
+            </label>
+            <label>
+              <span>Визуален стил</span>
+              <select id="sr_style"></select>
+            </label>
+            <div class="row">
+              <label class="grow">
+                <span>Модел <em>(празно = от Настройки)</em></span>
+                <input id="sr_model" type="text" placeholder="x-ai/grok-4-fast" />
+              </label>
+              <label>
+                <span>Език</span>
+                <input id="sr_language" type="text" value="English" />
+              </label>
+            </div>
+            <p class="hint">„ollama:&lt;модел&gt;“ пише изцяло локално. Гласът Kokoro говори английски.</p>
+            <button type="submit">Създай серия</button>
+            <p class="error" id="sr-error" hidden></p>
+          </form>
+        </div>
+        <div id="series-detail" class="panel series-detail" hidden></div>
       </section>
 
       <section id="view-generate" class="view">
@@ -547,6 +633,11 @@ The radio clicks. A job uptown, cash only.</textarea>
               <input id="assist_model" type="text" placeholder="ollama:qwen2.5:7b" />
               <small class="hint">„ollama:…“ работи локално и безплатно. Име във вида vendor/model използва облака (OpenRouter) и изпраща текста ти там.</small>
             </label>
+            <label>
+              <span>Модел за сценарии</span>
+              <input id="writer_model" type="text" placeholder="x-ai/grok-4-fast" />
+              <small class="hint">За нови серии в „Сценарий“. „ollama:&lt;модел&gt;“ пише локално; по-голям локален модел пише по-добре.</small>
+            </label>
             <div class="row">
               <label>
                 <span>Poll start (seconds)</span>
@@ -631,5 +722,6 @@ The radio clicks. A job uptown, cash only.</textarea>
     </div>
 
     <script src="/static/app.js"></script>
+    <script src="/static/series.js"></script>
   </body>
 </html>

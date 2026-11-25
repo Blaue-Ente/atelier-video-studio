@@ -446,3 +446,16 @@ def test_export_missing_episode_fails(mrt):
     slug = _new_series(mrt.writers)
     with pytest.raises(ValidationFailed):
         export_episode(mrt.montage, mrt.series, slug, 1)
+
+
+async def test_short_episode_gets_few_scenes_and_keeps_its_length(room):
+    """A 30 s episode (78 words) must not be split into 7 scenes of 30+ words (found with qwen2.5:7b)."""
+    slug = await _ready(room, episode_count=1, episode_minutes=0.5)
+    room.fake.plan_scenes = 7
+    room.fake.calls.clear()
+    await room.generate_episodes(slug)
+    asked = [int(_re.search(r"Words: (\d+)", u).group(1)) for s, u in room.fake.calls if s == "scene"]
+    assert len(asked) <= 2
+    assert abs(sum(asked) - 78) <= 0.2 * 78
+    last_scene_user = [u for s, u in room.fake.calls if s == "scene"][-1]
+    assert "Scene 7" in last_scene_user  # the planned ending scene is kept

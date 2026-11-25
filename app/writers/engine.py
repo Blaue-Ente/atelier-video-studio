@@ -245,11 +245,34 @@ class WritersRoom:
         scaled[-1] = max(30, scaled[-1] + target - sum(scaled))
         return scaled
 
+    @staticmethod
+    def _max_scenes(target: int) -> int:
+        """About 40+ words per scene, 1-8 scenes: a 30 s episode is one scene, not seven."""
+        return max(1, min(8, target // 40))
+
+    @staticmethod
+    def _fit_plan(scenes: list, limit: int) -> list:
+        """Keep the opening scenes and the planned last scene (it carries the ending)."""
+        from app.writers.models import ScenePlanItem
+
+        if len(scenes) <= limit:
+            return scenes
+        if limit == 1:
+            return [
+                ScenePlanItem(
+                    title=scenes[0].title,
+                    goal="; ".join(f"{s.title}: {s.goal}" for s in scenes),
+                    words=sum(s.words for s in scenes),
+                )
+            ]
+        return scenes[: limit - 1] + [scenes[-1]]
+
     async def _write_episode(self, series, bible, outline, episode, progress, index, total) -> None:
         from app.writers.checks import check_episode
         from app.writers.models import EpisodeSummary, ScenePlan, SceneText
 
         target = target_words(series.episode_minutes)
+        most = self._max_scenes(target)
         bible_text = self._bible_text(bible)
         entry = _compact(episode.model_dump())
         header = f"Episode {episode.number}: {episode.title}"
@@ -262,11 +285,12 @@ class WritersRoom:
                 f"Bible: {bible_text}",
                 f"This episode in the outline: {entry}",
                 self._previously(series, episode.number),
-                f"Target words for the whole episode: {target}. Plan 2-8 scenes.",
+                f"Target words for the whole episode: {target}. Plan between {min(2, most)} and {most} scenes.",
             )
             if part
         )
         plan = await self._ask(series, "scene_plan", plan_user, ScenePlan, temperature=PLAN_TEMPERATURE)
+        plan.scenes = self._fit_plan(plan.scenes, most)
         words = self._scale_words([scene.words for scene in plan.scenes], target)
         plan_list = "\n".join(f"{i + 1}. {s.title} - {s.goal}" for i, s in enumerate(plan.scenes))
         written: list[tuple[str, str]] = []

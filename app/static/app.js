@@ -44,6 +44,7 @@ function showTab(name) {
   if (name === "consistency") loadConsistency();
   if (name === "montage") loadMontage();
   if (name === "projects") loadProjects();
+  if (name === "series" && typeof loadSeries === "function") loadSeries();
 }
 
 /* ---------- Projects: one folder per project, hero chosen and confirmed per project ---------- */
@@ -1057,6 +1058,7 @@ async function loadSettings() {
   const s = data.settings;
   $("ai_assist_enabled").checked = !!s.ai_assist_enabled;
   $("assist_model").value = s.assist_model || "";
+  $("writer_model").value = s.writer_model || "";
   applyAssistVisibility();
   $("output_dir").value = s.output_dir || "";
   $("per_job_spend_cap_usd").value = s.per_job_spend_cap_usd ?? "";
@@ -1113,6 +1115,7 @@ async function saveSettings(ev) {
       block_unknown_cost_when_capped: $("block_unknown_cost_when_capped").checked,
       ai_assist_enabled: $("ai_assist_enabled").checked,
       assist_model: $("assist_model").value.trim() || "ollama:qwen2.5:7b",
+      writer_model: $("writer_model").value.trim() || "x-ai/grok-4-fast",
     }),
   });
   $("settings-ok").hidden = false;

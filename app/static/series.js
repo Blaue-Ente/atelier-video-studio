@@ -1,0 +1,553 @@
+/* ---------- Сценарий: whole series written from one idea (bible → outline → pilot → episodes → Montage) ---------- */
+/* Uses api(), $(), escapeHtml(), openProject() from app.js. */
+
+const sr = {
+  formats: [],
+  characters: [],
+  styles: [],
+  list: [],
+  current: null, // slug
+  data: null, // GET /api/series/{slug}
+  step: "bible",
+  poll: null,
+  editing: {}, // which blocks are in edit mode
+};
+
+const SR_STEPS = [
+  ["bible", "1 Библия"],
+  ["outline", "2 План"],
+  ["pilot", "3 Пилот"],
+  ["episodes", "4 Епизоди"],
+  ["montage", "5 Към монтаж"],
+];
+
+const SR_MODES = { serial: "сериал", episodic: "отделни случки" };
+const SR_PILOT = { none: "няма", pending: "чака одобрение", approved: "одобрен", rejected: "върнат с бележки" };
+const SR_CHECKS = {
+  length_ok: "дължината е извън ±20% от целта",
+  no_greeting: "има поздрав в началото",
+  no_empty_scene: "има празна сцена",
+  has_ending: "липсва кука в края",
+};
+
+const srEsc = (value) => escapeHtml(value == null ? "" : String(value));
+
+async function loadSeries() {
+  try {
+    const [formats, list, chars, styles] = await Promise.all([
+      api("/api/writing-formats"),
+      api("/api/series"),
+      api("/api/characters"),
+      api("/api/styles"),
+    ]);
+    sr.formats = formats.formats || [];
+    sr.list = list.series || [];
+    sr.characters = chars.characters || [];
+    sr.styles = styles.styles || [];
+  } catch (err) {
+    $("sr-error").textContent = err.message;
+    $("sr-error").hidden = false;
+    return;
+  }
+  fillSeriesForm();
+  renderSeriesList();
+  if (sr.current) await openSeries(sr.current, { keepStep: true });
+}
+
+function fillSeriesForm() {
+  const select = $("sr_format");
+  const chosen = select.value;
+  select.innerHTML = sr.formats
+    .map((f) => `<option value="${srEsc(f.id)}">${srEsc(f.name)}</option>`)
+    .join("");
+  if (chosen && sr.formats.some((f) => f.id === chosen)) select.value = chosen;
+  else if (sr.formats.length) applyFormatDefaults();
+  describeFormat();
+  const style = $("sr_style");
+  const chosenStyle = style.value;
+  style.innerHTML =
+    `<option value="">Без фиксиран стил</option>` +
+    sr.styles.map((s) => `<option value="${srEsc(s.id)}">${srEsc(s.name)}</option>`).join("");
+  style.value = chosenStyle;
+  const cast = $("sr_cast");
+  const ticked = new Set([...cast.querySelectorAll("input:checked")].map((i) => i.value));
+  cast.innerHTML = sr.characters.length
+    ? sr.characters
+        .map(
+          (c) => `<label class="check sr-cast-item"><input type="checkbox" value="${srEsc(c.id)}" ${
+            ticked.has(c.id) ? "checked" : ""
+          } /><span>${srEsc(c.name)}</span></label>`
+        )
+        .join("")
+    : `<p class="hint">Няма герои в каталога. Опиши героите в полето по-долу или ги създай в „Герои и стилове“.</p>`;
+  const model = $("sr_model");
+  const defaultModel = state.settings?.settings?.writer_model;
+  if (defaultModel) model.placeholder = defaultModel;
+}
+
+function currentFormat() {
+  return sr.formats.find((f) => f.id === $("sr_format").value);
+}
+
+function describeFormat() {
+  const f = currentFormat();
+  $("sr_format_desc").textContent = f
+    ? `${f.description} Обикновено ${f.minutes.min}–${f.minutes.max} мин, ${SR_MODES[f.default_mode]}.`
+    : "";
+}
+
+function applyFormatDefaults() {
+  const f = currentFormat();
+  if (!f) return;
+  $("sr_mode").value = f.default_mode;
+  $("sr_minutes").value = f.minutes.default;
+}
+
+function renderSeriesList() {
+  const box = $("series-list");
+  $("series-empty").hidden = sr.list.length > 0;
+  box.innerHTML = sr.list
+    .map((s) => {
+      const state = s.progress?.state || "idle";
+      const badge = state === "running" ? "пише се…" : state === "error" ? "грешка" : state === "interrupted" ? "прекъснато" : "";
+      return `<button type="button" class="series-item ${s.slug === sr.current ? "is-active" : ""}" data-slug="${srEsc(s.slug)}">
+        <strong>${srEsc(s.title)}</strong>
+        <span class="meta">${srEsc(SR_MODES[s.mode] || s.mode)} · ${s.episode_count} × ${s.episode_minutes} мин${badge ? " · " + badge : ""}</span>
+      </button>`;
+    })
+    .join("");
+  box.querySelectorAll(".series-item").forEach((btn) =>
+    btn.addEventListener("click", () => openSeries(btn.dataset.slug))
+  );
+}
+
+async function createSeries(ev) {
+  ev.preventDefault();
+  $("sr-error").hidden = true;
+  const payload = {
+    title: $("sr_title").value.trim(),
+    idea: $("sr_idea").value.trim(),
+    format_id: $("sr_format").value,
+    mode: $("sr_mode").value,
+    episode_count: Number($("sr_episodes").value || 6),
+    episode_minutes: Number($("sr_minutes").value || 5),
+    language: $("sr_language").value.trim() || "English",
+    cast: [...$("sr_cast").querySelectorAll("input:checked")].map((i) => i.value),
+    extra_cast: $("sr_extra_cast").value.trim(),
+    style_id: $("sr_style").value || null,
+    aspect: $("sr_aspect").value,
+    writer_model: $("sr_model").value.trim(),
+  };
+  try {
+    const res = await api("/api/series", { method: "POST", body: JSON.stringify(payload) });
+    sr.current = res.series.slug;
+    sr.step = "bible";
+    $("series-form").reset();
+    await loadSeries();
+  } catch (err) {
+    $("sr-error").textContent = err.message;
+    $("sr-error").hidden = false;
+  }
+}
+
+async function openSeries(slug, { keepStep = false } = {}) {
+  if (slug !== sr.current) sr.editing = {};
+  sr.current = slug;
+  if (!keepStep) sr.step = "bible";
+  try {
+    sr.data = await api(`/api/series/${encodeURIComponent(slug)}`);
+  } catch (err) {
+    if (err.status === 404) {
+      sr.current = null;
+      sr.data = null;
+      $("series-detail").hidden = true;
+      return;
+    }
+    throw err;
+  }
+  renderSeriesList();
+  renderSeriesDetail();
+  schedulePoll();
+}
+
+function schedulePoll() {
+  const running = sr.data?.series?.progress?.state === "running";
+  if (running && !sr.poll) {
+    sr.poll = setInterval(async () => {
+      if (!sr.current) return;
+      try {
+        sr.data = await api(`/api/series/${encodeURIComponent(sr.current)}`);
+      } catch {
+        return;
+      }
+      if (sr.data.series.progress.state !== "running") {
+        clearInterval(sr.poll);
+        sr.poll = null;
+        const list = await api("/api/series");
+        sr.list = list.series || [];
+        renderSeriesList();
+      }
+      renderSeriesDetail();
+    }, 2000);
+  }
+  if (!running && sr.poll) {
+    clearInterval(sr.poll);
+    sr.poll = null;
+  }
+}
+
+function isRunning() {
+  return sr.data?.series?.progress?.state === "running";
+}
+
+async function generate(stage, extra = {}) {
+  try {
+    await api(`/api/series/${encodeURIComponent(sr.current)}/generate`, {
+      method: "POST",
+      body: JSON.stringify({ stage, ...extra }),
+    });
+  } catch (err) {
+    alert(err.message);
+  }
+  await openSeries(sr.current, { keepStep: true });
+}
+
+async function srPut(path, body) {
+  try {
+    sr.data = await api(`/api/series/${encodeURIComponent(sr.current)}${path}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+    return true;
+  } catch (err) {
+    alert(err.message);
+    return false;
+  }
+}
+
+async function exportToMontage(body) {
+  const url = `/api/series/${encodeURIComponent(sr.current)}/export`;
+  try {
+    const res = await api(url, { method: "POST", body: JSON.stringify(body) });
+    return res.project;
+  } catch (err) {
+    if (err.status === 409 && confirm(`${err.message}\n\nДа го презапиша ли? Сторибордът и кадрите на стария проект ще се загубят.`)) {
+      const res = await api(url, { method: "POST", body: JSON.stringify({ ...body, overwrite: true }) });
+      return res.project;
+    }
+    if (err.status !== 409) alert(err.message);
+    return null;
+  }
+}
+
+/* ---------- detail rendering ---------- */
+
+function renderSeriesDetail() {
+  const box = $("series-detail");
+  const d = sr.data;
+  if (!d) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const s = d.series;
+  const p = s.progress || {};
+  const fmt = sr.formats.find((f) => f.id === s.format_id);
+  const done = {
+    bible: !!d.bible,
+    outline: !!d.outline,
+    pilot: !!d.pilot?.script,
+    episodes: d.episodes.length > 0 && d.episodes.every((e) => e.written),
+    montage: false,
+  };
+  const progressHtml =
+    p.state === "running"
+      ? `<div class="sr-progress"><div class="sr-bar"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 8}%"></i></div><span>${srEsc(p.message || "Пиша…")}</span></div>`
+      : p.state === "error"
+      ? `<p class="error">Спря с грешка: ${srEsc(p.message)} Готовите части са запазени. <button type="button" class="ghost" data-act="resume">Продължи</button></p>`
+      : p.state === "interrupted"
+      ? `<p class="warn">${srEsc(p.message)} <button type="button" class="ghost" data-act="resume">Продължи</button></p>`
+      : "";
+  box.innerHTML = `
+    <div class="queue-head">
+      <div>
+        <h2>${srEsc(s.title)}</h2>
+        <p class="meta">${srEsc(SR_MODES[s.mode])} · ${srEsc(fmt ? fmt.name : s.format_id)} · ${s.episode_count} × ${s.episode_minutes} мин · ${srEsc(s.language)} · модел <code>${srEsc(s.writer_model)}</code></p>
+      </div>
+      <div class="inline">
+        <button type="button" class="primary" data-act="all" ${isRunning() ? "disabled" : ""}>Напиши всичко</button>
+        <button type="button" class="ghost" data-act="delete" ${isRunning() ? "disabled" : ""}>Изтрий</button>
+      </div>
+    </div>
+    ${progressHtml}
+    <nav class="sr-steps">${SR_STEPS.map(
+      ([id, label]) =>
+        `<button type="button" class="sr-step ${sr.step === id ? "is-active" : ""} ${done[id] ? "is-done" : ""}" data-step="${id}">${label}${done[id] ? " ✓" : ""}</button>`
+    ).join("")}</nav>
+    <div id="sr-step-body"></div>`;
+  box.querySelectorAll("[data-step]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      sr.step = btn.dataset.step;
+      renderSeriesDetail();
+    })
+  );
+  box.querySelector('[data-act="all"]')?.addEventListener("click", () => generate("all"));
+  box.querySelectorAll('[data-act="resume"]').forEach((btn) =>
+    // Re-run the stage that stopped; finished episodes are skipped.
+    btn.addEventListener("click", () => generate(["bible", "outline", "pilot", "episodes"].includes(p.stage) ? p.stage : "all"))
+  );
+  box.querySelector('[data-act="delete"]')?.addEventListener("click", deleteSeries);
+  const body = $("sr-step-body");
+  ({ bible: renderBible, outline: renderOutline, pilot: renderPilot, episodes: renderEpisodes, montage: renderMontageStep })[sr.step](body);
+}
+
+async function deleteSeries() {
+  if (!confirm(`Да изтрия ли серията „${sr.data.series.title}“ със всички сценарии? Проектите в Монтаж остават.`)) return;
+  try {
+    await api(`/api/series/${encodeURIComponent(sr.current)}`, { method: "DELETE" });
+  } catch (err) {
+    alert(err.message);
+    return;
+  }
+  sr.current = null;
+  sr.data = null;
+  $("series-detail").hidden = true;
+  await loadSeries();
+}
+
+function list(items) {
+  return items && items.length ? `<ul>${items.map((i) => `<li>${srEsc(i)}</li>`).join("")}</ul>` : "";
+}
+
+/* A stage shown as text, with a JSON/YAML editor behind "Редактирай". */
+function stageBlock(body, key, value, readable, regenerateLabel) {
+  const editing = !!sr.editing[key];
+  const running = isRunning();
+  if (!value) {
+    body.innerHTML = `<p class="hint">${key === "bible" ? "Библията описва света, тона и героите. Всичко по-нататък стъпва на нея." : "Планът разпределя историята по епизоди."}</p>
+      <button type="button" class="primary" data-act="gen" ${running ? "disabled" : ""}>${regenerateLabel}</button>`;
+    body.querySelector('[data-act="gen"]').addEventListener("click", () => generate(key));
+    return;
+  }
+  body.innerHTML = `
+    <div class="inline sr-actions">
+      <button type="button" class="ghost" data-act="gen" ${running ? "disabled" : ""}>Генерирай отново</button>
+      <button type="button" class="ghost" data-act="edit">${editing ? "Откажи" : "Редактирай"}</button>
+    </div>
+    ${
+      editing
+        ? `<p class="hint">Редактирай като JSON или YAML. При грешка нищо не се записва.</p>
+           <textarea id="sr-edit-${key}" rows="22" class="mono">${srEsc(JSON.stringify(value, null, 2))}</textarea>
+           <button type="button" class="primary" data-act="save">Запази</button>`
+        : readable
+    }`;
+  body.querySelector('[data-act="gen"]').addEventListener("click", () => {
+    if (confirm("Да генерирам ли отново? Сегашният текст на този етап ще бъде заменен.")) generate(key);
+  });
+  body.querySelector('[data-act="edit"]').addEventListener("click", () => {
+    sr.editing[key] = !editing;
+    renderSeriesDetail();
+  });
+  body.querySelector('[data-act="save"]')?.addEventListener("click", async () => {
+    if (await srPut("", { [key]: $(`sr-edit-${key}`).value })) {
+      sr.editing[key] = false;
+      renderSeriesDetail();
+    }
+  });
+}
+
+function renderBible(body) {
+  const b = sr.data.bible;
+  const readable = b
+    ? `<div class="sr-read">
+        <p><strong>${srEsc(b.logline)}</strong></p>
+        ${b.world ? `<p><em>Свят:</em> ${srEsc(b.world)}</p>` : ""}
+        ${b.tone ? `<p><em>Тон:</em> ${srEsc(b.tone)}</p>` : ""}
+        ${b.rules?.length ? `<p><em>Никога не се случва:</em></p>${list(b.rules)}` : ""}
+        <h3>Герои</h3>
+        ${(b.characters || [])
+          .map(
+            (c) => `<div class="sr-char"><strong>${srEsc(c.name)}</strong>${c.character_id ? ' <span class="status">от каталога</span>' : ""} — ${srEsc(c.role)}
+              <p class="meta">${[c.want && "иска: " + c.want, c.need && "нужда: " + c.need, c.flaw && "недостатък: " + c.flaw].filter(Boolean).map(srEsc).join(" · ")}</p>
+              ${c.voice ? `<p class="meta">говори: ${srEsc(c.voice)}</p>` : ""}
+              ${c.never?.length ? `<p class="meta">никога: ${c.never.map(srEsc).join("; ")}</p>` : ""}</div>`
+          )
+          .join("")}
+        ${b.running_gags?.length ? `<h3>Повтарящи се шеги</h3>${list(b.running_gags)}` : ""}
+      </div>`
+    : "";
+  stageBlock(body, "bible", b, readable, "Напиши библията");
+}
+
+function renderOutline(body) {
+  const o = sr.data.outline;
+  const readable = o
+    ? `<div class="sr-read">
+        ${o.season_arc ? `<p><em>Арка на сезона:</em> ${srEsc(o.season_arc)}</p>` : ""}
+        ${(o.episodes || [])
+          .map(
+            (e) => `<div class="sr-ep"><strong>${e.number}. ${srEsc(e.title)}</strong>${e.act ? ` <span class="status">${srEsc(e.act)}</span>` : ""}
+              <p>${srEsc(e.logline)}</p>
+              ${e.ending ? `<p class="meta">край: ${srEsc(e.ending)}</p>` : ""}</div>`
+          )
+          .join("")}
+      </div>`
+    : "";
+  if (!sr.data.bible) {
+    body.innerHTML = `<p class="hint">Първо напиши библията.</p>`;
+    return;
+  }
+  stageBlock(body, "outline", o, readable, "Напиши плана на сезона");
+}
+
+function renderPilot(body) {
+  const d = sr.data;
+  const pilot = d.pilot || {};
+  const running = isRunning();
+  if (!d.outline) {
+    body.innerHTML = `<p class="hint">Първо напиши библията и плана.</p>`;
+    return;
+  }
+  const feedback = d.series.feedback || [];
+  body.innerHTML = `
+    <p class="hint">Едноминутен спот за проба на стила. Направи го в Монтаж, виж го и го одобри или го върни с бележки. Бележките влизат във всичко, което се пише след това.</p>
+    <p>Статус: <span class="status">${srEsc(SR_PILOT[pilot.status] || pilot.status)}</span>${pilot.notes ? ` · ${srEsc(pilot.notes)}` : ""}</p>
+    ${
+      pilot.script
+        ? `<textarea id="sr-pilot" rows="14">${srEsc(pilot.script)}</textarea>
+           <div class="inline sr-actions">
+             <button type="button" class="ghost" data-act="save">Запази текста</button>
+             <button type="button" class="ghost" data-act="gen" ${running ? "disabled" : ""}>Генерирай отново</button>
+             <button type="button" class="primary" data-act="export">Пилот към Монтаж</button>
+           </div>
+           <div class="sr-review">
+             <button type="button" class="primary" data-act="approve">Одобри</button>
+             <textarea id="sr-notes" rows="2" placeholder="Какво да се промени: тон, темпо, герои, шеги…"></textarea>
+             <button type="button" class="ghost" data-act="reject">Върни с бележки</button>
+           </div>`
+        : `<button type="button" class="primary" data-act="gen" ${running ? "disabled" : ""}>Напиши пилота</button>`
+    }
+    ${feedback.length ? `<h3>Бележки на продуцента</h3>${list(feedback)}` : ""}`;
+  body.querySelector('[data-act="gen"]')?.addEventListener("click", () => generate("pilot"));
+  body.querySelector('[data-act="save"]')?.addEventListener("click", async () => {
+    if (await srPut("/pilot", { script: $("sr-pilot").value })) renderSeriesDetail();
+  });
+  body.querySelector('[data-act="export"]')?.addEventListener("click", async () => {
+    const project = await exportToMontage({ target: "pilot" });
+    if (project) openProject(project);
+  });
+  const review = async (approved) => {
+    const notes = $("sr-notes").value.trim();
+    if (!approved && !notes) {
+      alert("Напиши какво да се промени.");
+      return;
+    }
+    await api(`/api/series/${encodeURIComponent(sr.current)}/pilot/review`, {
+      method: "POST",
+      body: JSON.stringify({ approved, notes }),
+    });
+    await openSeries(sr.current, { keepStep: true });
+  };
+  body.querySelector('[data-act="approve"]')?.addEventListener("click", () => review(true));
+  body.querySelector('[data-act="reject"]')?.addEventListener("click", () => review(false));
+}
+
+function checkWarnings(checks) {
+  return Object.entries(SR_CHECKS)
+    .filter(([key]) => checks && checks[key] === false)
+    .map(([, label]) => label);
+}
+
+function renderEpisodes(body) {
+  const d = sr.data;
+  const running = isRunning();
+  if (!d.outline) {
+    body.innerHTML = `<p class="hint">Първо напиши библията и плана.</p>`;
+    return;
+  }
+  const pilotWarn =
+    d.pilot?.status !== "approved"
+      ? `<p class="warn">Пилотът още не е одобрен. Можеш да продължиш, но е по-евтино първо да одобриш стила.</p>`
+      : "";
+  body.innerHTML = `${pilotWarn}
+    <div class="inline sr-actions">
+      <button type="button" class="primary" data-act="all-eps" ${running ? "disabled" : ""}>Напиши липсващите епизоди</button>
+    </div>
+    <div class="sr-episodes">${d.episodes
+      .map((e) => {
+        const warnings = checkWarnings(e.checks);
+        const open = !!sr.editing["ep" + e.number];
+        return `<div class="sr-episode" data-n="${e.number}">
+          <div class="queue-head">
+            <div><strong>e${String(e.number).padStart(2, "0")} · ${srEsc(e.title)}</strong>
+              <span class="meta">${e.written ? `${e.words} думи · ~${Math.round(e.seconds || 0)} s` : "не е написан"}${e.edited ? " · редактиран на ръка" : ""}</span>
+              ${warnings.length ? `<p class="warn">${warnings.map(srEsc).join(" · ")}</p>` : ""}
+            </div>
+            <div class="inline">
+              ${e.written ? `<button type="button" class="ghost" data-act="open">${open ? "Скрий" : "Отвори"}</button>` : ""}
+              <button type="button" class="ghost" data-act="regen" ${running ? "disabled" : ""}>${e.written ? "Генерирай отново" : "Напиши"}</button>
+              ${e.written ? `<button type="button" class="ghost" data-act="export">Създай проект</button>` : ""}
+            </div>
+          </div>
+          ${
+            open
+              ? `<textarea rows="18" data-role="script">${srEsc(e.script)}</textarea>
+                 <button type="button" class="primary" data-act="save">Запази</button>`
+              : ""
+          }
+        </div>`;
+      })
+      .join("")}</div>`;
+  body.querySelector('[data-act="all-eps"]').addEventListener("click", () => generate("episodes"));
+  body.querySelectorAll(".sr-episode").forEach((row) => {
+    const n = Number(row.dataset.n);
+    const episode = d.episodes.find((e) => e.number === n);
+    row.querySelector('[data-act="open"]')?.addEventListener("click", () => {
+      sr.editing["ep" + n] = !sr.editing["ep" + n];
+      renderSeriesDetail();
+    });
+    row.querySelector('[data-act="regen"]').addEventListener("click", () => {
+      if (episode.written && !confirm(episode.edited ? "Епизодът е редактиран на ръка. Да го напиша ли отново и да загубя промените?" : "Да напиша ли епизода отново?")) return;
+      generate("episodes", { episodes: [n], regenerate: episode.written });
+    });
+    row.querySelector('[data-act="save"]')?.addEventListener("click", async () => {
+      if (await srPut(`/episodes/${n}`, { script: row.querySelector('[data-role="script"]').value })) renderSeriesDetail();
+    });
+    row.querySelector('[data-act="export"]')?.addEventListener("click", async () => {
+      const project = await exportToMontage({ target: "episode", number: n });
+      if (project) openProject(project);
+    });
+  });
+}
+
+function renderMontageStep(body) {
+  const d = sr.data;
+  const written = d.episodes.filter((e) => e.written);
+  body.innerHTML = `
+    <p class="hint">Всеки епизод става проект в Монтаж със сцените, стила на серията и заключения главен герой. Там продължаваш както досега: сториборд, кадри, глас, рендер. Кадрите и видеото винаги искат потвърждение за разхода.</p>
+    ${
+      written.length
+        ? `<div class="sr-episodes">${written
+            .map(
+              (e) => `<div class="queue-head sr-episode"><span>e${String(e.number).padStart(2, "0")} · ${srEsc(e.title)}</span>
+                <button type="button" class="ghost" data-n="${e.number}">Създай проект и отвори</button></div>`
+            )
+            .join("")}</div>`
+        : `<p class="hint">Още няма написани епизоди.</p>`
+    }`;
+  body.querySelectorAll("button[data-n]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const project = await exportToMontage({ target: "episode", number: Number(btn.dataset.n) });
+      if (project) openProject(project);
+    })
+  );
+}
+
+/* ---------- wiring ---------- */
+
+$("series-form").addEventListener("submit", createSeries);
+$("sr_format").addEventListener("change", () => {
+  applyFormatDefaults();
+  describeFormat();
+});
+$("sr_refresh").addEventListener("click", loadSeries);
