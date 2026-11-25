@@ -280,3 +280,94 @@ async def test_feedback_reaches_every_prompt(room):
     await room.generate_bible(slug)
     await room.generate_outline(slug)
     assert all("warmer colours, less shouting" in system for system in room.fake.systems)
+
+
+# ---------- Task 5: engine — episodes ----------
+
+
+async def _ready(room, **overrides):
+    slug = _new_series(room, **overrides)
+    await room.generate_bible(slug)
+    await room.generate_outline(slug)
+    return slug
+
+
+async def test_episodes_written_scene_by_scene(room):
+    from app.scriptsplit import split_script
+
+    slug = await _ready(room, episode_count=2)
+    room.fake.calls.clear()
+    written = await room.generate_episodes(slug)
+    assert written == [1, 2]
+    stages = [s for s, _ in room.fake.calls]
+    assert stages == (["scene_plan"] + ["scene"] * 3 + ["summary"]) * 2
+    md, meta = room.store.read_episode(slug, 1)
+    assert len(split_script(md)) == 3
+    assert meta["summary"] == "SUMMARY-OF-E1" and meta["edited"] is False
+    assert meta["checks"]["target_words"] == 156
+
+
+async def test_scene_words_follow_the_episode_target(room):
+    slug = await _ready(room, episode_count=1, episode_minutes=2)
+    room.fake.calls.clear()
+    await room.generate_episodes(slug)
+    asked = [int(_re.search(r"Words: (\d+)", u).group(1)) for s, u in room.fake.calls if s == "scene"]
+    assert abs(sum(asked) - 312) <= 3
+
+
+async def test_serial_passes_previous_summaries(room):
+    slug = await _ready(room, episode_count=2)
+    await room.generate_episodes(slug)
+    plans = [u for s, u in room.fake.calls if s == "scene_plan"]
+    assert "SUMMARY-OF-E1" in plans[1]
+
+
+async def test_episodic_does_not_pass_previous_summaries(room):
+    slug = await _ready(room, episode_count=2, mode="episodic", format_id="sitcom-shorts")
+    await room.generate_episodes(slug)
+    plans = [u for s, u in room.fake.calls if s == "scene_plan"]
+    assert "SUMMARY-OF-E1" not in plans[1]
+
+
+async def test_finished_episodes_are_skipped(room):
+    slug = await _ready(room, episode_count=2)
+    await room.generate_episodes(slug)
+    room.fake.calls.clear()
+    assert await room.generate_episodes(slug) == []
+    assert room.fake.calls == []
+
+
+async def test_edited_episode_not_overwritten(room):
+    slug = await _ready(room, episode_count=2)
+    await room.generate_episodes(slug)
+    room.store.write_episode(slug, 1, "# Mine\n\n## A\n\nhand written", {"edited": True})
+    room.fake.version = 2
+    await room.generate_episodes(slug, regenerate=True)
+    assert room.store.read_episode(slug, 1)[0] == "# Mine\n\n## A\n\nhand written"
+    assert "Version 2." in room.store.read_episode(slug, 2)[0]
+    await room.generate_episodes(slug, [1], regenerate=True)
+    assert "Version 2." in room.store.read_episode(slug, 1)[0]
+
+
+async def test_failure_keeps_finished_episodes(room):
+    slug = await _ready(room, episode_count=2)
+    room.fake.fail_on = lambda stage, user: stage == "scene" and user.startswith("Episode 2:")
+    with pytest.raises(ProviderError):
+        await room.generate_episodes(slug)
+    assert room.store.episode_numbers(slug) == [1]
+
+
+async def test_episodes_require_outline(room):
+    slug = _new_series(room)
+    await room.generate_bible(slug)
+    with pytest.raises(ValidationFailed, match="плана"):
+        await room.generate_episodes(slug)
+
+
+async def test_run_all_from_scratch(room):
+    slug = _new_series(room, episode_count=2)
+    seen = []
+    await room.run(slug, "all", progress=lambda stage, done, total, message: seen.append(stage))
+    assert room.store.read_bible(slug) and room.store.read_outline(slug) and room.store.read_pilot(slug)
+    assert room.store.episode_numbers(slug) == [1, 2]
+    assert {"bible", "outline", "pilot", "episodes"} <= set(seen)

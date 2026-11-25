@@ -159,7 +159,6 @@ class WritersRoom:
         for attempt in range(2):
             note = "" if attempt == 0 else f"\nYou returned too few episodes. Return exactly {wanted} episodes."
             parsed = await self._ask(series, "outline", user + note, Outline, temperature=PLAN_TEMPERATURE)
-            assert isinstance(parsed, Outline)
             if len(parsed.episodes) >= wanted:
                 outline = parsed
                 break
@@ -193,3 +192,153 @@ class WritersRoom:
         series.pilot = {**series.pilot, "status": "pending"}
         self.store.save(series)
         return markdown
+
+    # --- stage 4: episodes ---
+
+    async def generate_episodes(
+        self,
+        slug: str,
+        numbers: list[int] | None = None,
+        regenerate: bool = False,
+        progress: Progress | None = None,
+    ) -> list[int]:
+        """Write episodes scene by scene. Saves after each episode; returns the numbers written."""
+        series = self.store.load(slug)
+        bible = self._require_bible(slug)
+        outline = self._require_outline(slug)
+        explicit = {int(n) for n in numbers or []}
+        wanted = [e for e in outline.episodes if not explicit or e.number in explicit]
+        todo = []
+        for episode in wanted:
+            existing = self.store.read_episode(slug, episode.number)
+            if existing is not None:
+                edited = bool(existing[1].get("edited"))
+                if not regenerate or (edited and episode.number not in explicit):
+                    continue
+            todo.append(episode)
+        written: list[int] = []
+        for index, episode in enumerate(todo):
+            if progress:
+                progress("episodes", index, len(todo), f"Епизод {episode.number}")
+            await self._write_episode(series, bible, outline, episode, progress, index, len(todo))
+            written.append(episode.number)
+        if progress:
+            progress("episodes", len(todo), len(todo), "Епизодите са готови")
+        return written
+
+    def _previously(self, series: SeriesSettings, number: int) -> str:
+        if series.mode != "serial":
+            return ""
+        lines = []
+        for earlier in range(1, number):
+            found = self.store.read_episode(series.slug, earlier)
+            if found and found[1].get("summary"):
+                lines.append(f"Episode {earlier}: {found[1]['summary']}")
+        return ("Previously in the season:\n" + "\n".join(lines)) if lines else ""
+
+    @staticmethod
+    def _scale_words(words: list[int], target: int) -> list[int]:
+        """Spread the episode's target words over the planned scenes, keeping their proportions."""
+        safe = [max(1, int(w or 1)) for w in words]
+        total = sum(safe)
+        scaled = [max(30, round(w * target / total)) for w in safe]
+        scaled[-1] = max(30, scaled[-1] + target - sum(scaled))
+        return scaled
+
+    async def _write_episode(self, series, bible, outline, episode, progress, index, total) -> None:
+        from app.writers.checks import check_episode
+        from app.writers.models import EpisodeSummary, ScenePlan, SceneText
+
+        target = target_words(series.episode_minutes)
+        bible_text = self._bible_text(bible)
+        entry = _compact(episode.model_dump())
+        header = f"Episode {episode.number}: {episode.title}"
+        plan_user = "\n".join(
+            part
+            for part in (
+                header,
+                self._brief(series),
+                f"Season arc: {outline.season_arc}" if series.mode == "serial" and outline.season_arc else "",
+                f"Bible: {bible_text}",
+                f"This episode in the outline: {entry}",
+                self._previously(series, episode.number),
+                f"Target words for the whole episode: {target}. Plan 2-8 scenes.",
+            )
+            if part
+        )
+        plan = await self._ask(series, "scene_plan", plan_user, ScenePlan, temperature=PLAN_TEMPERATURE)
+        words = self._scale_words([scene.words for scene in plan.scenes], target)
+        plan_list = "\n".join(f"{i + 1}. {s.title} - {s.goal}" for i, s in enumerate(plan.scenes))
+        written: list[tuple[str, str]] = []
+        for number, (scene, scene_words) in enumerate(zip(plan.scenes, words), start=1):
+            if progress:
+                progress("episodes", index, total, f"Епизод {episode.number}, сцена {number}/{len(plan.scenes)}")
+            tail = " ".join(written[-1][1].split()[-120:]) if written else ""
+            scene_user = "\n".join(
+                part
+                for part in (
+                    header,
+                    f"Bible: {bible_text}",
+                    f"Episode outline: {entry}",
+                    f"Scene plan:\n{plan_list}",
+                    f"Write scene {number} of {len(plan.scenes)}: {scene.title} - {scene.goal}",
+                    "This is the opening scene: follow the hook rules." if number == 1 else "",
+                    f"End of the previous scene: ...{tail}" if tail else "",
+                    "This is the last scene: deliver the episode ending from the outline." if number == len(plan.scenes) else "",
+                    f"Words: {scene_words}",
+                )
+                if part
+            )
+            text = await self._ask(series, "scene", scene_user, SceneText, temperature=WRITE_TEMPERATURE)
+            written.append((scene.title, text.text))
+        markdown = scenes_markdown(episode.title or f"Episode {episode.number}", written)
+        summary = await self._ask(
+            series,
+            "summary",
+            f"Episode {episode.number}: {episode.title}\n\n{markdown}",
+            EpisodeSummary,
+            temperature=PLAN_TEMPERATURE,
+        )
+        checks = check_episode(markdown, target=target, serial=series.mode == "serial", ending=episode.ending)
+        self.store.write_episode(
+            series.slug,
+            episode.number,
+            markdown,
+            {
+                "title": episode.title,
+                "summary": summary.summary,
+                "changes": summary.changes,
+                "words": checks["words"],
+                "seconds": checks["seconds"],
+                "checks": checks,
+                "edited": False,
+            },
+        )
+
+    # --- all stages ---
+
+    async def run(
+        self,
+        slug: str,
+        stage: str,
+        numbers: list[int] | None = None,
+        regenerate: bool = False,
+        progress: Progress | None = None,
+    ) -> None:
+        def report(name: str, message: str) -> None:
+            if progress:
+                progress(name, 0, 1, message)
+
+        if stage not in {"bible", "outline", "pilot", "episodes", "all"}:
+            raise ValidationFailed(f"Непознат етап „{stage}“.")
+        if stage in {"bible", "all"} and (stage == "bible" or self.store.read_bible(slug) is None):
+            report("bible", "Пиша библията")
+            await self.generate_bible(slug)
+        if stage in {"outline", "all"} and (stage == "outline" or self.store.read_outline(slug) is None):
+            report("outline", "Пиша плана на сезона")
+            await self.generate_outline(slug)
+        if stage in {"pilot", "all"} and (stage == "pilot" or not self.store.read_pilot(slug)):
+            report("pilot", "Пиша пилота")
+            await self.generate_pilot(slug)
+        if stage in {"episodes", "all"}:
+            await self.generate_episodes(slug, numbers, regenerate=regenerate, progress=progress)
