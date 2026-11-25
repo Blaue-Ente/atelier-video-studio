@@ -11,7 +11,7 @@ from app.consistency import ConsistencyStore
 from app.errors import AtelierError, ValidationFailed
 from app.llm import JsonLLM
 from app.paths import Paths
-from app.writers.craft import clean_text, system_prompt, target_words
+from app.writers.craft import clean_text, system_prompt, target_words, trim_words
 from app.writers.formats import WritingFormat, get_format
 from app.writers.models import (
     Bible,
@@ -312,12 +312,12 @@ class WritersRoom:
                     "This is the opening scene: follow the hook rules." if number == 1 else "",
                     f"End of the previous scene: ...{tail}" if tail else "",
                     "This is the last scene: deliver the episode ending from the outline." if number == len(plan.scenes) else "",
-                    f"Words: {scene_words}",
+                    f"Words: {scene_words}. Never write more than {round(scene_words * 1.15)} words: the narration is timed.",
                 )
                 if part
             )
             text = await self._ask(series, "scene", scene_user, SceneText, temperature=WRITE_TEMPERATURE)
-            written.append((scene.title, clean_text(text.text)))
+            written.append((scene.title, trim_words(clean_text(text.text), round(scene_words * 1.15))))
         markdown = scenes_markdown(episode.title or f"Episode {episode.number}", written)
         summary = await self._ask(
             series,

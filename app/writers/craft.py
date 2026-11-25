@@ -14,6 +14,34 @@ _TAG = re.compile(r"</?[a-zA-Z][^>]*>")
 _GAPS = re.compile(r"\n{3,}")
 
 
+_SENTENCE = re.compile(r"(?<=[.!?…])\s+")
+
+
+def trim_words(text: str, limit: int) -> str:
+    """Keep whole sentences (and paragraph breaks) up to `limit` words; small models overshoot a lot."""
+    if len((text or "").split()) <= limit:
+        return text
+    kept: list[str] = []
+    count = 0
+    for paragraph in text.split("\n\n"):
+        sentences: list[str] = []
+        for sentence in _SENTENCE.split(paragraph.strip()):
+            size = len(sentence.split())
+            if not size:
+                continue
+            if count + size > limit:
+                break
+            sentences.append(sentence)
+            count += size
+        if sentences:
+            kept.append(" ".join(sentences))
+        if count >= limit or len(sentences) < len([s for s in _SENTENCE.split(paragraph.strip()) if s.split()]):
+            break
+    if not kept:
+        return " ".join(text.split()[:limit])
+    return "\n\n".join(kept)
+
+
 def clean_text(text: str) -> str:
     """Narration only: models sometimes add <br> or other HTML, which the voice would read."""
     out = _BREAK.sub("\n\n", text or "")

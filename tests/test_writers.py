@@ -502,3 +502,31 @@ async def test_generated_text_is_cleaned(room):
     await room.generate_episodes(slug)
     assert "<br" not in pilot
     assert "<br" not in room.store.read_episode(slug, 1)[0]
+
+
+def test_trim_words_cuts_at_a_sentence():
+    from app.writers.craft import trim_words
+
+    text = "One two three. Four five six.\n\nSeven eight nine ten. Eleven."
+    assert trim_words(text, 7) == "One two three. Four five six."
+    assert trim_words(text, 10) == "One two three. Four five six.\n\nSeven eight nine ten."
+    assert trim_words(text, 100) == text
+    assert trim_words("a b c d e f", 3) == "a b c"
+
+
+async def test_long_winded_model_still_fits_the_episode(room):
+    """qwen2.5:7b wrote 1600 words for a 78-word episode; scenes are capped near their target."""
+    slug = await _ready(room, episode_count=1, episode_minutes=1)
+    original = room.fake.__call__
+
+    async def five_times(*, system, user, model, images=None):
+        if system.startswith("[stage:scene]"):
+            words = int(_re.search(r"Words: (\d+)", user).group(1))
+            assert "Never write more than" in user
+            return _json.dumps({"text": " ".join(["Word five."] * (words * 5 // 2))})
+        return await original(system=system, user=user, model=model, images=images)
+
+    room.llm.chat_fn = five_times
+    await room.generate_episodes(slug)
+    meta = room.store.read_episode(slug, 1)[1]
+    assert meta["checks"]["length_ok"], meta["checks"]
