@@ -97,3 +97,59 @@ def test_delete_series(api):
     slug = _create(api)
     assert api.delete(f"/api/series/{slug}").status_code == 200
     assert api.get(f"/api/series/{slug}").status_code == 404
+
+
+# ---------- Task 8: CLI ----------
+
+
+def test_cli_series_flow(montage_runtime, monkeypatch, capsys):
+    import json
+
+    import app.cli as cli
+
+    montage_runtime.montage.llm.chat_fn = FakeWriterLLM()
+    monkeypatch.setattr(cli, "build_runtime", lambda *a, **k: montage_runtime)
+
+    assert cli.main(["series", "formats"]) == 0
+    assert "sitcom-shorts" in capsys.readouterr().out
+
+    code = cli.main(["series", "new", "--title", "Fox Tales", "--idea", "a fox", "--mode", "serial",
+                     "--format", "micro-series", "--episodes", "2", "--minutes", "1", "--json"])
+    assert code == 0
+    slug = json.loads(capsys.readouterr().out)["slug"]
+    assert slug == "fox-tales"
+
+    assert cli.main(["series", "generate", slug, "--stage", "all"]) == 0
+    captured = capsys.readouterr()
+    assert "episodes" in captured.err
+
+    assert cli.main(["series", "show", slug, "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert [e["number"] for e in shown["episodes"]] == [1, 2]
+
+    assert cli.main(["series", "pilot-review", slug, "--reject", "--notes", "more jokes"]) == 0
+    capsys.readouterr()
+    assert "more jokes" in montage_runtime.series.load(slug).feedback
+
+    assert cli.main(["series", "export", slug, "--episode", "1", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["project"] == f"{slug}-e01"
+    assert cli.main(["series", "export", slug, "--episode", "1"]) == 1  # exists, no --overwrite
+    assert "вече съществува" in capsys.readouterr().err
+
+    assert cli.main(["series", "list"]) == 0
+    assert slug in capsys.readouterr().out
+
+
+def test_cli_prints_cyrillic_to_a_cp1252_pipe(montage_runtime, monkeypatch):
+    """On Windows a piped stdout is cp1252; an agent reading the CLI must still get Bulgarian text."""
+    import io
+    import sys
+
+    import app.cli as cli
+
+    monkeypatch.setattr(cli, "build_runtime", lambda *a, **k: montage_runtime)
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    assert cli.main(["series", "formats"]) == 0
+    sys.stdout.flush()
+    assert "Весели случки" in raw.getvalue().decode("utf-8")

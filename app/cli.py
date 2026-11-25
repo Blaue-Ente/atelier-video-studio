@@ -12,7 +12,19 @@ from app.redact import configure_logging
 from app.runtime import build_runtime
 
 
+def _utf8_stdio() -> None:
+    """A piped stdout on Windows is cp1252; Bulgarian output would crash an agent reading it."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     configure_logging()
     parser = argparse.ArgumentParser(
         prog="python -m app",
@@ -150,6 +162,10 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_argument("--aspect-ratio")
     bench.add_argument("--out", help="CSV path (default: output dir / bench-i2v.csv)")
     bench.add_argument("--json", action="store_true", dest="as_json")
+
+    from app.writers.cli import add_series_parser
+
+    add_series_parser(sub)
 
     args = parser.parse_args(argv)
     if not args.command:
@@ -372,6 +388,10 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                     )
             failed = any(row.get("status") not in {"completed"} for row in rows)
             return 1 if failed else 0
+        if args.command == "series":
+            from app.writers.cli import run_series_command
+
+            return await run_series_command(rt, args)
         if args.command == "gallery":
             items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
             if args.as_json:
