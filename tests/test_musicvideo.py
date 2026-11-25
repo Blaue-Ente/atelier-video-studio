@@ -364,7 +364,7 @@ async def test_local_only_forces_stills(runtime, monkeypatch, song_dir):
                                     "image_provider": "fake-image", "image_model": "fake/image"})
     assert created["options"]["mode_used"] == "stills"
     assert all(s["motion"] == "still" for s in created["shots"])
-    assert any("Local only" in w for w in created["warnings"])
+    assert any("Безплатният режим" in w for w in created["warnings"])
 
 
 def test_api_create_status_and_missing_video(client, runtime, monkeypatch, song_dir):

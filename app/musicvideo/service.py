@@ -51,7 +51,7 @@ class MusicVideoService:
             raise AtelierError(f"Clip project '{name}' not found.", code="not_found", status_code=404)
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("status") == "running" and name not in self._tasks:
-            data["status"], data["stage"] = "interrupted", "stopped before it finished; confirm again to resume"
+            data["status"], data["stage"] = "interrupted", "спря преди края; потвърди отново, за да продължи"
         return data
 
     def save(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -126,13 +126,13 @@ class MusicVideoService:
         warnings = list(analysis.warnings)
         mode = options["mode"]
         if options["local_only"] and mode != "stills":
-            warnings.append("Local only has no video model: every shot is a still.")
+            warnings.append("Безплатният режим няма видео модел: всички кадри са неподвижни.")
             mode = "stills"
         shots = plan_shots(analysis, mode)
         name = str(payload.get("name") or "") or _slug(package.title)
         data = {
             "name": name, "title": package.title, "created_at": utcnow(), "status": "needs_confirm",
-            "stage": "waiting for confirmation", "pct": 0, "options": {**options, "mode_used": mode},
+            "stage": "чака потвърждение", "pct": 0, "options": {**options, "mode_used": mode},
             "song": package.to_dict(), "analysis": analysis.to_dict(), "shots": [s.to_dict() for s in shots],
             "script": None, "spent_usd": 0.0, "outputs": {}, "sync_report": None, "error": None, "warnings": warnings,
         }
@@ -201,7 +201,7 @@ class MusicVideoService:
             raise ValidationFailed("The estimate is unknown; pick models with known prices first.")
         if estimate.get("fits_budget") is False:
             raise ValidationFailed(estimate.get("reason") or "The clip does not fit the budget.")
-        data["status"], data["stage"], data["error"] = "running", "starting", None
+        data["status"], data["stage"], data["error"] = "running", "започвам", None
         self.save(data)
         task = asyncio.create_task(self._run(name), name=f"musicvideo-{name}")
         self._tasks[name] = task
@@ -217,9 +217,9 @@ class MusicVideoService:
         data = self.load(name)
         try:
             await self._run_steps(data)
-            data["status"], data["stage"], data["pct"] = "done", "done", 100
+            data["status"], data["stage"], data["pct"] = "done", "готово", 100
         except Exception as exc:
-            data["status"], data["stage"] = "failed", "failed"
+            data["status"], data["stage"] = "failed", "грешка"
             data["error"] = getattr(exc, "message", None) or f"{type(exc).__name__}: {exc}"
         finally:
             self.save(data)
@@ -237,7 +237,7 @@ class MusicVideoService:
         images, jobs, gallery = self.rt.image_service, self.rt.service, self.rt.gallery
 
         if not data.get("script"):
-            self._progress(data, 3, "the writer is scripting the clip")
+            self._progress(data, 3, "сценаристът пише клипа")
             script = await write_script(self.rt.montage.llm, options["writer_model"], package, analysis, shots, options["notes"])
             data["script"] = script
             data["shots"] = [s.to_dict() for s in shots]
@@ -248,7 +248,7 @@ class MusicVideoService:
         for index, shot in enumerate(shots):
             if shot.asset_id:
                 continue
-            self._progress(data, 8 + int(40 * index / len(shots)), f"still {index + 1}/{len(shots)}")
+            self._progress(data, 8 + int(40 * index / len(shots)), f"кадър {index + 1}/{len(shots)}")
             payload = {"provider": options["image_provider"], "model": options["image_model"],
                        "prompt": full_prompt(shot, script), "negative_prompt": NEGATIVE_STILL,
                        "negative_prompt_optional": True, "n": 1, "aspect_ratio": options["aspect"],
@@ -256,7 +256,7 @@ class MusicVideoService:
             _req, _model, cost = await images.prepare(payload)
             left = self._budget_left(data)
             if left is not None and cost.amount_usd and cost.amount_usd > left + 1e-9:
-                shot.error = "budget reached; reusing the previous picture"
+                shot.error = "бюджетът свърши; ползва предишната картина"
                 shot.asset_id = shots[index - 1].asset_id if index else None
                 continue
             result = None
@@ -293,9 +293,9 @@ class MusicVideoService:
             _req, _model, cost = await jobs.prepare_request(payload)
             left = self._budget_left(data)
             if left is not None and (cost.amount_usd or 0) > left + 1e-9:
-                shot.motion, shot.error = "still", "budget reached; kept as a still"
+                shot.motion, shot.error = "still", "бюджетът свърши; остава неподвижен кадър"
                 continue
-            self._progress(data, 50 + int(10 * index / max(1, len(moving))), f"submitting clip {index + 1}/{len(moving)}")
+            self._progress(data, 50 + int(10 * index / max(1, len(moving))), f"изпращам видео {index + 1}/{len(moving)}")
             try:
                 job = await jobs.submit(payload)
             except ProviderError as exc:
@@ -307,7 +307,7 @@ class MusicVideoService:
             self.save(data)
         waiting = [s for s in shots if s.video_job_id and not s.video_path]
         for index, shot in enumerate(waiting):
-            self._progress(data, 60 + int(20 * index / max(1, len(waiting))), f"waiting for clip {index + 1}/{len(waiting)}")
+            self._progress(data, 60 + int(20 * index / max(1, len(waiting))), f"чакам видео {index + 1}/{len(waiting)}")
             job = await self.rt.worker.wait_for(shot.video_job_id)
             if job and job.status == "completed" and job.output_path and Path(job.output_path).is_file():
                 shot.video_path = job.output_path
@@ -329,7 +329,7 @@ class MusicVideoService:
         dest_name = re.sub(r'[<>:"/\\|?*]+', "", f"{data['title']} - клип {options['aspect'].replace(':', 'x')}.mp4").strip()
         out_dir = Path(self.rt.settings.current.output_dir or (self.rt.paths.output_dir)) / "musicvideo"
         dest = out_dir / dest_name
-        self._progress(data, 82, "rendering")
+        self._progress(data, 82, "монтаж")
         result = await asyncio.to_thread(
             render_clip, self.rt.ffmpeg, shots=shots, sources=sources, audio=package.audio, analysis=analysis,
             work_dir=folder / "work", dest=dest, aspect=options["aspect"], hd=options["hd"],

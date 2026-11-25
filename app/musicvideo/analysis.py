@@ -293,7 +293,7 @@ def analyse(
     full, low, rms = onset_envelopes(audio)
     bpm = package.bpm or estimate_bpm(full)
     if not package.bpm:
-        warnings.append(f"No BPM in the song package; estimated {bpm:.1f}.")
+        warnings.append(f"Пакетът няма BPM; изчислено {bpm:.1f} (estimated).")
     bpm, phase = beat_grid(full, duration, bpm)
     period = 60.0 / bpm
     first = phase - period * int(phase / period)
@@ -333,12 +333,12 @@ def analyse(
             if sum(1 for a in aligned if a and a[2] >= 0.3) >= max(1, len(all_lines) // 3):
                 times, source = aligned, "whisper-vocals" if package.vocals else "whisper-mix"
             else:
-                warnings.append("Whisper heard too little of the lyrics; line times are estimated.")
+                warnings.append("Whisper чу твърде малко от текста; времената на редовете са приблизителни.")
         except Exception as exc:  # recognition is a bonus, never a failure
-            warnings.append(f"Lyric recognition failed ({type(exc).__name__}); line times are estimated.")
+            warnings.append(f"Разпознаването на текста се провали ({type(exc).__name__}); времената са приблизителни.")
     sections = _build_sections(blocks, all_lines, times, bars, energy, duration, bpb, period)
     if source == "estimate" and all_lines:
-        warnings.append("Lyric line times are estimated inside the sections, not heard.")
+        warnings.append("Времената на редовете са разпределени в частите, не са чути.")
     return SongAnalysis(duration=duration, bpm=bpm, beats_per_bar=bpb, beats=[float(b) for b in beats], bars=bars,
                         bar_energy=energy, sections=sections, lyric_source=source, warnings=warnings)
 

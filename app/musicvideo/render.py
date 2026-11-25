@@ -133,7 +133,7 @@ def render_clip(
         render_segment(ffmpeg, Segment(shot, count, source, is_video), index, len(shots), out, width, height)
         segments.append(out)
         if progress:
-            progress(int(10 + 75 * (index + 1) / len(shots)), f"segment {index + 1}/{len(shots)}")
+            progress(int(10 + 75 * (index + 1) / len(shots)), f"монтаж {index + 1}/{len(shots)}")
     listing = work_dir / "segments.txt"
     listing.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in segments), encoding="utf-8")
     silent = work_dir / "video.mp4"
@@ -150,7 +150,7 @@ def render_clip(
         args += ["-c:v", "copy"]
     args += ["-c:a", "aac", "-b:a", "256k", "-t", f"{total:.3f}", "-movflags", "+faststart", str(dest)]
     if progress:
-        progress(90, "muxing the song")
+        progress(90, "добавям песента")
     ffmpeg.ffmpeg(args, timeout=1800)
     return {"path": str(dest), "width": width, "height": height, "fps": FPS, "frames": sum(frames),
             "seconds": round(total, 3), "lyrics_on_screen": bool(subs)}

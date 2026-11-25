@@ -19,6 +19,7 @@
         <button class="tab" data-tab="series">Сценарий</button>
         <button class="tab" data-tab="consistency">Герои и стилове</button>
         <button class="tab" data-tab="montage">Монтаж</button>
+        <button class="tab" data-tab="clip">Клип</button>
         <span class="tab-sep" aria-hidden="true"></span>
         <button class="tab" data-tab="images">Изображения</button>
         <button class="tab" data-tab="generate">Видео</button>
@@ -71,6 +72,51 @@
           <p class="hint">Героят се копира в проекта при потвърждаване. По-късни промени в каталога не променят серията.</p>
           <div id="hero-choices" class="hero-grid"></div>
           <div id="hero-confirm" class="hero-confirm" hidden></div>
+        </div>
+      </section>
+
+      <section id="view-clip" class="view">
+        <ol class="steps" aria-label="Как се прави клип">
+          <li><strong>1. Песен</strong><span>MeloForge я праща сам. Или посочи папката на песента.</span></li>
+          <li><strong>2. Слушане</strong><span>Ритъм, тактове, части и кога се пее всеки ред.</span></li>
+          <li><strong>3. Оценка</strong><span>Кадри по тактовете, цена. Нищо не се харчи преди потвърждение.</span></li>
+          <li><strong>4. Клип</strong><span>Сценаристът пише кадрите, генерират се, монтаж в ритъм с песента.</span></li>
+        </ol>
+        <div class="layout">
+          <div class="panel">
+            <div class="queue-head">
+              <h2>Клипове</h2>
+              <button type="button" id="mv_refresh" class="ghost">Обнови</button>
+            </div>
+            <div id="mv-empty" class="empty" hidden>Още няма клипове. Пусни песен от MeloForge или посочи папка вдясно.</div>
+            <div id="mv-list" class="series-list"></div>
+            <div id="mv-detail"></div>
+          </div>
+          <form id="mv-form" class="panel side">
+            <h2>Нов клип</h2>
+            <label>
+              <span>Папка на песента</span>
+              <input id="mv_dir" type="text" required placeholder="C:\Users\…\MeloForge Studio\data\songs\…" />
+            </label>
+            <label>
+              <span>Режим</span>
+              <select id="mv_mode">
+                <option value="mixed" selected>Б. Смесено: кадри + видео в припевите</option>
+                <option value="stills">А. Само неподвижни кадри</option>
+                <option value="video">В. Изцяло видео</option>
+              </select>
+            </label>
+            <label>
+              <span>Формат</span>
+              <select id="mv_aspect"><option value="16x9">16:9</option><option value="9x16">9:16</option></select>
+            </label>
+            <label><span>Бюджет, $ (празно = без таван)</span><input id="mv_budget" type="number" min="0" step="0.05" value="1.05" /></label>
+            <label class="check"><input id="mv_local" type="checkbox" /> <span>Безплатно: локален сценарист и локални кадри</span></label>
+            <label class="check"><input id="mv_lyrics" type="checkbox" /> <span>Текстът на екрана</span></label>
+            <label><span>Бележки към сценариста</span><textarea id="mv_notes" rows="3" placeholder="Напр. черно-бяло, без лица отблизо…"></textarea></label>
+            <button type="submit" id="mv_create">Слушай и оцени</button>
+            <p class="hint" id="mv_status"></p>
+          </form>
         </div>
       </section>
 
@@ -779,5 +825,6 @@ The radio clicks. A job uptown, cash only.</textarea>
 
     <script src="/static/app.js"></script>
     <script src="/static/series.js"></script>
+    <script src="/static/clip.js"></script>
   </body>
 </html>
