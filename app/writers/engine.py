@@ -186,10 +186,31 @@ class WritersRoom:
             f"Season outline: {_compact(outline.model_dump())}"
         )
         pilot = await self._ask(series, "pilot", user, PilotScript, temperature=WRITE_TEMPERATURE)
-
-        markdown = scenes_markdown(
-            pilot.title or f"{series.title} - pilot", [(scene.title, clean_text(scene.text)) for scene in pilot.scenes]
-        )
+        target = target_words(PILOT_SECONDS / 60)
+        limit = round(target * 1.15)
+        scenes = [(scene.title, clean_text(scene.text)) for scene in pilot.scenes]
+        total = sum(len(text.split()) for _, text in scenes)
+        if total > limit * 1.3:
+            # A "60 s" spot that runs three minutes cannot test the style; ask for a shorter cut first.
+            draft = _compact({"title": pilot.title, "scenes": [{"title": t, "text": x} for t, x in scenes]})
+            shorter = await self._ask(
+                series,
+                "pilot",
+                f"Shorten this pilot to about {target} words in total. Keep the scenes, the hook and the "
+                f"last line; cut descriptions first. Words: {target}.\n\nPilot: {draft}",
+                PilotScript,
+                temperature=PLAN_TEMPERATURE,
+            )
+            pilot.title = shorter.title or pilot.title
+            scenes = [(scene.title, clean_text(scene.text)) for scene in shorter.scenes]
+            total = sum(len(text.split()) for _, text in scenes)
+        if total > limit:
+            # Last resort: each scene keeps its share of the word budget, cut at a sentence.
+            scenes = [
+                (title, trim_words(text, max(10, round(limit * len(text.split()) / total))))
+                for title, text in scenes
+            ]
+        markdown = scenes_markdown(pilot.title or f"{series.title} - pilot", scenes)
         self.store.write_pilot(slug, markdown)
         series = self.store.load(slug)
         series.pilot = {**series.pilot, "status": "pending"}

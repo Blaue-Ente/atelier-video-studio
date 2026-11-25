@@ -554,3 +554,26 @@ async def test_overlong_scene_is_shortened_by_the_model_keeping_its_ending(room)
     assert len(asks) == 2
     assert md.rstrip().endswith("THE PUNCHLINE.")
     assert meta["checks"]["length_ok"]
+
+
+async def test_overlong_pilot_is_shortened_then_capped(room):
+    """The 60 s pilot must stay near 156 words even when the model writes far more."""
+    from app.writers.checks import check_episode
+
+    slug = await _ready(room, episode_count=1)
+    original = room.fake.__call__
+    pilot_asks = []
+
+    async def long_pilot(*, system, user, model, images=None):
+        if system.startswith("[stage:pilot]"):
+            pilot_asks.append(user)
+            body = " ".join(["Word five."] * 300)  # 600 words per scene, twice
+            return _json.dumps({"title": "Pilot", "scenes": [{"title": "A", "text": body}, {"title": "B", "text": body + " END."}]})
+        return await original(system=system, user=user, model=model, images=images)
+
+    room.llm.chat_fn = long_pilot
+    pilot = await room.generate_pilot(slug)
+    assert len(pilot_asks) == 2 and "Shorten this pilot" in pilot_asks[1]
+    words = check_episode(pilot, target=156, serial=False, ending="")["words"]
+    assert words <= 180, words
+    assert pilot.count("\n## ") == 2
