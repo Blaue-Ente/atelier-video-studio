@@ -1,0 +1,22 @@
+id: horror-narration
+name: Хорър / мистерия с разказвач
+description: Дълъг разказ с напрежение, един разказвач, мрачна атмосфера. Като After the Shutdown.
+default_mode: serial
+minutes: {min: 10, max: 30, default: 12}
+pov: first
+hook: >-
+  Open in medias res or with a flash-forward: exact time, place, one sensory detail and an immediate
+  threat, in the present tense. The first sentence is concrete (a time, an object, a sound).
+structure: >-
+  Slow-burn dread. Each scene raises the threat by one notch. Alternate quiet observation with a
+  sudden wrong detail. Rules of the threat are revealed one at a time and never broken.
+pacing: Short sentences at moments of fear, longer ones while the narrator observes. One scare per scene at most.
+ending: End on a cliffhanger that opens a new, sharper question; never resolve the main mystery before the finale.
+do:
+  - Ground every scene in physical detail the viewer can picture (light, sound, temperature).
+  - Let the narrator make understandable mistakes under pressure.
+  - Plant small objects early that matter later.
+dont:
+  - Do not explain the monster or the mystery too early.
+  - No gore for its own sake; dread beats shock.
+  - No greeting, no "in this video".

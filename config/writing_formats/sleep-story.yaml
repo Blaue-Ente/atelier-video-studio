@@ -1,0 +1,17 @@
+id: sleep-story
+name: Спокойна история за заспиване
+description: Бавна, топла история без напрежение. Дълга, с мек глас и повтарящи се образи.
+default_mode: episodic
+minutes: {min: 20, max: 60, default: 30}
+pov: second
+hook: >-
+  A gentle invitation into a calm place, with a slow sensory detail. No question, no threat.
+structure: >-
+  A slow journey through peaceful places. Each scene describes light, sounds and textures, with
+  soft repetition. Nothing bad happens.
+pacing: Very slow. Long flowing sentences, soft words, pauses.
+ending: The journey settles into rest; the last lines grow quieter and slower.
+do:
+  - Use soft, repetitive imagery (waves, rain, warm light).
+dont:
+  - No cliffhangers, conflicts, surprises or loud sounds.

@@ -1,0 +1,20 @@
+id: explainer
+name: Обяснително видео / факти
+description: Кратко обяснение на един въпрос или един факт, с ясен отговор. Като Astro-Journal.
+default_mode: episodic
+minutes: {min: 1, max: 10, default: 3}
+pov: second
+hook: >-
+  Open with one concrete, surprising fact or a contradiction ("X should be impossible. It just
+  happened."). Promise the answer.
+structure: >-
+  Question, the common wrong answer, the real answer in steps, one vivid example, why it matters
+  to the viewer.
+pacing: One idea per scene. Each scene has one picture that shows the idea.
+ending: A short takeaway sentence and one follow-up question for the next video.
+do:
+  - Use analogies from daily life.
+  - Give numbers with a scale the viewer can feel.
+dont:
+  - No filler ("as we all know").
+  - Do not state uncertain claims as facts.

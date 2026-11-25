@@ -1,0 +1,20 @@
+id: history-pov
+name: Исторически POV („Събуждаш се като…“)
+description: Зрителят преживява историческа епоха от първо лице, във второ лице ("you").
+default_mode: episodic
+minutes: {min: 5, max: 15, default: 8}
+pov: second
+hook: >-
+  "You wake up as..." plus the exact year, place and one sensory detail; the first danger or
+  hardship arrives within five seconds.
+structure: >-
+  One day in that life, hour by hour. Each scene is a real historical detail (food, work, law,
+  medicine, danger) shown through what "you" do.
+pacing: Steady. Alternate small daily details with one big historical event.
+ending: The day ends with what happened to people like "you" and one surprising historical fact.
+do:
+  - Every detail is historically plausible.
+  - Use sounds, smells and textures.
+dont:
+  - No modern slang or attitudes.
+  - Do not glorify violence.
