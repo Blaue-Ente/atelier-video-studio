@@ -11,8 +11,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.errors import MissingApiKey, ProviderError, ValidationFailed
 from app.secrets import SecretStore
 
-DEFAULT_STORYBOARD_MODEL = "x-ai/grok-4-fast"
-DEFAULT_VISION_MODEL = "x-ai/grok-2-vision-1212"
+DEFAULT_STORYBOARD_MODEL = "openai/gpt-6-luna"
+DEFAULT_VISION_MODEL = "openai/gpt-6-luna"
+
+# OpenRouter ids that were removed from its catalog, and what they now map to. Projects and
+# settings saved earlier still name them; sending them would fail with "model not found".
+RETIRED_MODELS = {
+    "x-ai/grok-4-fast": DEFAULT_STORYBOARD_MODEL,
+    "x-ai/grok-2-vision-1212": DEFAULT_VISION_MODEL,
+}
 
 # Local models served by Ollama. Use a model string such as "ollama:qwen2.5:7b".
 OLLAMA_PREFIX = "ollama:"
@@ -152,7 +159,7 @@ class JsonLLM:
                     parts.append({"type": "image_url", "image_url": {"url": url}})
             user_content = parts
         payload = {
-            "model": model,
+            "model": RETIRED_MODELS.get(model.strip(), model.strip()),
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user_content},
@@ -203,29 +210,26 @@ class JsonLLM:
                 encoded.append(url.split(";base64,", 1)[1])
             if encoded:
                 message["images"] = encoded
+        options: dict[str, Any] = {"temperature": temperature, "num_ctx": ollama_context(system, user)}
+        if model in _OLLAMA_CPU_ONLY:
+            options["num_gpu"] = 0
         payload = {
             "model": model,
             "messages": [{"role": "system", "content": system}, message],
             "stream": False,
             "format": "json",
-            "options": {"temperature": temperature, "num_ctx": ollama_context(system, user)},
+            "options": options,
         }
-        try:
-            # Local CPU/low-VRAM generation can take minutes per call.
-            async with httpx.AsyncClient(transport=self._transport, timeout=600.0) as client:
-                response = await client.post(f"{ollama_base_url()}/api/chat", json=payload)
-        except httpx.HTTPError as exc:
-            raise ProviderError(
-                "Ollama is not reachable. Start it (ollama serve) or set OLLAMA_HOST.",
-                status_code=502,
-                kind="provider",
-            ) from exc
+        response = await self._ollama_post(payload)
+        detail = _ollama_error(response)
+        if response.status_code >= 400 and "num_gpu" not in options and _OUT_OF_MEMORY.search(detail):
+            # The model and its context do not fit the graphics card: run it from system RAM instead,
+            # slower but working, and keep doing so for this model.
+            _OLLAMA_CPU_ONLY.add(model)
+            payload["options"] = {**options, "num_gpu": 0}
+            response = await self._ollama_post(payload)
+            detail = _ollama_error(response)
         if response.status_code >= 400:
-            detail = ""
-            try:
-                detail = str(response.json().get("error") or "")
-            except ValueError:
-                pass
             raise ProviderError(
                 f"Ollama JSON call failed (HTTP {response.status_code}). {detail}".strip(),
                 status_code=response.status_code,
@@ -233,6 +237,32 @@ class JsonLLM:
             )
         data = response.json()
         return str((data.get("message") or {}).get("content") or "")
+
+    async def _ollama_post(self, payload: dict[str, Any]) -> httpx.Response:
+        try:
+            # Local CPU/low-VRAM generation can take minutes per call.
+            async with httpx.AsyncClient(transport=self._transport, timeout=600.0) as client:
+                return await client.post(f"{ollama_base_url()}/api/chat", json=payload)
+        except httpx.HTTPError as exc:
+            raise ProviderError(
+                "Ollama is not reachable. Start it (ollama serve) or set OLLAMA_HOST.",
+                status_code=502,
+                kind="provider",
+            ) from exc
+
+
+_OUT_OF_MEMORY = re.compile(r"out[ -]of[ -]memory", re.I)
+# Ollama models that did not fit the graphics card in this process; they run with num_gpu=0.
+_OLLAMA_CPU_ONLY: set[str] = set()
+
+
+def _ollama_error(response: httpx.Response) -> str:
+    if response.status_code < 400:
+        return ""
+    try:
+        return str(response.json().get("error") or "")
+    except ValueError:
+        return ""
 
 
 OLLAMA_MIN_CONTEXT = 8192

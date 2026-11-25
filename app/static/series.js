@@ -22,6 +22,7 @@ const SR_STEPS = [
 ];
 
 const SR_MODES = { serial: "сериал", episodic: "отделни случки" };
+const SR_TIERS = { basic: "Базов", good: "Добър", frontier: "Фронтиър", local: "Локален", custom: "Свой модел" };
 const SR_PILOT = { none: "няма", pending: "чака одобрение", approved: "одобрен", rejected: "върнат с бележки" };
 const SR_CHECKS = {
   length_ok: "дължината е извън ±20% от целта",
@@ -80,9 +81,18 @@ function fillSeriesForm() {
         )
         .join("")
     : `<p class="hint">Няма герои в каталога. Опиши героите в полето по-долу или ги създай в „Герои и стилове“.</p>`;
-  const model = $("sr_model");
-  const defaultModel = state.settings?.settings?.writer_model;
-  if (defaultModel) model.placeholder = defaultModel;
+  const settings = state.settings?.settings || {};
+  const tierSelect = $("sr_tier");
+  if (!tierSelect.dataset.touched) tierSelect.value = settings.writer_default_tier || "good";
+  for (const option of tierSelect.options) {
+    const model = (settings.writer_tiers || {})[option.value];
+    option.textContent = model ? `${SR_TIERS[option.value]} — ${model}` : SR_TIERS[option.value];
+  }
+  applyTierChoice();
+}
+
+function applyTierChoice() {
+  $("sr_model_wrap").hidden = $("sr_tier").value !== "custom";
 }
 
 function currentFormat() {
@@ -136,8 +146,16 @@ async function createSeries(ev) {
     extra_cast: $("sr_extra_cast").value.trim(),
     style_id: $("sr_style").value || null,
     aspect: $("sr_aspect").value,
-    writer_model: $("sr_model").value.trim(),
+    writer_tier: $("sr_tier").value,
   };
+  if (payload.writer_tier === "custom") {
+    payload.writer_model = $("sr_model").value.trim();
+    if (!payload.writer_model) {
+      $("sr-error").textContent = "Въведи модел или избери ниво.";
+      $("sr-error").hidden = false;
+      return;
+    }
+  }
   try {
     const res = await api("/api/series", { method: "POST", body: JSON.stringify(payload) });
     sr.current = res.series.slug;
@@ -314,7 +332,9 @@ function renderSeriesDetail() {
     <div class="queue-head">
       <div>
         <h2>${srEsc(s.title)}</h2>
-        <p class="meta">${srEsc(SR_MODES[s.mode])} · ${srEsc(fmt ? fmt.name : s.format_id)} · ${s.episode_count} × ${s.episode_minutes} мин · ${srEsc(s.language)} · модел <code>${srEsc(s.writer_model)}</code></p>
+        <p class="meta">${srEsc(SR_MODES[s.mode])} · ${srEsc(fmt ? fmt.name : s.format_id)} · ${s.episode_count} × ${s.episode_minutes} мин · ${srEsc(s.language)} · ${srEsc(SR_TIERS[s.writer_tier] || s.writer_tier)} <code>${srEsc(d.models?.write || s.writer_model)}</code>${
+          d.models && d.models.plan !== d.models.write ? ` (библия и план: <code>${srEsc(d.models.plan)}</code>)` : ""
+        }</p>
       </div>
       <div class="inline">
         <button type="button" class="primary" data-act="all" ${isRunning() ? "disabled" : ""}>Напиши всичко</button>
@@ -355,7 +375,12 @@ function seriesSettingsHtml(s) {
     .join("");
   return `<div class="panel sr-settings">
     <div class="row">
-      <label>Модел за писане <input type="text" id="sr-set-model" value="${srEsc(s.writer_model)}" placeholder="x-ai/grok-4-fast или ollama:gemma4:12b" /></label>
+      <label>Ниво
+        <select id="sr-set-tier">${Object.entries(SR_TIERS)
+          .map(([id, name]) => `<option value="${id}" ${s.writer_tier === id ? "selected" : ""}>${srEsc(name)}</option>`)
+          .join("")}</select>
+      </label>
+      <label id="sr-set-model-wrap" ${s.writer_tier === "custom" ? "" : "hidden"}>Модел <input type="text" id="sr-set-model" list="model-catalog-list" value="${srEsc(s.writer_model)}" placeholder="vendor/model или ollama:модел" /></label>
       <label>Език <input type="text" id="sr-set-language" value="${srEsc(s.language)}" /></label>
       <label>Кадър
         <select id="sr-set-aspect">
@@ -385,14 +410,19 @@ function bindSeriesSettings(box, s) {
     sr.settingsOpen = false;
     renderSeriesDetail();
   });
+  $("sr-set-tier")?.addEventListener("change", () => {
+    $("sr-set-model-wrap").hidden = $("sr-set-tier").value !== "custom";
+  });
   box.querySelector('[data-act="settings-save"]')?.addEventListener("click", async () => {
+    const tier = $("sr-set-tier").value;
     const model = $("sr-set-model").value.trim();
-    if (!model) {
+    if (tier === "custom" && !model) {
       alert("Въведи модел.");
       return;
     }
     const ok = await srPut("", {
-      writer_model: model,
+      writer_tier: tier,
+      ...(tier === "custom" ? { writer_model: model } : {}),
       language: $("sr-set-language").value.trim() || "English",
       aspect: $("sr-set-aspect").value,
       feedback,
@@ -649,6 +679,10 @@ function renderMontageStep(body) {
 /* ---------- wiring ---------- */
 
 $("series-form").addEventListener("submit", createSeries);
+$("sr_tier").addEventListener("change", () => {
+  $("sr_tier").dataset.touched = "1";
+  applyTierChoice();
+});
 $("sr_format").addEventListener("change", () => {
   applyFormatDefaults();
   describeFormat();

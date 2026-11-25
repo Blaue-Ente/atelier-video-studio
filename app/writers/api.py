@@ -15,7 +15,7 @@ from app.writers.models import Bible, Outline, SeriesSettings
 
 EDITABLE = {
     "title", "idea", "mode", "format_id", "episode_count", "episode_minutes", "language",
-    "cast", "extra_cast", "style_id", "aspect", "writer_model", "feedback",
+    "cast", "extra_cast", "style_id", "aspect", "writer_tier", "writer_model", "feedback",
 }
 
 
@@ -46,6 +46,7 @@ def series_payload(rt: Any, slug: str) -> dict[str, Any]:
         )
     return {
         "series": series.model_dump(),
+        "models": rt.writers.models_for(series),
         "bible": bible.model_dump() if bible else None,
         "outline": outline.model_dump() if outline else None,
         "pilot": {**series.pilot, "script": store.read_pilot(slug)},
@@ -53,9 +54,43 @@ def series_payload(rt: Any, slug: str) -> dict[str, Any]:
     }
 
 
+TIER_NAMES = {"basic": "Базов", "good": "Добър", "frontier": "Фронтиър", "local": "Локален", "custom": "Свой модел"}
+
+
+def tiers_payload(rt: Any) -> dict[str, Any]:
+    """The four tiers, their models and whether each model still exists on OpenRouter."""
+    current = rt.settings.current
+    tiers = dict(current.writer_tiers)
+    checked = rt.model_catalog.check(list(tiers.values()))
+    cached = rt.model_catalog.load()
+    return {
+        "tiers": tiers,
+        "names": TIER_NAMES,
+        "default_tier": current.writer_default_tier,
+        "plan_boost": current.writer_plan_boost,
+        "status": {tier: checked[model] for tier, model in tiers.items()},
+        "catalog": {
+            "fetched_at": cached["fetched_at"] if cached else None,
+            "count": len(cached["models"]) if cached else 0,
+        },
+    }
+
+
 def create_series(rt: Any, payload: dict[str, Any]) -> SeriesSettings:
+    """A model named in the payload makes the series custom; otherwise it takes a tier."""
     get_format(rt.paths, str(payload.get("format_id") or "horror-narration"))
-    return rt.series.create(payload, default_model=rt.settings.current.writer_model)
+    data = dict(payload)
+    if not data.get("writer_tier"):
+        own = str(data.get("writer_model") or "").strip()
+        data["writer_tier"] = "custom" if own else rt.settings.current.writer_default_tier
+    return rt.series.create(data, default_model="")
+
+
+def apply_model_choice(changes: dict[str, Any]) -> dict[str, Any]:
+    """Setting a model without a tier means "use exactly this model"."""
+    if changes.get("writer_model") and "writer_tier" not in changes:
+        changes = {**changes, "writer_tier": "custom"}
+    return changes
 
 
 def _parse_stage(value: Any, model: type[BaseModel], label: str) -> BaseModel:
@@ -76,7 +111,9 @@ def _parse_stage(value: Any, model: type[BaseModel], label: str) -> BaseModel:
 def update_series(rt: Any, slug: str, payload: dict[str, Any]) -> None:
     store = rt.series
     series = store.load(slug)
-    changes = {k: v for k, v in payload.items() if k in EDITABLE}
+    changes = apply_model_choice({k: v for k, v in payload.items() if k in EDITABLE})
+    if changes.get("writer_tier") == "custom" and not (changes.get("writer_model") or series.writer_model).strip():
+        raise ValidationFailed("За „Свой модел“ въведи модел.")
     if "format_id" in changes:
         get_format(rt.paths, str(changes["format_id"]))
     if changes:

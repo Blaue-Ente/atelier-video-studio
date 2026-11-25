@@ -1052,13 +1052,68 @@ async function requestAssist(id, btn, panel) {
   }
 }
 
+const WRITER_TIERS = ["basic", "good", "frontier", "local"];
+const TIER_STATE = {
+  ok: (st) => `✓ $${st.input_per_m}/$${st.output_per_m} за 1M`,
+  missing: () => "⚠ няма го вече в OpenRouter — избери друг",
+  local: () => "локален (Ollama)",
+  unknown: () => "каталогът не е зареден",
+};
+
+function renderTierStatus(data) {
+  for (const tier of WRITER_TIERS) {
+    const st = (data.status || {})[tier] || { state: "unknown" };
+    const el = $(`writer_tier_status_${tier}`);
+    el.textContent = (TIER_STATE[st.state] || TIER_STATE.unknown)(st);
+    el.className = st.state === "missing" ? "error" : "hint";
+  }
+  const c = data.catalog || {};
+  $("catalog-info").textContent = c.fetched_at
+    ? `Каталог от ${c.fetched_at.replace("T", " ").replace("Z", " UTC")}, ${c.count} модела с JSON.`
+    : "Каталогът още не е зареждан.";
+}
+
+function fillCatalogList(models) {
+  $("model-catalog-list").innerHTML = (models || [])
+    .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} · $${m.input_per_m}/$${m.output_per_m}</option>`)
+    .join("");
+}
+
+async function loadTierStatus() {
+  try {
+    const [tiers, catalog] = await Promise.all([api("/api/writer-tiers"), api("/api/model-catalog")]);
+    renderTierStatus(tiers);
+    fillCatalogList(catalog.models);
+  } catch {
+    /* the tiers still work without the catalog */
+  }
+}
+
+async function refreshCatalog() {
+  const btn = $("refresh-catalog");
+  btn.disabled = true;
+  $("catalog-info").textContent = "Зареждам каталога на OpenRouter…";
+  try {
+    const data = await api("/api/model-catalog/refresh", { method: "POST", body: "{}" });
+    renderTierStatus(data);
+    fillCatalogList(data.models);
+  } catch (err) {
+    $("catalog-info").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function loadSettings() {
   const data = await api("/api/settings");
   state.settings = data;
   const s = data.settings;
   $("ai_assist_enabled").checked = !!s.ai_assist_enabled;
   $("assist_model").value = s.assist_model || "";
-  $("writer_model").value = s.writer_model || "";
+  for (const tier of WRITER_TIERS) $(`writer_tier_${tier}`).value = (s.writer_tiers || {})[tier] || "";
+  $("writer_default_tier").value = s.writer_default_tier || "good";
+  $("writer_plan_boost").checked = s.writer_plan_boost !== false;
+  loadTierStatus();
   applyAssistVisibility();
   $("output_dir").value = s.output_dir || "";
   $("per_job_spend_cap_usd").value = s.per_job_spend_cap_usd ?? "";
@@ -1115,9 +1170,12 @@ async function saveSettings(ev) {
       block_unknown_cost_when_capped: $("block_unknown_cost_when_capped").checked,
       ai_assist_enabled: $("ai_assist_enabled").checked,
       assist_model: $("assist_model").value.trim() || "ollama:qwen2.5:7b",
-      writer_model: $("writer_model").value.trim() || "x-ai/grok-4-fast",
+      writer_tiers: Object.fromEntries(WRITER_TIERS.map((t) => [t, $(`writer_tier_${t}`).value.trim()])),
+      writer_default_tier: $("writer_default_tier").value,
+      writer_plan_boost: $("writer_plan_boost").checked,
     }),
   });
+  await loadSettings();
   $("settings-ok").hidden = false;
   setTimeout(() => { $("settings-ok").hidden = true; }, 1500);
   await loadSettings();
@@ -1766,6 +1824,7 @@ $("img_refresh").addEventListener("click", () => loadImageModels(true));
 $("generate-form").addEventListener("submit", submitJob);
 $("image-form").addEventListener("submit", submitImage);
 $("settings-form").addEventListener("submit", saveSettings);
+$("refresh-catalog").addEventListener("click", refreshCatalog);
 $("key-form").addEventListener("submit", saveKey);
 $("manual-model-form").addEventListener("submit", addManualModel);
 $("character-form").addEventListener("submit", saveCharacter);

@@ -168,10 +168,10 @@ Each scene is fitted to its narration length: stills get a Ken Burns pan/zoom; c
 
 After Narrate, the unit of picture is a **beat** (one sentence or clause), not a scene. Old projects without `beats` still render with the v1.2 Ken Burns + xfade path.
 
-1. **Storyboard** — deterministic split from word timestamps (merge < 1.2 s, split > 6 s at a comma or conjunction), then an OpenRouter **Grok** text model (`x-ai/grok-4-fast` by default) fills shot type, motion, overlay, SFX, and prompt as strict JSON. Invalid JSON is retried once, then a deterministic fallback is kept. A rule engine then forbids two identical shot sizes in a row, static holds over 8 s, and phone/screen copy inside the image prompt (that copy is an overlay).
+1. **Storyboard** — deterministic split from word timestamps (merge < 1.2 s, split > 6 s at a comma or conjunction), then an OpenRouter text model (`openai/gpt-6-luna` by default) fills shot type, motion, overlay, SFX, and prompt as strict JSON. Invalid JSON is retried once, then a deterministic fallback is kept. A rule engine then forbids two identical shot sizes in a row, static holds over 8 s, and phone/screen copy inside the image prompt (that copy is an overlay).
 2. **Hook Builder** — three cold-open variants (flash-forward, in medias res, contradiction), scored against the checklist in `docs/storytelling_method.md`. Apply one to prepend scene `s00-hook` with 1.5–3 s punch-in beats. The “A fictional story” disclaimer is a lower-third overlay, not spoken.
 3. **Stills** — one new image about every two beats (`reuse_of` + a different crop/motion). Estimate → confirm. Negative prompt: `text, letters, watermark, logo, extra fingers, photoreal skin`. i2v is only for hero beats (`motion=i2v` or a hero flag), also estimate → confirm. Preview never runs i2v.
-4. **Match Review** — a non-LLM linter plus optional Grok vision (`x-ai/grok-2-vision-1212`). Vision is paid: estimate first. Flags `match<3`, identity drift, and generated letters. A contact sheet PNG is written for the mute test.
+4. **Match Review** — a non-LLM linter plus optional vision review (`openai/gpt-6-luna` by default). Vision is paid: estimate first. Flags `match<3`, identity drift, and generated letters. A contact sheet PNG is written for the mute test.
 5. **Beat render** — hard cuts snapped 0.15 s before word starts, motion presets (push-in, pan, punch-in, shake…), Pillow overlays (phone / time / day / lower third) using the bundled OFL font, CC0 SFX on the word (`adelay` + amix), music bed ducked about −20 dB with a `stop` cue for silence. Loudnorm stays **−14 LUFS**.
 6. **Packaging check** — title, thumbnail concept, frame 1, and first spoken line, pass/fail.
 
@@ -252,7 +252,7 @@ The **Сценарий** tab writes a whole series from one idea, before any ima
 
 Writing formats (horror narration, true story, micro-series, sitcom shorts, explainer, history POV, sleep story) are YAML files in `config/writing_formats/`. Copy one to `data/writing_formats/` with the same `id` to change it, or add your own.
 
-The writer model is set in Settings (`writer_model`, default `x-ai/grok-4-fast`) or per series. A model named `ollama:<name>` writes fully locally; bigger local models write better prose.
+Each series picks a writer tier: **Базов** (`openai/gpt-6-luna`), **Добър** (`anthropic/claude-sonnet-5.5`), **Фронтиър** (`anthropic/claude-opus-5.5`) or **Локален** (`ollama:gemma4:12b`), or its own model. The model behind each tier is set in Settings, so changing it there moves every series on that tier. By default the bible and the outline run one tier up: they are short but carry the story. „Обнови каталога“ in Settings loads the public OpenRouter model list (no key) and flags a tier whose model has disappeared. Projects that still name the retired `x-ai/grok-4-fast` or `x-ai/grok-2-vision-1212` are sent to `openai/gpt-6-luna`. A local model that does not fit the graphics card is retried on the CPU automatically (slower, but it runs).
 
 An agent can run the same flow from the CLI. See [docs/writers-room-agent.md](docs/writers-room-agent.md):
 

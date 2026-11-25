@@ -387,7 +387,8 @@ def mrt(montage_runtime):
 
 def test_runtime_wires_the_writers_room(mrt):
     assert mrt.writers.llm is mrt.montage.llm
-    assert mrt.settings.current.writer_model == "x-ai/grok-4-fast"
+    assert mrt.writers.settings is mrt.settings
+    assert mrt.settings.current.writer_default_tier == "good"
 
 
 async def test_runner_reports_done(mrt):

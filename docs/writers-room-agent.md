@@ -21,7 +21,8 @@ python -m app series new --title "Fox Tales" --idea "a fox mechanic and her mole
 ```
 
 - `--cast` takes character ids from the catalog (`GET /api/characters`). Their names and looks are kept.
-- `--model ollama:<name>` writes locally (nothing leaves the machine). Without it, the Settings `writer_model` is used.
+- `--tier basic|good|frontier|local` picks the writer tier; without it the Settings default tier is used. `python -m app series tiers --refresh` shows which model each tier uses, its price and whether it still exists on OpenRouter.
+- `--model <id>` uses exactly that model instead of a tier; `ollama:<name>` writes locally (nothing leaves the machine).
 - `--language` defaults to English (the Kokoro voice speaks English).
 
 ## 3. Write up to the pilot, then stop
@@ -72,6 +73,7 @@ A series that is being written by another process (the server or another CLI) is
 If the model keeps returning invalid answers, change it, or drop producer notes that no longer apply:
 
 ```
+python -m app series set <slug> --tier frontier
 python -m app series set <slug> --model ollama:gemma4:12b
 python -m app series set <slug> --language Bulgarian --aspect 9:16 --clear-notes
 ```

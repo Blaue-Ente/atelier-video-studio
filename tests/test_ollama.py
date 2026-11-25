@@ -79,6 +79,27 @@ async def test_ollama_respects_ollama_host(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_ollama_out_of_gpu_memory_retries_on_cpu_and_remembers(monkeypatch):
+    """A 12B model with an 8k context does not fit a 4 GB card; the CPU and system RAM still can run it."""
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        if body["options"].get("num_gpu") != 0:
+            return httpx.Response(500, json={"error": "llama-server reported out-of-memory during startup: CUDA error: out of memory"})
+        return httpx.Response(200, json={"message": {"content": '{"beats": []}'}})
+
+    llm = JsonLLM(_NoSecrets(), transport=httpx.MockTransport(handler))
+    parsed, status = await llm.complete(model="ollama:gemma4:12b", system="s", user="u", schema=StoryboardLLM, retries=0)
+    assert status == "ok"
+    assert [b["options"].get("num_gpu") for b in seen] == [None, 0]
+    await llm.complete(model="ollama:gemma4:12b", system="s", user="u", schema=StoryboardLLM, retries=0)
+    assert seen[-1]["options"]["num_gpu"] == 0 and len(seen) == 3  # straight to the CPU the second time
+
+
+@pytest.mark.asyncio
 async def test_ollama_unreachable_is_a_clear_provider_error(monkeypatch):
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
 

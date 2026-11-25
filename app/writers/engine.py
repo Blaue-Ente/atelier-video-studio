@@ -26,6 +26,9 @@ from app.writers.store import SeriesStore
 PLAN_TEMPERATURE = 0.5
 WRITE_TEMPERATURE = 0.8
 PILOT_SECONDS = 60
+PLAN_STAGES = {"bible", "outline"}
+# The cloud tiers plan one step up; frontier has nothing above it and local stays on the machine.
+PLAN_BOOST = {"basic": "good", "good": "frontier"}
 
 Progress = Callable[[str, int, int, str], None]
 
@@ -43,13 +46,28 @@ def scenes_markdown(title: str, scenes: list[tuple[str, str]]) -> str:
 
 
 class WritersRoom:
-    def __init__(self, paths: Paths, store: SeriesStore, llm: JsonLLM, consistency: ConsistencyStore) -> None:
+    def __init__(
+        self, paths: Paths, store: SeriesStore, llm: JsonLLM, consistency: ConsistencyStore, settings: Any = None
+    ) -> None:
         self.paths = paths
         self.store = store
         self.llm = llm
         self.consistency = consistency
+        self.settings = settings  # SettingsStore; None in unit tests (series use their own model)
 
     # --- shared helpers ---
+
+    def models_for(self, series: SeriesSettings) -> dict[str, str]:
+        """The model for planning (bible, outline) and for writing everything else."""
+        if series.writer_tier == "custom" or self.settings is None:
+            return {"tier": series.writer_tier, "plan": series.writer_model, "write": series.writer_model}
+        current = self.settings.current
+        tiers = current.writer_tiers
+        write = tiers[series.writer_tier]
+        plan = write
+        if current.writer_plan_boost and series.writer_tier in PLAN_BOOST:
+            plan = tiers[PLAN_BOOST[series.writer_tier]]
+        return {"tier": series.writer_tier, "plan": plan, "write": write}
 
     def _format(self, series: SeriesSettings) -> WritingFormat:
         return get_format(self.paths, series.format_id)
@@ -64,8 +82,9 @@ class WritersRoom:
         temperature: float,
     ) -> Any:
         system = system_prompt(stage, self._format(series), series.mode, series.feedback, series.language)
+        models = self.models_for(series)
         parsed, detail = await self.llm.complete(
-            model=series.writer_model,
+            model=models["plan"] if stage in PLAN_STAGES else models["write"],
             system=system,
             user=user,
             schema=schema,

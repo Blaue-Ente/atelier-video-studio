@@ -22,6 +22,7 @@ from app.tts.registry import TTSRegistry
 from app.worker import JobWorker
 from app.writers.engine import WritersRoom
 from app.writers.runner import SeriesRunner
+from app.model_catalog import ModelCatalog
 from app.writers.store import SeriesStore
 
 
@@ -44,6 +45,7 @@ class Runtime:
     series: SeriesStore
     writers: WritersRoom
     series_runner: SeriesRunner
+    model_catalog: ModelCatalog
 
 
 def build_runtime(
@@ -95,7 +97,7 @@ def build_runtime(
     worker = JobWorker(db, registry, service, settings, gallery=gallery, montage=montage)
     series = SeriesStore(paths)
     # The writers room shares Montage's model client (cloud or local ollama: models).
-    writers = WritersRoom(paths, series, llm, consistency)
+    writers = WritersRoom(paths, series, llm, consistency, settings)
     series_runner = SeriesRunner(series, writers)
     return Runtime(
         paths=paths,
@@ -115,4 +117,5 @@ def build_runtime(
         series=series,
         writers=writers,
         series_runner=series_runner,
+        model_catalog=ModelCatalog(paths),
     )

@@ -39,6 +39,9 @@ class SeriesSettings(BaseModel):
     extra_cast: str = ""
     style_id: str | None = None
     aspect: str = "16:9"
+    # basic / good / frontier / local use the model set for that tier in Settings;
+    # custom uses writer_model. Series created before tiers existed stay custom.
+    writer_tier: Literal["basic", "good", "frontier", "local", "custom"] = "custom"
     writer_model: str = ""
     feedback: list[str] = Field(default_factory=list)
     pilot: dict[str, Any] = Field(default_factory=lambda: {"status": "none", "notes": ""})

@@ -142,16 +142,26 @@
               <select id="sr_style"></select>
             </label>
             <div class="row">
-              <label class="grow">
-                <span>Модел <em>(празно = от Настройки)</em></span>
-                <input id="sr_model" type="text" placeholder="x-ai/grok-4-fast" />
+              <label>
+                <span>Ниво на сценариста</span>
+                <select id="sr_tier">
+                  <option value="basic">Базов</option>
+                  <option value="good">Добър</option>
+                  <option value="frontier">Фронтиър</option>
+                  <option value="local">Локален</option>
+                  <option value="custom">Свой модел…</option>
+                </select>
+              </label>
+              <label class="grow" id="sr_model_wrap" hidden>
+                <span>Модел</span>
+                <input id="sr_model" type="text" list="model-catalog-list" placeholder="vendor/model или ollama:модел" />
               </label>
               <label>
                 <span>Език</span>
                 <input id="sr_language" type="text" value="English" />
               </label>
             </div>
-            <p class="hint">„ollama:&lt;модел&gt;“ пише изцяло локално. Гласът Kokoro говори английски.</p>
+            <p class="hint" id="sr_tier_hint">„Локален“ пише изцяло на компютъра. Гласът Kokoro говори английски.</p>
             <button type="submit">Създай серия</button>
             <p class="error" id="sr-error" hidden></p>
           </form>
@@ -471,17 +481,17 @@ The radio clicks. A job uptown, cash only.</textarea>
               </label>
               <label>
                 <span>Polish text model</span>
-                <input id="mt_polish_model" type="text" placeholder="x-ai/grok-4-fast" />
+                <input id="mt_polish_model" type="text" placeholder="openai/gpt-6-luna" />
               </label>
             </div>
             <div class="row">
               <label>
                 <span>Storyboard text model</span>
-                <input id="mt_storyboard_model" type="text" placeholder="x-ai/grok-4-fast" />
+                <input id="mt_storyboard_model" type="text" placeholder="openai/gpt-6-luna" />
               </label>
               <label>
                 <span>Match Review vision model</span>
-                <input id="mt_vision_model" type="text" placeholder="x-ai/grok-2-vision-1212" />
+                <input id="mt_vision_model" type="text" placeholder="openai/gpt-6-luna" />
               </label>
               <label>
                 <span>YouTube title</span>
@@ -633,11 +643,34 @@ The radio clicks. A job uptown, cash only.</textarea>
               <input id="assist_model" type="text" placeholder="ollama:qwen2.5:7b" />
               <small class="hint">„ollama:…“ работи локално и безплатно. Име във вида vendor/model използва облака (OpenRouter) и изпраща текста ти там.</small>
             </label>
-            <label>
-              <span>Модел за сценарии</span>
-              <input id="writer_model" type="text" placeholder="x-ai/grok-4-fast" />
-              <small class="hint">За нови серии в „Сценарий“. „ollama:&lt;модел&gt;“ пише локално; по-голям локален модел пише по-добре.</small>
-            </label>
+            <div class="tiers-settings">
+              <span class="label">Нива на сценариста („Сценарий“)</span>
+              <small class="hint">Всяка серия избира ниво. Смениш ли модела тук, всички серии на това ниво пишат с новия. „ollama:&lt;модел&gt;“ пише локално.</small>
+              <label class="tier-row"><span>Базов</span><input id="writer_tier_basic" type="text" list="model-catalog-list" /><em id="writer_tier_status_basic"></em></label>
+              <label class="tier-row"><span>Добър</span><input id="writer_tier_good" type="text" list="model-catalog-list" /><em id="writer_tier_status_good"></em></label>
+              <label class="tier-row"><span>Фронтиър</span><input id="writer_tier_frontier" type="text" list="model-catalog-list" /><em id="writer_tier_status_frontier"></em></label>
+              <label class="tier-row"><span>Локален</span><input id="writer_tier_local" type="text" /><em id="writer_tier_status_local"></em></label>
+              <div class="row">
+                <label>
+                  <span>Ниво по подразбиране</span>
+                  <select id="writer_default_tier">
+                    <option value="basic">Базов</option>
+                    <option value="good">Добър</option>
+                    <option value="frontier">Фронтиър</option>
+                    <option value="local">Локален</option>
+                  </select>
+                </label>
+                <label class="check">
+                  <input id="writer_plan_boost" type="checkbox" />
+                  <span>Библията и планът се пишат с едно ниво по-горе (малко текст, а най-важен за историята)</span>
+                </label>
+              </div>
+              <div class="inline">
+                <button type="button" class="ghost" id="refresh-catalog">Обнови каталога</button>
+                <small class="hint" id="catalog-info"></small>
+              </div>
+              <datalist id="model-catalog-list"></datalist>
+            </div>
             <div class="row">
               <label>
                 <span>Poll start (seconds)</span>

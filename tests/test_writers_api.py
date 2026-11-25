@@ -41,11 +41,14 @@ def test_formats_listed(api):
     assert BUILTIN_FORMATS <= ids
 
 
-def test_create_uses_settings_model_and_checks_format(api):
-    api.put("/api/settings", json={"writer_model": "ollama:qwen2.5:14b"})
+def test_create_uses_settings_default_tier_and_checks_format(api):
+    api.put("/api/settings", json={"writer_default_tier": "local",
+                                   "writer_tiers": {"local": "ollama:qwen2.5:14b"}})
     slug = _create(api)
     assert slug == "mo-i-pip"
-    assert api.get(f"/api/series/{slug}").json()["series"]["writer_model"] == "ollama:qwen2.5:14b"
+    data = api.get(f"/api/series/{slug}").json()
+    assert data["series"]["writer_tier"] == "local"
+    assert data["models"]["write"] == "ollama:qwen2.5:14b"
     assert api.post("/api/series", json={"title": "X", "format_id": "nope"}).status_code == 404
     assert slug in {s["slug"] for s in api.get("/api/series").json()["series"]}
 

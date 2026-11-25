@@ -227,7 +227,9 @@ def create_app(
             "default_image_model",
             "ai_assist_enabled",
             "assist_model",
-            "writer_model",
+            "writer_tiers",
+            "writer_default_tier",
+            "writer_plan_boost",
             "per_job_spend_cap_usd",
             "daily_spend_cap_usd",
             "poll_interval_seconds",
@@ -236,6 +238,12 @@ def create_app(
             "block_unknown_cost_when_capped",
         }
         patch = {k: payload[k] for k in allowed if k in payload}
+        from app.settings_store import WRITER_TIERS
+
+        if "writer_default_tier" in patch and patch["writer_default_tier"] not in WRITER_TIERS:
+            raise ValidationFailed("Непознато ниво на сценариста.")
+        if "writer_tiers" in patch and not isinstance(patch["writer_tiers"], dict):
+            raise ValidationFailed("Нивата трябва да са обект {ниво: модел}.")
         updated = current.settings.update(patch)
         return {"settings": updated.to_dict()}
 
@@ -536,6 +544,25 @@ def create_app(
         from app.writers.formats import list_formats
 
         return {"formats": [f.model_dump() for f in list_formats(_rt(request).paths)]}
+
+    @app.get("/api/writer-tiers")
+    async def writer_tiers(request: Request) -> dict[str, Any]:
+        from app.writers.api import tiers_payload
+
+        return tiers_payload(_rt(request))
+
+    @app.get("/api/model-catalog")
+    async def model_catalog(request: Request) -> dict[str, Any]:
+        cached = _rt(request).model_catalog.load()
+        return cached or {"fetched_at": None, "models": []}
+
+    @app.post("/api/model-catalog/refresh")
+    async def refresh_model_catalog(request: Request) -> dict[str, Any]:
+        from app.writers.api import tiers_payload
+
+        current = _rt(request)
+        data = await current.model_catalog.refresh()
+        return {**tiers_payload(current), "models": data["models"]}
 
     @app.get("/api/series")
     async def list_series(request: Request) -> dict[str, Any]:

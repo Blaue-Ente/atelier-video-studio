@@ -9,6 +9,8 @@ from typing import Any
 
 from app.errors import AtelierError
 
+TIER_CHOICES = ["basic", "good", "frontier", "local"]
+
 
 def add_series_parser(sub: Any) -> None:
     series = sub.add_parser("series", help="Write whole series: bible, outline, pilot, episodes")
@@ -28,9 +30,15 @@ def add_series_parser(sub: Any) -> None:
     new.add_argument("--extra-cast", default="")
     new.add_argument("--style", default=None, help="Visual style id")
     new.add_argument("--aspect", default=None, choices=["16:9", "9:16"])
-    new.add_argument("--model", default=None, help="Writer model; ollama:<name> writes locally")
+    new.add_argument("--tier", default=None, choices=TIER_CHOICES,
+                     help="Writer tier (models are set in Settings); default from Settings")
+    new.add_argument("--model", default=None, help="Exact writer model instead of a tier; ollama:<name> is local")
     new.add_argument("--language", default=None)
     new.add_argument("--json", action="store_true", dest="as_json")
+
+    tiers = cmds.add_parser("tiers", help="Show the writer tiers and whether their models still exist")
+    tiers.add_argument("--refresh", action="store_true", help="Reload the OpenRouter model catalog first")
+    tiers.add_argument("--json", action="store_true", dest="as_json")
 
     lst = cmds.add_parser("list", help="List series")
     lst.add_argument("--json", action="store_true", dest="as_json")
@@ -49,7 +57,8 @@ def add_series_parser(sub: Any) -> None:
 
     setp = cmds.add_parser("set", help="Change settings of an existing series (model, language, ...)")
     setp.add_argument("slug")
-    setp.add_argument("--model", default=None, help="Writer model; ollama:<name> writes locally")
+    setp.add_argument("--tier", default=None, choices=TIER_CHOICES)
+    setp.add_argument("--model", default=None, help="Exact writer model (switches the series to custom)")
     setp.add_argument("--language", default=None)
     setp.add_argument("--aspect", default=None, choices=["16:9", "9:16"])
     setp.add_argument("--style", default=None, help="Visual style id")
@@ -89,7 +98,7 @@ def _echo(stage: str, done: int, total: int, message: str) -> None:
 
 
 async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
-    from app.writers.api import create_series, review_pilot, series_payload, update_series
+    from app.writers.api import create_series, review_pilot, series_payload, tiers_payload, update_series
     from app.writers.export import export_episode, export_pilot
     from app.writers.formats import get_format, list_formats
 
@@ -117,6 +126,8 @@ async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
             "style_id": args.style,
             "writer_model": args.model or "",
         }
+        if args.tier:
+            payload["writer_tier"] = args.tier
         if args.aspect:
             payload["aspect"] = args.aspect
         if args.language:
@@ -125,8 +136,27 @@ async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
         if args.as_json:
             _print(series.model_dump())
         else:
+            models = rt.writers.models_for(series)
             print(f"slug      {series.slug}")
-            print(f"model     {series.writer_model}")
+            print(f"tier      {series.writer_tier}")
+            print(f"model     {models['write']}")
+        return 0
+    if cmd == "tiers":
+        if args.refresh:
+            await rt.model_catalog.refresh()
+        data = tiers_payload(rt)
+        if args.as_json:
+            _print(data)
+            return 0
+        fetched = data["catalog"]["fetched_at"] or "never (use --refresh)"
+        print(f"catalog   {fetched}")
+        for tier, model in data["tiers"].items():
+            mark = " (default)" if tier == data["default_tier"] else ""
+            state = data["status"][tier]
+            price = ""
+            if state.get("state") == "ok":
+                price = f"  ${state['input_per_m']}/${state['output_per_m']} per 1M"
+            print(f"{tier:9} {model:40} {state['state']}{price}{mark}")
         return 0
     if cmd == "list":
         items = rt.series_runner.list()
@@ -158,6 +188,8 @@ async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
         return 0
     if cmd == "set":
         changes: dict[str, Any] = {}
+        if args.tier is not None:
+            changes["writer_tier"] = args.tier
         if args.model is not None:
             changes["writer_model"] = args.model.strip()
         if args.language is not None:
@@ -173,7 +205,8 @@ async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
         if args.as_json:
             _print(series.model_dump())
         else:
-            print(f"model     {series.writer_model}")
+            print(f"tier      {series.writer_tier}")
+            print(f"model     {rt.writers.models_for(series)['write']}")
             print(f"language  {series.language}")
             print(f"aspect    {series.aspect}")
             print(f"notes     {len(series.feedback)}")
