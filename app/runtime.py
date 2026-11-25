@@ -20,6 +20,9 @@ from app.service import JobService
 from app.settings_store import SettingsStore
 from app.tts.registry import TTSRegistry
 from app.worker import JobWorker
+from app.writers.engine import WritersRoom
+from app.writers.runner import SeriesRunner
+from app.writers.store import SeriesStore
 
 
 @dataclass
@@ -38,6 +41,9 @@ class Runtime:
     ffmpeg: Ffmpeg
     montage: MontageService
     worker: JobWorker
+    series: SeriesStore
+    writers: WritersRoom
+    series_runner: SeriesRunner
 
 
 def build_runtime(
@@ -87,6 +93,10 @@ def build_runtime(
     llm = JsonLLM(secrets, chat_fn=llm_fn)
     montage = MontageService(paths, db, gallery, tts, ffmpeg, service, image_service, polish, llm=llm)
     worker = JobWorker(db, registry, service, settings, gallery=gallery, montage=montage)
+    series = SeriesStore(paths)
+    # The writers room shares Montage's model client (cloud or local ollama: models).
+    writers = WritersRoom(paths, series, llm, consistency)
+    series_runner = SeriesRunner(series, writers)
     return Runtime(
         paths=paths,
         secrets=secrets,
@@ -102,4 +112,7 @@ def build_runtime(
         ffmpeg=ffmpeg,
         montage=montage,
         worker=worker,
+        series=series,
+        writers=writers,
+        series_runner=series_runner,
     )

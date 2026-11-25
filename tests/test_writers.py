@@ -371,3 +371,78 @@ async def test_run_all_from_scratch(room):
     assert room.store.read_bible(slug) and room.store.read_outline(slug) and room.store.read_pilot(slug)
     assert room.store.episode_numbers(slug) == [1, 2]
     assert {"bible", "outline", "pilot", "episodes"} <= set(seen)
+
+
+# ---------- Task 6: runner, export, runtime ----------
+
+
+@pytest.fixture
+def mrt(montage_runtime):
+    """The full runtime (Montage included) with a fake writer model."""
+    fake = FakeWriterLLM()
+    montage_runtime.montage.llm.chat_fn = fake
+    montage_runtime.writers.fake = fake
+    return montage_runtime
+
+
+def test_runtime_wires_the_writers_room(mrt):
+    assert mrt.writers.llm is mrt.montage.llm
+    assert mrt.settings.current.writer_model == "x-ai/grok-4-fast"
+
+
+async def test_runner_reports_done(mrt):
+    slug = _new_series(mrt.writers, episode_count=1)
+    progress = mrt.series_runner.start(slug, "all")
+    assert progress["state"] == "running"
+    with pytest.raises(AtelierError) as info:
+        mrt.series_runner.start(slug, "all")
+    assert info.value.status_code == 409
+    await mrt.series_runner.wait(slug)
+    assert mrt.series_runner.status(slug)["state"] == "done"
+    assert mrt.series.episode_numbers(slug) == [1]
+
+
+async def test_runner_error_state_on_failure(mrt):
+    slug = _new_series(mrt.writers, episode_count=1)
+    mrt.writers.fake.fail_on = lambda stage, user: stage == "outline"
+    mrt.series_runner.start(slug, "all")
+    await mrt.series_runner.wait(slug)
+    status = mrt.series_runner.status(slug)
+    assert status["state"] == "error" and "model went away" in status["message"]
+    assert mrt.series.read_bible(slug) is not None
+
+
+def test_running_without_task_becomes_interrupted(mrt):
+    slug = _new_series(mrt.writers)
+    series = mrt.series.load(slug)
+    series.progress = {"state": "running", "stage": "episodes", "done": 1, "total": 3, "message": ""}
+    mrt.series.save(series)
+    assert mrt.series_runner.status(slug)["state"] == "interrupted"
+    assert mrt.series.load(slug).progress["state"] == "interrupted"
+
+
+async def test_export_episode_creates_project_with_hero_and_style(mrt):
+    from app.writers.export import export_episode, export_pilot
+
+    mrt.consistency.save_character({"id": "pip", "name": "Pip", "description": "fox", "profile": {"style_id": "anime-ghibli"}})
+    slug = _new_series(mrt.writers, episode_count=1, cast=["pip"], style_id="pixar-3d", aspect="9:16")
+    await mrt.writers.run(slug, "all")
+    name = export_episode(mrt.montage, mrt.series, slug, 1)
+    assert name == f"{slug}-e01"
+    project = mrt.montage.get_project(name)
+    assert len(project.scenes) == 3
+    assert project.style_id == "pixar-3d" and project.character_id == "pip" and project.aspect == "9:16"
+    with pytest.raises(AtelierError) as info:
+        export_episode(mrt.montage, mrt.series, slug, 1)
+    assert info.value.status_code == 409
+    export_episode(mrt.montage, mrt.series, slug, 1, overwrite=True)
+    assert export_pilot(mrt.montage, mrt.series, slug) == f"{slug}-pilot"
+    assert len(mrt.montage.get_project(f"{slug}-pilot").scenes) == 2
+
+
+def test_export_missing_episode_fails(mrt):
+    from app.writers.export import export_episode
+
+    slug = _new_series(mrt.writers)
+    with pytest.raises(ValidationFailed):
+        export_episode(mrt.montage, mrt.series, slug, 1)
