@@ -168,10 +168,10 @@ Each scene is fitted to its narration length: stills get a Ken Burns pan/zoom; c
 
 After Narrate, the unit of picture is a **beat** (one sentence or clause), not a scene. Old projects without `beats` still render with the v1.2 Ken Burns + xfade path.
 
-1. **Storyboard** — deterministic split from word timestamps (merge < 1.2 s, split > 6 s at a comma or conjunction), then an OpenRouter **Grok** text model (`x-ai/grok-4-fast` by default) fills shot type, motion, overlay, SFX, and prompt as strict JSON. Invalid JSON is retried once, then a deterministic fallback is kept. A rule engine then forbids two identical shot sizes in a row, static holds over 8 s, and phone/screen copy inside the image prompt (that copy is an overlay).
+1. **Storyboard** — deterministic split from word timestamps (merge < 1.2 s, split > 6 s at a comma or conjunction), then an OpenRouter text model (`openai/gpt-6-luna` by default) fills shot type, motion, overlay, SFX, and prompt as strict JSON. Invalid JSON is retried once, then a deterministic fallback is kept. A rule engine then forbids two identical shot sizes in a row, static holds over 8 s, and phone/screen copy inside the image prompt (that copy is an overlay).
 2. **Hook Builder** — three cold-open variants (flash-forward, in medias res, contradiction), scored against the checklist in `docs/storytelling_method.md`. Apply one to prepend scene `s00-hook` with 1.5–3 s punch-in beats. The “A fictional story” disclaimer is a lower-third overlay, not spoken.
 3. **Stills** — one new image about every two beats (`reuse_of` + a different crop/motion). Estimate → confirm. Negative prompt: `text, letters, watermark, logo, extra fingers, photoreal skin`. i2v is only for hero beats (`motion=i2v` or a hero flag), also estimate → confirm. Preview never runs i2v.
-4. **Match Review** — a non-LLM linter plus optional Grok vision (`x-ai/grok-2-vision-1212`). Vision is paid: estimate first. Flags `match<3`, identity drift, and generated letters. A contact sheet PNG is written for the mute test.
+4. **Match Review** — a non-LLM linter plus optional vision review (`openai/gpt-6-luna` by default). Vision is paid: estimate first. Flags `match<3`, identity drift, and generated letters. A contact sheet PNG is written for the mute test.
 5. **Beat render** — hard cuts snapped 0.15 s before word starts, motion presets (push-in, pan, punch-in, shake…), Pillow overlays (phone / time / day / lower third) using the bundled OFL font, CC0 SFX on the word (`adelay` + amix), music bed ducked about −20 dB with a `stop` cue for silence. Loudnorm stays **−14 LUFS**.
 6. **Packaging check** — title, thumbnail concept, frame 1, and first spoken line, pass/fail.
 
@@ -239,6 +239,51 @@ python -m pip install faster-whisper
 ```
 
 Or extras: `pip install -e ".[tts-kokoro]"`, `".[tts-piper]"`, `".[align]"`.
+
+## Writers room (Сценарий)
+
+The **Сценарий** tab writes a whole series from one idea, before any image or video is made:
+
+1. **Bible**: the world, the tone and every character (want, need, flaw, voice, what they never do). Heroes picked from the catalog keep their names and looks.
+2. **Season outline**: exactly the requested number of episodes. In **serial** mode the season follows a three-act arc (turns at about 25%, 50% and 75%) and every episode ends on a cliffhanger. In **episodic** mode every episode is standalone and the characters never change (for example funny situations with the same cast).
+3. **Pilot**: a 60-second spot to test the style. Send it to Montage, watch it, then approve it or send it back with notes. Notes become mandatory producer notes for everything written afterwards.
+4. **Episodes**: written scene by scene (so small local models can handle long episodes), with quick checks for length, greeting and ending.
+5. **To Montage**: each episode becomes a Montage project with its scenes split, the series style and the main hero locked.
+
+Writing formats (horror narration, true story, micro-series, sitcom shorts, explainer, history POV, sleep story) are YAML files in `config/writing_formats/`. Copy one to `data/writing_formats/` with the same `id` to change it, or add your own.
+
+Each series picks a writer tier: **Базов** (`openai/gpt-6-luna`), **Добър** (`anthropic/claude-sonnet-5.5`), **Фронтиър** (`anthropic/claude-opus-5.5`) or **Локален** (`ollama:gemma4:12b`), or its own model. The model behind each tier is set in Settings, so changing it there moves every series on that tier. By default the bible and the outline run one tier up: they are short but carry the story. „Обнови каталога“ in Settings loads the public OpenRouter model list (no key) and flags a tier whose model has disappeared. Projects that still name the retired `x-ai/grok-4-fast` or `x-ai/grok-2-vision-1212` are sent to `openai/gpt-6-luna`. A local model that does not fit the graphics card is retried on the CPU automatically (slower, but it runs).
+
+Style references: in step „0 Референции“ (or `series refs`) drop liked videos into the series folder or paste a video or channel link, then „Анализирай“. Atelier turns each one into a transcript (`yt-dlp` captions or `faster-whisper`, both optional: `pip install yt-dlp faster-whisper`), words per minute, shot length and still frames, and condenses them into style notes that every later prompt follows. Only the style is imitated, never the content.
+
+An agent can run the same flow from the CLI. See [docs/writers-room-agent.md](docs/writers-room-agent.md):
+
+```bash
+python -m app series formats
+python -m app series new --title "Fox Tales" --format sitcom-shorts --episodes 8 --minutes 2 --cast pip --json
+python -m app series generate fox-tales --stage bible
+python -m app series generate fox-tales --stage outline
+python -m app series generate fox-tales --stage pilot
+python -m app series pilot-review fox-tales --approve
+python -m app series generate fox-tales --stage episodes
+python -m app series export fox-tales --episode 1
+python -m app series set fox-tales --model ollama:gemma4:12b   # change the writer model later
+python -m app series generate fox-tales --resume               # continue a run that stopped
+```
+
+A run that stops (error, closed server) keeps what it finished; „Продължи“ in the tab, or `--resume`, repeats the same request and skips the finished parts. A run started from the CLI shows as running in the tab too, and the other side refuses to start a second one on the same series.
+
+## Your own photos and clips
+
+- **Import:** upload in the Gallery, or `python -m app import clip1.mp4 photo.jpg song.mp3`.
+- **As a Montage shot:** pick any gallery image or clip in the beat table's „кадър“ column; the renderer uses it instead of generating one (clips are sped, looped or trimmed to the line; photos get the beat's motion).
+- **Join into one video:** in the Gallery press „+ Съедини“ on clips and photos in the order you want, then „Съедини“. Or from the CLI:
+
+```bash
+python -m app join --file intro.mp4 --file photo.jpg --asset <gallery-id> --aspect 9:16 --fade 0.5 --music song.mp3
+```
+
+Each piece is re-encoded to the same size (clips keep their whole frame on a black background), 30 fps and stereo 48 kHz; photos stay `--image-seconds` (default 4) with a slow zoom; `--no-audio` drops the clips' own sound. The result lands in the gallery.
 
 ## CLI (assistant bot)
 
@@ -316,6 +361,8 @@ You can also add **manual model entries** per video provider from Settings (id, 
 | `data/styles/` | Consistency styles |
 | `data/cache/` | Cached OpenRouter catalogues |
 | `data/cache/tts/` | Narration WAV cache (engine/voice/hash) |
+| `data/series/` | One folder per series: `series.json`, `bible.json`, `outline.json`, `pilot.md`, `episodes/eNN.md` |
+| `data/writing_formats/` | Your own or changed writing formats (override `config/writing_formats/`) |
 | `data/projects/` | One folder per project: `project.json` + `hero/` (locked hero copy) |
 | `data/render/` | Working files for an episode (WAV, SRT, preview/final MP4, contact sheet) |
 | `data/sfx/` | Runtime copies of CC0 procedural SFX (phone buzz, knock, bed) |

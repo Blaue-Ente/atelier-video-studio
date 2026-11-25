@@ -1,0 +1,20 @@
+id: sitcom-shorts
+name: Весели случки, един и същ състав
+description: Самостоятелни смешни случки със същите герои. Без обща сюжетна линия, героите не се променят.
+default_mode: episodic
+minutes: {min: 1, max: 5, default: 2}
+pov: third
+hook: >-
+  Open on the comic premise in one sentence: who wants what, and why it will go wrong.
+structure: >-
+  Setup, escalation by the rule of three (each attempt bigger and sillier), payoff with a twist
+  that comes from a character's known trait. A small button joke at the very end.
+pacing: Brisk. Jokes land on the last word of a sentence. Let one beat of silence before the payoff.
+ending: Resolve the situation fully; the status quo returns so the next episode can start fresh.
+do:
+  - Comedy comes from character, not random events.
+  - Reuse running gags and catchphrases, but vary the situation.
+  - Keep it friendly for all ages unless told otherwise.
+dont:
+  - Characters never learn a lesson that changes who they are.
+  - No situation repeats from earlier episodes.

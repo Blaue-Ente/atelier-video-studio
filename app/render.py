@@ -363,6 +363,12 @@ class Renderer:
             progress(90, "Grade / subs / watermark")
         dest = dest or work / ("preview.mp4" if preview else ("shorts.mp4" if shorts else "final.mp4"))
         self._finish(plan, mixed, dest)
+        # Per-shot clips and intermediate mixes can be gigabytes; only the finished video is kept.
+        made = [*clip_paths, work / "visual.mp4", work / "visual-padded.mp4", mixed,
+                work / "visual.concat.txt", work / "visual.silence.wav"]
+        for path in made:
+            if path != dest:
+                path.unlink(missing_ok=True)
         if progress:
             progress(100, "Render complete")
         return dest, plan
@@ -627,10 +633,12 @@ class Renderer:
         filters = ["[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo[narr]"]
         map_audio = "[narr]"
         if music and music.is_file():
+            # The voice both drives the ducking and is mixed in; a labelled output feeds one filter only.
+            filters[0] = "[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[narr][narrkey]"
             args += ["-i", str(music)]
             filters.append("[2:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.35[mus]")
             filters.append(
-                "[mus][narr]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
+                "[mus][narrkey]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
             )
             filters.append("[ducked][narr]amix=inputs=2:duration=longest:dropout_transition=2[mix]")
             map_audio = "[mix]"
@@ -667,6 +675,8 @@ class Renderer:
         music = Path(plan.music) if plan.music else None
         map_voice = "[narr]"
         if music and music.is_file():
+            # The voice both drives the ducking and is mixed in; a labelled output feeds one filter only.
+            filters[0] = "[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[narr][narrkey]"
             args += ["-i", str(music)]
             mus_label = f"{next_index}:a"
             next_index += 1
@@ -678,7 +688,7 @@ class Renderer:
             mus_chain += "[mus]"
             filters.append(mus_chain)
             filters.append(
-                "[mus][narr]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
+                "[mus][narrkey]sidechaincompress=threshold=0.05:ratio=8:attack=40:release=280:makeup=2[ducked]"
             )
             filters.append("[ducked][narr]amix=inputs=2:duration=longest:dropout_transition=2[mix]")
             map_voice = "[mix]"

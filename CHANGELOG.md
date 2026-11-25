@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- New **Сценарий** tab (writers room): a whole series from one idea. It writes the bible, then the season outline, then a 60-second pilot for style approval, then the episodes scene by scene, and sends each to Montage as a ready project.
+- Two modes: **serial** (three-act season arc, cliffhangers) and **episodic** (standalone episodes, characters never change).
+- Seven writing formats as editable YAML (`config/writing_formats/`, overrides in `data/writing_formats/`).
+- Works with cloud models or fully local `ollama:` models; new setting `writer_model`.
+- Per-series settings (model, language, aspect, producer notes) in the tab and via `series set`.
+- „Продължи“ / `series generate --resume` repeats the stopped request and skips finished parts; runs from the CLI and the server see each other.
+- Local Ollama calls get a context window sized to the prompt (8k–32k tokens) instead of Ollama's small default; a model that does not fit the graphics card is retried on the CPU.
+- **Join clips and photos** into one video (Gallery „+ Съедини“, `POST /api/join`, `python -m app join`): every piece is normalised to one size, frame rate and audio format; clips keep their whole frame and (optionally) their sound, photos get a slow Ken Burns move; cuts or crossfades; optional music under.
+- **Your own media as Montage shots**: a „кадър“ column in the beat table (`PUT /api/projects/{name}/beats/{beat}/media`), and `python -m app import FILE...` to bring photos, clips and music into the gallery.
+- **Style references** (step „0 Референции“, `series refs`): videos dropped in the series folder or links to videos/channels are turned into transcripts, pace and shot-length numbers and still frames, then into style notes every prompt follows (style only, never content). Optional tools: `yt-dlp`, `faster-whisper`.
+- Writer tiers **Базов / Добър / Фронтиър / Локален** (models set in Settings, `series tiers`); bible and outline can run one tier up.
+- „Обнови каталога“ loads the public OpenRouter model list and flags tier models that disappeared.
+- `x-ai/grok-4-fast` and `x-ai/grok-2-vision-1212` were removed from OpenRouter: the defaults are now `openai/gpt-6-luna`, and saved projects naming the old ids are redirected.
+- CLI `python -m app series …` for an AI agent, guide in `docs/writers-room-agent.md`.
+- The CLI now prints UTF-8 even when its output is piped on Windows.
+- Fix: the Montage storyboard was thrown away whenever the model wrote a side field loosely (e.g. `sfx` as a sentence), so stills were drawn from raw narration lines. Loose fields are now coerced and the storyboard kept.
+- Stills: no forced "stylized" look or "photoreal skin" negative (the project style sets the look), no quoted dialogue in fallback prompts, and the locked hero's face only in beats that show the hero.
+- Cloud image models without a negative-prompt field get Montage's default negatives as "Avoid: …" in the prompt.
+- One still refused by a provider (e.g. a content filter) is skipped and reported; the episode's other stills are kept.
+- Token-priced OpenRouter image estimates use ~4096 output tokens per image (measured), not 1670, which under-estimated by about 2.3x.
+
 ## 1.4.0
 
 - fal.ai is a first-class video provider next to OpenRouter. Atelier submits to `https://queue.fal.run/<model>` with `Authorization: Key $FAL_KEY`, polls status, fetches the result, and stores the MP4 in the gallery.

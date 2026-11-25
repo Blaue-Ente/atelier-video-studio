@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Any, Callable
 
 from app.beats import flatten_beats
 from app.db import Database, dump_params, utcnow
-from app.errors import ValidationFailed
+from app.errors import ProviderError, ValidationFailed
 from app.ffmpeg_util import Ffmpeg, GRADE_PRESETS
 from app.gallery import Gallery
 from app.hook import apply_hook, propose_hooks
@@ -71,6 +72,23 @@ class MontageService:
             return character_id
         return character_id if self.images.consistency.has_character(character_id) else None
 
+    def _hero_for_beat(self, project: MontageProject, beat) -> str | None:
+        """The locked hero, only for beats that show them, so other people do not get the hero's face."""
+        hero = self._character_id(project)
+        if not hero or not beat.subject:
+            return None
+        names = {hero.lower()}
+        try:
+            full = (self.images.consistency.get_character(hero).name or "").lower()
+        except Exception:
+            full = ""
+        names |= {full, *full.split()} - {""}
+        if any(str(item).strip().lower() in names for item in beat.subject):
+            return hero
+        # Deterministic beats only know that *someone* is on screen; trust the line naming the hero.
+        words = set(re.findall(r"[\w'-]+", (beat.text or "").lower()))
+        return hero if words & names else None
+
     def capabilities(self) -> dict[str, Any]:
         return {
             "ffmpeg": self.ffmpeg.public_info(),
@@ -113,7 +131,7 @@ class MontageService:
         style_id = hero.profile.get("style_id")
         warnings = []
         if not hero.image_paths:
-            warnings.append("Героят няма портрети. Без тях всяка сцена ще го рисува малко различно.")
+            warnings.append("Ð“ÐµÑ€Ð¾ÑÑ‚ Ð½ÑÐ¼Ð° Ð¿Ð¾Ñ€Ñ‚Ñ€ÐµÑ‚Ð¸. Ð‘ÐµÐ· Ñ‚ÑÑ… Ð²ÑÑÐºÐ° ÑÑ†ÐµÐ½Ð° Ñ‰Ðµ Ð³Ð¾ Ñ€Ð¸ÑÑƒÐ²Ð° Ð¼Ð°Ð»ÐºÐ¾ Ñ€Ð°Ð·Ð»Ð¸Ñ‡Ð½Ð¾.")
         return {
             "confirm_required": True,
             "hero": {**hero.to_public_dict(), "style_id": style_id},
@@ -140,7 +158,7 @@ class MontageService:
         scenes = [SceneState.from_script(s) for s in split_script(script)]
         if not scenes:
             raise ValidationFailed(
-                "No scenes found. A # title is not a scene — use ## headings, Scene: labels, "
+                "No scenes found. A # title is not a scene â€” use ## headings, Scene: labels, "
                 "or paragraphs. The grey placeholder text is not the script; type or keep the sample."
             )
         hook = []
@@ -424,14 +442,21 @@ class MontageService:
         project = self.store.load(name)
         beats = flatten_beats(project.scenes)
         filled = []
+        failed = []
         spent = 0.0
         for beat in unique_image_beats(beats):
             if beat.asset_id:
                 continue
-            image = await self.images.generate(self._beat_image_payload(project, beat))
+            try:
+                image = await self.images.generate(self._beat_image_payload(project, beat))
+            except ProviderError as exc:
+                # One refused still (a content filter, a provider hiccup) must not cost the ones already made.
+                failed.append({"beat_id": beat.id, "error": getattr(exc, "message", None) or str(exc)})
+                continue
             assets = image.get("assets") or []
             if assets:
                 beat.asset_id = assets[0]["id"]
+                self.store.save(project)  # keep paid stills even if a later step stops the run
             spent += float(image.get("actual_cost") or 0)
             hero = animate or beat.motion == "i2v" or "hero" in (beat.flags or [])
             if hero and project.video_model and assets:
@@ -457,7 +482,8 @@ class MontageService:
             filled.append({"beat_id": beat.id, "asset_id": beat.asset_id})
         apply_reuse_assets(beats)
         self.store.save(project)
-        return {"project": project.to_dict(), "filled": filled, "spent_usd": spent, "estimate": preview["estimate"]}
+        return {"project": project.to_dict(), "filled": filled, "failed": failed, "spent_usd": spent,
+                "estimate": preview["estimate"]}
 
     def _beat_image_payload(self, project: MontageProject, beat) -> dict[str, Any]:
         refs = []
@@ -470,10 +496,11 @@ class MontageService:
             "model": project.image_model,
             "prompt": beat.prompt or beat.text,
             "negative_prompt": NEGATIVE_STILL,
+            "negative_prompt_optional": True,  # local flux models take none; skip it instead of failing
             "n": 1,
             "aspect_ratio": project.aspect or "16:9",
             "project": project.name,
-            "character_id": self._character_id(project) if beat.subject else None,
+            "character_id": self._hero_for_beat(project, beat),
             "style_id": project.style_id,
             "reference_asset_ids": refs,
         }

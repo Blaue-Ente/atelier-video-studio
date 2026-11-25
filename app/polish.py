@@ -43,8 +43,10 @@ class PolishHelper:
             "HTTP-Referer": "http://127.0.0.1",
             "X-Title": "Atelier Montage Polish",
         }
+        from app.llm import RETIRED_MODELS
+
         payload = {
-            "model": model_id,
+            "model": RETIRED_MODELS.get(model_id, model_id),
             "messages": [
                 {"role": "system", "content": SYSTEM},
                 {"role": "user", "content": body},

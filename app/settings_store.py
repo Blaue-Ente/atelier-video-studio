@@ -1,10 +1,28 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from app.paths import Paths
+
+WRITER_TIERS = ("basic", "good", "frontier", "local")
+# Checked against openrouter.ai/api/v1/models on 2026-11-25. "Обнови каталога" in Settings
+# shows when one of them disappears.
+DEFAULT_WRITER_TIERS = {
+    "basic": "openai/gpt-6-luna",
+    "good": "anthropic/claude-sonnet-5.5",
+    "frontier": "anthropic/claude-opus-5.5",
+    "local": "ollama:gemma4:12b",
+}
+
+
+def normalize_tiers(value: object) -> dict:
+    """Every tier present, each a non-empty model id; unknown keys dropped."""
+    given = value if isinstance(value, dict) else {}
+    return {
+        tier: (str(given.get(tier) or "").strip() or DEFAULT_WRITER_TIERS[tier]) for tier in WRITER_TIERS
+    }
 
 
 @dataclass
@@ -16,6 +34,11 @@ class AppSettings:
     default_image_model: str = "flux2-klein-4b"
     ai_assist_enabled: bool = False
     assist_model: str = "ollama:qwen2.5:7b"
+    # Writers room: a series picks a tier; the tier's model is looked up at run time, so
+    # changing a tier here moves every series on it to the new model.
+    writer_tiers: dict = field(default_factory=lambda: dict(DEFAULT_WRITER_TIERS))
+    writer_default_tier: str = "good"
+    writer_plan_boost: bool = True  # bible and outline run one tier up (few tokens, most story)
     per_job_spend_cap_usd: float | None = None
     daily_spend_cap_usd: float | None = None
     poll_interval_seconds: float = 10.0
@@ -30,7 +53,11 @@ class AppSettings:
     @classmethod
     def from_dict(cls, data: dict) -> AppSettings:
         known = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
-        return cls(**{k: v for k, v in data.items() if k in known})
+        values = {k: v for k, v in data.items() if k in known}
+        values["writer_tiers"] = normalize_tiers(values.get("writer_tiers"))
+        if values.get("writer_default_tier") not in WRITER_TIERS:
+            values.pop("writer_default_tier", None)
+        return cls(**values)
 
 
 class SettingsStore:

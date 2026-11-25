@@ -227,6 +227,9 @@ def create_app(
             "default_image_model",
             "ai_assist_enabled",
             "assist_model",
+            "writer_tiers",
+            "writer_default_tier",
+            "writer_plan_boost",
             "per_job_spend_cap_usd",
             "daily_spend_cap_usd",
             "poll_interval_seconds",
@@ -235,6 +238,12 @@ def create_app(
             "block_unknown_cost_when_capped",
         }
         patch = {k: payload[k] for k in allowed if k in payload}
+        from app.settings_store import WRITER_TIERS
+
+        if "writer_default_tier" in patch and patch["writer_default_tier"] not in WRITER_TIERS:
+            raise ValidationFailed("Непознато ниво на сценариста.")
+        if "writer_tiers" in patch and not isinstance(patch["writer_tiers"], dict):
+            raise ValidationFailed("Нивата трябва да са обект {ниво: модел}.")
         updated = current.settings.update(patch)
         return {"settings": updated.to_dict()}
 
@@ -528,6 +537,143 @@ def create_app(
             raise HTTPException(status_code=404, detail="Reference image missing on disk")
         return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
 
+    # ---------- Writers room: series written from one idea ----------
+
+    @app.get("/api/writing-formats")
+    async def writing_formats(request: Request) -> dict[str, Any]:
+        from app.writers.formats import list_formats
+
+        return {"formats": [f.model_dump() for f in list_formats(_rt(request).paths)]}
+
+    @app.get("/api/writer-tiers")
+    async def writer_tiers(request: Request) -> dict[str, Any]:
+        from app.writers.api import tiers_payload
+
+        return tiers_payload(_rt(request))
+
+    @app.get("/api/model-catalog")
+    async def model_catalog(request: Request) -> dict[str, Any]:
+        cached = _rt(request).model_catalog.load()
+        return cached or {"fetched_at": None, "models": []}
+
+    @app.post("/api/model-catalog/refresh")
+    async def refresh_model_catalog(request: Request) -> dict[str, Any]:
+        from app.writers.api import tiers_payload
+
+        current = _rt(request)
+        data = await current.model_catalog.refresh()
+        return {**tiers_payload(current), "models": data["models"]}
+
+    @app.get("/api/series")
+    async def list_series(request: Request) -> dict[str, Any]:
+        return {"series": _rt(request).series_runner.list()}
+
+    @app.post("/api/series")
+    async def create_series_api(request: Request) -> dict[str, Any]:
+        from app.writers.api import create_series
+
+        series = create_series(_rt(request), await request.json())
+        return {"series": series.model_dump()}
+
+    @app.get("/api/series/{slug}")
+    async def get_series(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import series_payload
+
+        return series_payload(_rt(request), slug)
+
+    @app.put("/api/series/{slug}")
+    async def put_series(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import series_payload, update_series
+
+        update_series(_rt(request), slug, await request.json())
+        return series_payload(_rt(request), slug)
+
+    @app.delete("/api/series/{slug}")
+    async def delete_series_api(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import delete_series
+
+        delete_series(_rt(request), slug)
+        return {"ok": True}
+
+    @app.post("/api/series/{slug}/generate")
+    async def generate_series(request: Request, slug: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        if payload.get("resume"):
+            return {"progress": _rt(request).series_runner.resume(slug)}
+        numbers = [int(n) for n in payload.get("episodes") or []]
+        progress = _rt(request).series_runner.start(
+            slug,
+            str(payload.get("stage") or "all"),
+            numbers or None,
+            regenerate=bool(payload.get("regenerate")),
+        )
+        return {"progress": progress}
+
+    @app.get("/api/series/{slug}/references")
+    async def series_references(request: Request, slug: str) -> dict[str, Any]:
+        return _rt(request).writers.references.payload(slug)
+
+    @app.post("/api/series/{slug}/references")
+    async def add_series_reference(request: Request, slug: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        current.writers.references.add(slug, str(payload.get("source") or ""), str(payload.get("notes") or ""))
+        return current.writers.references.payload(slug)
+
+    @app.put("/api/series/{slug}/references/{item_id}")
+    async def edit_series_reference(request: Request, slug: str, item_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        current.writers.references.set_notes(slug, item_id, str(payload.get("notes") or ""))
+        return current.writers.references.payload(slug)
+
+    @app.delete("/api/series/{slug}/references/{item_id}")
+    async def delete_series_reference(request: Request, slug: str, item_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        current.writers.references.remove(slug, item_id)
+        return current.writers.references.payload(slug)
+
+    @app.put("/api/series/{slug}/episodes/{number}")
+    async def put_series_episode(request: Request, slug: str, number: int) -> dict[str, Any]:
+        from app.writers.api import save_episode, series_payload
+
+        payload = await request.json()
+        save_episode(_rt(request), slug, number, str(payload.get("script") or ""))
+        return series_payload(_rt(request), slug)
+
+    @app.put("/api/series/{slug}/pilot")
+    async def put_series_pilot(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import save_pilot, series_payload
+
+        payload = await request.json()
+        save_pilot(_rt(request), slug, str(payload.get("script") or ""))
+        return series_payload(_rt(request), slug)
+
+    @app.post("/api/series/{slug}/pilot/review")
+    async def review_series_pilot(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.api import review_pilot
+
+        payload = await request.json()
+        series = review_pilot(_rt(request), slug, bool(payload.get("approved")), str(payload.get("notes") or ""))
+        return {"series": series.model_dump()}
+
+    @app.post("/api/series/{slug}/export")
+    async def export_series(request: Request, slug: str) -> dict[str, Any]:
+        from app.writers.export import export_episode, export_pilot
+
+        current = _rt(request)
+        payload = await request.json()
+        overwrite = bool(payload.get("overwrite"))
+        if str(payload.get("target") or "") == "pilot":
+            name = export_pilot(current.montage, current.series, slug, overwrite=overwrite)
+        else:
+            try:
+                number = int(payload.get("number"))
+            except (TypeError, ValueError) as exc:
+                raise ValidationFailed("Избери номер на епизод.") from exc
+            name = export_episode(current.montage, current.series, slug, number, overwrite=overwrite)
+        return {"project": name}
+
     @app.get("/api/tts")
     async def tts_engines(request: Request) -> dict[str, Any]:
         current = _rt(request)
@@ -600,6 +746,45 @@ def create_app(
         payload["name"] = name
         project = _rt(request).montage.save_project(payload)
         return {"project": project.to_dict()}
+
+    @app.put("/api/projects/{name}/beats/{beat_id}/media")
+    async def set_beat_media(request: Request, name: str, beat_id: str) -> dict[str, Any]:
+        """Use a gallery image or clip (for example one the person uploaded) as this beat's shot."""
+        current = _rt(request)
+        payload = await request.json()
+        asset_id = payload.get("asset_id") or None
+        if asset_id:
+            asset = current.gallery.get(str(asset_id))
+            if asset.kind not in {"image", "video"}:
+                raise ValidationFailed("За кадър става само снимка или видео.")
+        store = current.montage.store
+        project = store.load(name)
+        beat = next((b for scene in project.scenes for b in scene.beats if b.id == beat_id), None)
+        if beat is None:
+            raise AtelierError("Няма такъв кадър.", code="not_found", status_code=404)
+        beat.asset_id = asset_id
+        beat.reuse_of = None
+        store.save(project)
+        return {"project": store.load(name).to_dict()}
+
+    @app.post("/api/join")
+    async def join_clips(request: Request) -> dict[str, Any]:
+        import asyncio
+
+        current = _rt(request)
+        payload = await request.json()
+        asset = await asyncio.to_thread(
+            current.joiner.join,
+            list(payload.get("items") or []),
+            aspect=str(payload.get("aspect") or "16:9"),
+            keep_audio=payload.get("keep_audio", True) is not False,
+            fade=float(payload.get("fade") or 0),
+            image_seconds=float(payload.get("image_seconds") or 4),
+            music_asset_id=payload.get("music_asset_id") or None,
+            music_volume=float(payload.get("music_volume") or 0.25),
+            title=str(payload.get("title") or ""),
+        )
+        return {"asset": asset.to_public_dict()}
 
     @app.delete("/api/projects/{name}")
     async def delete_project(request: Request, name: str) -> dict[str, Any]:

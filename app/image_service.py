@@ -67,6 +67,14 @@ class ImageService:
             # Models whose reference is the character's face do not take style photos as references.
             ref_style = None if model.extra.get("reference_scope") == "character" else style
             input_images = collect_reference_images(character=character, style=ref_style, extra=extras)
+        negative = _clean(payload.get("negative_prompt"))
+        if negative and model.negative_prompt is False and payload.get("negative_prompt_optional"):
+            # A built-in default (Montage's), not the person's own words: the model goes without the field.
+            # Cloud models read plain language, so it goes into the prompt (cleaner stills in the
+            # Nov 2026 Seedream test); local flux tends to draw what a prompt names, so it gets nothing.
+            if provider_id != "comfyui":
+                prompt = f"{prompt.rstrip().rstrip('.')}. Avoid: {negative.rstrip('.')}."
+            negative = None
         n = int(payload.get("n") or payload.get("count") or 1)
         width, height = parse_size(payload.get("size"))
         if width is None:
@@ -75,7 +83,7 @@ class ImageService:
             provider=provider_id,
             model=model_id,
             prompt=prompt,
-            negative_prompt=_clean(payload.get("negative_prompt")),
+            negative_prompt=negative,
             n=n,
             aspect_ratio=_clean(payload.get("aspect_ratio")),
             size=_clean(payload.get("size")),

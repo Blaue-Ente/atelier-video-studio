@@ -370,10 +370,15 @@ def _safe_prompt(beat: Beat) -> str:
         text = _QUOTE.sub("", text)
         text = re.sub(r"Apartment\s+\d+[^.]*\.?", "a phone screen lighting up", text, flags=re.I)
     text = _SCREEN_TEXT.sub("", text)
-    visual = beat.key_visual or _key_visual(beat.text)
-    return (
-        f"{beat.shot_type} shot of {visual}, {text[:160].strip()}, no text, no letters, no watermark, stylized"
-    ).strip()
+    # Quoted words end up painted on signs and screens.
+    text = re.sub(r"[“\"][^”\"]*[”\"]", "", text)
+    text = re.sub(r"\s+", " ", text).strip(" ,;—-")
+    quoted = " ".join(m.group(0) for m in _QUOTE.finditer(beat.text or ""))
+    visual = beat.key_visual or ""
+    if not visual or (quoted and visual in quoted):
+        visual = _key_visual(text)  # a quoted line as the "visual" would be painted on screen
+    # No style words here: the project style sets the look ("stylized" turned photoreal dramas into anime).
+    return f"{beat.shot_type} shot of {visual}, {text[:160].strip()}, no text, no letters, no watermark".strip()
 
 
 def apply_rules(beats: list[Beat], *, character_id: str | None = "ej-bailey") -> list[Beat]:

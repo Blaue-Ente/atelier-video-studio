@@ -6,13 +6,20 @@ import re
 from typing import Any, Callable, Awaitable
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.errors import MissingApiKey, ProviderError, ValidationFailed
 from app.secrets import SecretStore
 
-DEFAULT_STORYBOARD_MODEL = "x-ai/grok-4-fast"
-DEFAULT_VISION_MODEL = "x-ai/grok-2-vision-1212"
+DEFAULT_STORYBOARD_MODEL = "openai/gpt-6-luna"
+DEFAULT_VISION_MODEL = "openai/gpt-6-luna"
+
+# OpenRouter ids that were removed from its catalog, and what they now map to. Projects and
+# settings saved earlier still name them; sending them would fail with "model not found".
+RETIRED_MODELS = {
+    "x-ai/grok-4-fast": DEFAULT_STORYBOARD_MODEL,
+    "x-ai/grok-2-vision-1212": DEFAULT_VISION_MODEL,
+}
 
 # Local models served by Ollama. Use a model string such as "ollama:qwen2.5:7b".
 OLLAMA_PREFIX = "ollama:"
@@ -45,6 +52,30 @@ class BeatLLM(BaseModel):
     music_cue: str | None = None
     reuse_of: str | None = None
     is_hook: bool = False
+
+    # Side fields are often loosely typed by the model (a sentence for sfx, a name for subject).
+    # Coerce them instead of rejecting the whole storyboard over a sound-effect note.
+    @field_validator("sfx", mode="before")
+    @classmethod
+    def _sfx_list(cls, value: Any) -> list:
+        return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+    @field_validator("subject", mode="before")
+    @classmethod
+    def _subject_list(cls, value: Any) -> list:
+        if isinstance(value, str):
+            return [value] if value.strip() else []
+        return [str(item) for item in value if item] if isinstance(value, list) else []
+
+    @field_validator("overlay", mode="before")
+    @classmethod
+    def _overlay_dict(cls, value: Any) -> dict | None:
+        return value if isinstance(value, dict) else None
+
+    @field_validator("location_id", "music_cue", "reuse_of", mode="before")
+    @classmethod
+    def _optional_text(cls, value: Any) -> str | None:
+        return str(value) if isinstance(value, (str, int)) and str(value).strip() else None
 
 
 class StoryboardLLM(BaseModel):
@@ -93,9 +124,13 @@ class JsonLLM:
         images: list[str] | None = None,
         temperature: float = 0.3,
         retries: int = 1,
+        text_field: str | None = None,
     ) -> tuple[BaseModel | None, str]:
+        """`text_field`: when the answer is plain prose instead of JSON, use the prose as that field.
+        Some models answer a "write the narration" request with the narration itself."""
         last = "empty"
         for _attempt in range(max(1, retries + 1)):
+            raw = ""
             try:
                 raw = await self._once(
                     model=model,
@@ -109,6 +144,12 @@ class JsonLLM:
                 return schema.model_validate(data), "ok"
             except (ValidationError, ValidationFailed, json.JSONDecodeError) as exc:
                 last = str(exc)
+                prose = (raw or "").strip()
+                if text_field and prose and not prose.startswith(("{", "[", "```")):
+                    try:
+                        return schema.model_validate({text_field: prose}), "plain text"
+                    except ValidationError:
+                        pass
                 continue
             except MissingApiKey:
                 raise
@@ -152,7 +193,7 @@ class JsonLLM:
                     parts.append({"type": "image_url", "image_url": {"url": url}})
             user_content = parts
         payload = {
-            "model": model,
+            "model": RETIRED_MODELS.get(model.strip(), model.strip()),
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user_content},
@@ -203,29 +244,26 @@ class JsonLLM:
                 encoded.append(url.split(";base64,", 1)[1])
             if encoded:
                 message["images"] = encoded
+        options: dict[str, Any] = {"temperature": temperature, "num_ctx": ollama_context(system, user)}
+        if model in _OLLAMA_CPU_ONLY:
+            options["num_gpu"] = 0
         payload = {
             "model": model,
             "messages": [{"role": "system", "content": system}, message],
             "stream": False,
             "format": "json",
-            "options": {"temperature": temperature},
+            "options": options,
         }
-        try:
-            # Local CPU/low-VRAM generation can take minutes per call.
-            async with httpx.AsyncClient(transport=self._transport, timeout=600.0) as client:
-                response = await client.post(f"{ollama_base_url()}/api/chat", json=payload)
-        except httpx.HTTPError as exc:
-            raise ProviderError(
-                "Ollama is not reachable. Start it (ollama serve) or set OLLAMA_HOST.",
-                status_code=502,
-                kind="provider",
-            ) from exc
+        response = await self._ollama_post(payload)
+        detail = _ollama_error(response)
+        if response.status_code >= 400 and "num_gpu" not in options and _OUT_OF_MEMORY.search(detail):
+            # The model and its context do not fit the graphics card: run it from system RAM instead,
+            # slower but working, and keep doing so for this model.
+            _OLLAMA_CPU_ONLY.add(model)
+            payload["options"] = {**options, "num_gpu": 0}
+            response = await self._ollama_post(payload)
+            detail = _ollama_error(response)
         if response.status_code >= 400:
-            detail = ""
-            try:
-                detail = str(response.json().get("error") or "")
-            except ValueError:
-                pass
             raise ProviderError(
                 f"Ollama JSON call failed (HTTP {response.status_code}). {detail}".strip(),
                 status_code=response.status_code,
@@ -233,6 +271,60 @@ class JsonLLM:
             )
         data = response.json()
         return str((data.get("message") or {}).get("content") or "")
+
+    async def _ollama_post(self, payload: dict[str, Any]) -> httpx.Response:
+        # Local generation can take minutes per call; on the CPU alone, much longer.
+        seconds = OLLAMA_TIMEOUT
+        try:
+            async with httpx.AsyncClient(transport=self._transport, timeout=seconds) as client:
+                return await client.post(f"{ollama_base_url()}/api/chat", json=payload)
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                f"The local model {payload.get('model')} did not answer within {round(seconds / 60)} minutes. "
+                "It is too slow on this computer: pick a smaller local model or a cloud tier.",
+                status_code=504,
+                kind="provider",
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(
+                "Ollama is not reachable. Start it (ollama serve) or set OLLAMA_HOST.",
+                status_code=502,
+                kind="provider",
+            ) from exc
+
+
+# A model Ollama keeps in system RAM (even one loaded by another process) answers slowly.
+OLLAMA_TIMEOUT = 1800.0
+_OUT_OF_MEMORY = re.compile(r"out[ -]of[ -]memory", re.I)
+# Ollama models that did not fit the graphics card in this process; they run with num_gpu=0.
+_OLLAMA_CPU_ONLY: set[str] = set()
+
+
+def _ollama_error(response: httpx.Response) -> str:
+    if response.status_code < 400:
+        return ""
+    try:
+        return str(response.json().get("error") or "")
+    except ValueError:
+        return ""
+
+
+OLLAMA_MIN_CONTEXT = 8192
+OLLAMA_MAX_CONTEXT = 32768
+OLLAMA_ANSWER_TOKENS = 6144
+
+
+def ollama_context(system: str, user: str) -> int:
+    """Context window for one Ollama call: the prompt plus room for the answer.
+
+    Ollama's default window (2-4k tokens) silently drops the start of long prompts, so the
+    instructions vanish. About 3 characters per token is a safe estimate for English and
+    Cyrillic text; the window is rounded up to 2k and capped to keep memory use bounded.
+    """
+    prompt = (len(system or "") + len(user or "")) // 3
+    wanted = prompt + OLLAMA_ANSWER_TOKENS
+    wanted = -(-wanted // 2048) * 2048
+    return max(OLLAMA_MIN_CONTEXT, min(OLLAMA_MAX_CONTEXT, wanted))
 
 
 def parse_json_object(text: str) -> dict[str, Any]:

@@ -16,6 +16,7 @@
       </div>
       <nav class="tabs" role="tablist">
         <button class="tab is-active" data-tab="projects">Проекти</button>
+        <button class="tab" data-tab="series">Сценарий</button>
         <button class="tab" data-tab="consistency">Герои и стилове</button>
         <button class="tab" data-tab="montage">Монтаж</button>
         <span class="tab-sep" aria-hidden="true"></span>
@@ -71,6 +72,101 @@
           <div id="hero-choices" class="hero-grid"></div>
           <div id="hero-confirm" class="hero-confirm" hidden></div>
         </div>
+      </section>
+
+      <section id="view-series" class="view">
+        <ol class="steps" aria-label="Как се пише серия">
+          <li><strong>1. Идея</strong><span>Заглавие, идея, стил на писане, брой и дължина на епизодите, герои.</span></li>
+          <li><strong>2. Библия и план</strong><span>Светът, героите и разпределението на историята по епизоди.</span></li>
+          <li><strong>3. Пилот</strong><span>Едноминутен спот за проба на стила. Одобряваш или връщаш с бележки.</span></li>
+          <li><strong>4. Епизоди → Монтаж</strong><span>Всеки епизод се пише сцена по сцена и става проект в Монтаж.</span></li>
+        </ol>
+        <div class="layout">
+          <div class="panel">
+            <div class="queue-head">
+              <h2>Серии</h2>
+              <button type="button" id="sr_refresh" class="ghost">Обнови</button>
+            </div>
+            <div id="series-empty" class="empty" hidden>Още няма серии. Създай първата вдясно.</div>
+            <div id="series-list" class="series-list"></div>
+          </div>
+          <form id="series-form" class="panel side">
+            <h2>Нова серия</h2>
+            <label>
+              <span>Заглавие</span>
+              <input id="sr_title" type="text" required placeholder="After the Shutdown" />
+            </label>
+            <label>
+              <span>Идея</span>
+              <textarea id="sr_idea" rows="4" placeholder="Токът спира завинаги. Една млада жена в празен жилищен блок разбира, че не е сама…"></textarea>
+            </label>
+            <label>
+              <span>Стил на писане</span>
+              <select id="sr_format"></select>
+              <small class="hint" id="sr_format_desc"></small>
+            </label>
+            <label>
+              <span>Режим</span>
+              <select id="sr_mode">
+                <option value="serial">Сериал (една история през сезона)</option>
+                <option value="episodic">Отделни случки (същите герои, без обща линия)</option>
+              </select>
+            </label>
+            <div class="row">
+              <label>
+                <span>Епизоди</span>
+                <input id="sr_episodes" type="number" min="1" max="30" value="6" />
+              </label>
+              <label>
+                <span>Минути</span>
+                <input id="sr_minutes" type="number" min="0.5" max="60" step="0.5" value="5" />
+              </label>
+              <label>
+                <span>Формат</span>
+                <select id="sr_aspect">
+                  <option value="16:9">16:9</option>
+                  <option value="9:16">9:16</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              <span>Герои от каталога</span>
+              <div id="sr_cast" class="sr-cast"></div>
+            </label>
+            <label>
+              <span>Други герои <em>(по желание)</em></span>
+              <textarea id="sr_extra_cast" rows="2" placeholder="Мо — бавна, мъдра къртица, най-добрата приятелка на Пип"></textarea>
+            </label>
+            <label>
+              <span>Визуален стил</span>
+              <select id="sr_style"></select>
+            </label>
+            <div class="row">
+              <label>
+                <span>Ниво на сценариста</span>
+                <select id="sr_tier">
+                  <option value="basic">Базов</option>
+                  <option value="good">Добър</option>
+                  <option value="frontier">Фронтиър</option>
+                  <option value="local">Локален</option>
+                  <option value="custom">Свой модел…</option>
+                </select>
+              </label>
+              <label class="grow" id="sr_model_wrap" hidden>
+                <span>Модел</span>
+                <input id="sr_model" type="text" list="model-catalog-list" placeholder="vendor/model или ollama:модел" />
+              </label>
+              <label>
+                <span>Език</span>
+                <input id="sr_language" type="text" value="English" />
+              </label>
+            </div>
+            <p class="hint" id="sr_tier_hint">„Локален“ пише изцяло на компютъра. Гласът Kokoro говори английски.</p>
+            <button type="submit">Създай серия</button>
+            <p class="error" id="sr-error" hidden></p>
+          </form>
+        </div>
+        <div id="series-detail" class="panel series-detail" hidden></div>
       </section>
 
       <section id="view-generate" class="view">
@@ -270,6 +366,29 @@
             </label>
           </div>
         </div>
+        <div id="join-panel" class="panel join-panel" hidden>
+          <div class="queue-head">
+            <strong>Съедини в едно видео</strong>
+            <span class="meta" id="join-count"></span>
+          </div>
+          <p class="hint">Натисни „+ Съедини“ на клиповете и снимките в реда, в който да вървят. Снимките стоят на екрана с бавно приближаване.</p>
+          <ol id="join-order" class="join-order"></ol>
+          <div class="row">
+            <label><span>Формат</span>
+              <select id="join_aspect"><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option></select>
+            </label>
+            <label><span>Преливане (сек)</span><input id="join_fade" type="number" min="0" max="2" step="0.25" value="0.5" /></label>
+            <label><span>Снимка (сек)</span><input id="join_image_seconds" type="number" min="1" max="20" step="0.5" value="4" /></label>
+            <label><span>Музика</span><select id="join_music"></select></label>
+          </div>
+          <div class="inline">
+            <label class="check"><input id="join_keep_audio" type="checkbox" checked /><span>Запази звука на клиповете</span></label>
+            <input id="join_title" type="text" placeholder="Заглавие (по желание)" />
+            <button type="button" id="join_run" class="primary">Съедини</button>
+            <button type="button" id="join_clear" class="ghost">Изчисти</button>
+          </div>
+          <p class="hint" id="join-status"></p>
+        </div>
         <div id="gallery-empty" class="empty">Nothing in the gallery yet. Generate an image or video, or upload a still.</div>
         <div id="gallery-grid" class="gallery-grid"></div>
       </section>
@@ -385,17 +504,17 @@ The radio clicks. A job uptown, cash only.</textarea>
               </label>
               <label>
                 <span>Polish text model</span>
-                <input id="mt_polish_model" type="text" placeholder="x-ai/grok-4-fast" />
+                <input id="mt_polish_model" type="text" placeholder="openai/gpt-6-luna" />
               </label>
             </div>
             <div class="row">
               <label>
                 <span>Storyboard text model</span>
-                <input id="mt_storyboard_model" type="text" placeholder="x-ai/grok-4-fast" />
+                <input id="mt_storyboard_model" type="text" placeholder="openai/gpt-6-luna" />
               </label>
               <label>
                 <span>Match Review vision model</span>
-                <input id="mt_vision_model" type="text" placeholder="x-ai/grok-2-vision-1212" />
+                <input id="mt_vision_model" type="text" placeholder="openai/gpt-6-luna" />
               </label>
               <label>
                 <span>YouTube title</span>
@@ -547,6 +666,34 @@ The radio clicks. A job uptown, cash only.</textarea>
               <input id="assist_model" type="text" placeholder="ollama:qwen2.5:7b" />
               <small class="hint">„ollama:…“ работи локално и безплатно. Име във вида vendor/model използва облака (OpenRouter) и изпраща текста ти там.</small>
             </label>
+            <div class="tiers-settings">
+              <span class="label">Нива на сценариста („Сценарий“)</span>
+              <small class="hint">Всяка серия избира ниво. Смениш ли модела тук, всички серии на това ниво пишат с новия. „ollama:&lt;модел&gt;“ пише локално.</small>
+              <label class="tier-row"><span>Базов</span><input id="writer_tier_basic" type="text" list="model-catalog-list" /><em id="writer_tier_status_basic"></em></label>
+              <label class="tier-row"><span>Добър</span><input id="writer_tier_good" type="text" list="model-catalog-list" /><em id="writer_tier_status_good"></em></label>
+              <label class="tier-row"><span>Фронтиър</span><input id="writer_tier_frontier" type="text" list="model-catalog-list" /><em id="writer_tier_status_frontier"></em></label>
+              <label class="tier-row"><span>Локален</span><input id="writer_tier_local" type="text" /><em id="writer_tier_status_local"></em></label>
+              <div class="row">
+                <label>
+                  <span>Ниво по подразбиране</span>
+                  <select id="writer_default_tier">
+                    <option value="basic">Базов</option>
+                    <option value="good">Добър</option>
+                    <option value="frontier">Фронтиър</option>
+                    <option value="local">Локален</option>
+                  </select>
+                </label>
+                <label class="check">
+                  <input id="writer_plan_boost" type="checkbox" />
+                  <span>Библията и планът се пишат с едно ниво по-горе (малко текст, а най-важен за историята)</span>
+                </label>
+              </div>
+              <div class="inline">
+                <button type="button" class="ghost" id="refresh-catalog">Обнови каталога</button>
+                <small class="hint" id="catalog-info"></small>
+              </div>
+              <datalist id="model-catalog-list"></datalist>
+            </div>
             <div class="row">
               <label>
                 <span>Poll start (seconds)</span>
@@ -631,5 +778,6 @@ The radio clicks. A job uptown, cash only.</textarea>
     </div>
 
     <script src="/static/app.js"></script>
+    <script src="/static/series.js"></script>
   </body>
 </html>

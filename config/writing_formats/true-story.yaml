@@ -1,0 +1,21 @@
+id: true-story
+name: True story / документален
+description: Реална или реалистична история, разказана като документален филм. Факти, хронология, залог.
+default_mode: serial
+minutes: {min: 8, max: 20, default: 12}
+pov: third
+hook: >-
+  Start with the most striking fact or moment of the case (flash-forward), then cut back:
+  "Three weeks earlier...". State what was at stake within five seconds.
+structure: >-
+  Chronological after the hook. Each scene adds one new piece of evidence or one decision that
+  changes the picture. Name dates, places and numbers.
+pacing: Calm, precise narration; tension comes from facts, not adjectives.
+ending: End each episode on a revelation or an open question that the next episode answers.
+do:
+  - Use concrete dates, places, numbers.
+  - Show the human cost and the people involved.
+  - Separate what is known from what is suspected.
+dont:
+  - Do not invent facts about real living people; mark dramatisation as such.
+  - No sensational adjectives ("shocking", "insane").

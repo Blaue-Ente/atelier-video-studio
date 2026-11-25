@@ -44,6 +44,7 @@ function showTab(name) {
   if (name === "consistency") loadConsistency();
   if (name === "montage") loadMontage();
   if (name === "projects") loadProjects();
+  if (name === "series" && typeof loadSeries === "function") loadSeries();
 }
 
 /* ---------- Projects: one folder per project, hero chosen and confirmed per project ---------- */
@@ -719,10 +720,72 @@ function renderGallery() {
       actions.append(actionButton("Last frame", () => useAsFrame(asset, "last")));
       actions.append(actionButton("Reference", () => useAsReference(asset)));
     }
+    if (asset.kind === "image" || asset.kind === "video") {
+      const place = state.joinPick.indexOf(asset.id);
+      actions.append(actionButton(place >= 0 ? `✓ ${place + 1}` : "+ Съедини", () => toggleJoin(asset)));
+    }
     actions.append(actionButton("Rename", () => renameAsset(asset)));
     actions.append(actionButton("Tag", () => tagAsset(asset)));
     actions.append(actionButton("Delete", () => deleteAsset(asset)));
     grid.appendChild(card);
+  }
+}
+
+/* ---------- join clips and photos into one video ---------- */
+
+state.joinPick = [];
+
+function toggleJoin(asset) {
+  const at = state.joinPick.indexOf(asset.id);
+  if (at >= 0) state.joinPick.splice(at, 1);
+  else state.joinPick.push(asset.id);
+  renderJoinPanel();
+  renderGallery();
+}
+
+function renderJoinPanel() {
+  const panel = $("join-panel");
+  panel.hidden = state.joinPick.length === 0;
+  const byId = Object.fromEntries((state.assets || []).map((a) => [a.id, a]));
+  $("join-count").textContent = `${state.joinPick.length} избрани`;
+  $("join-order").innerHTML = state.joinPick
+    .map((id) => `<li>${escapeHtml(byId[id]?.kind === "image" ? "🖼" : "🎞")} ${escapeHtml(byId[id]?.title || id)}</li>`)
+    .join("");
+  const music = $("join_music");
+  const chosen = music.value;
+  music.innerHTML = `<option value="">Без музика</option>` + (state.assets || [])
+    .filter((a) => a.kind === "audio")
+    .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.title || a.id)}</option>`)
+    .join("");
+  music.value = chosen;
+}
+
+async function runJoin() {
+  const btn = $("join_run");
+  btn.disabled = true;
+  $("join-status").textContent = "Съединявам… (може да отнеме няколко минути)";
+  try {
+    const res = await api("/api/join", {
+      method: "POST",
+      body: JSON.stringify({
+        items: state.joinPick.map((asset_id) => ({ asset_id })),
+        aspect: $("join_aspect").value,
+        fade: Number($("join_fade").value || 0),
+        image_seconds: Number($("join_image_seconds").value || 4),
+        keep_audio: $("join_keep_audio").checked,
+        music_asset_id: $("join_music").value || null,
+        title: $("join_title").value.trim(),
+      }),
+    });
+    $("join-status").textContent = `Готово: „${res.asset.title}“ е в галерията.`;
+    state.joinPick = [];
+    await loadGallery();
+    renderJoinPanel();
+    $("join-panel").hidden = false;
+  } catch (err) {
+    $("join-status").textContent = err.message;
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1051,12 +1114,68 @@ async function requestAssist(id, btn, panel) {
   }
 }
 
+const WRITER_TIERS = ["basic", "good", "frontier", "local"];
+const TIER_STATE = {
+  ok: (st) => `✓ $${st.input_per_m}/$${st.output_per_m} за 1M`,
+  missing: () => "⚠ няма го вече в OpenRouter — избери друг",
+  local: () => "локален (Ollama)",
+  unknown: () => "каталогът не е зареден",
+};
+
+function renderTierStatus(data) {
+  for (const tier of WRITER_TIERS) {
+    const st = (data.status || {})[tier] || { state: "unknown" };
+    const el = $(`writer_tier_status_${tier}`);
+    el.textContent = (TIER_STATE[st.state] || TIER_STATE.unknown)(st);
+    el.className = st.state === "missing" ? "error" : "hint";
+  }
+  const c = data.catalog || {};
+  $("catalog-info").textContent = c.fetched_at
+    ? `Каталог от ${c.fetched_at.replace("T", " ").replace("Z", " UTC")}, ${c.count} модела с JSON.`
+    : "Каталогът още не е зареждан.";
+}
+
+function fillCatalogList(models) {
+  $("model-catalog-list").innerHTML = (models || [])
+    .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} · $${m.input_per_m}/$${m.output_per_m}</option>`)
+    .join("");
+}
+
+async function loadTierStatus() {
+  try {
+    const [tiers, catalog] = await Promise.all([api("/api/writer-tiers"), api("/api/model-catalog")]);
+    renderTierStatus(tiers);
+    fillCatalogList(catalog.models);
+  } catch {
+    /* the tiers still work without the catalog */
+  }
+}
+
+async function refreshCatalog() {
+  const btn = $("refresh-catalog");
+  btn.disabled = true;
+  $("catalog-info").textContent = "Зареждам каталога на OpenRouter…";
+  try {
+    const data = await api("/api/model-catalog/refresh", { method: "POST", body: "{}" });
+    renderTierStatus(data);
+    fillCatalogList(data.models);
+  } catch (err) {
+    $("catalog-info").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function loadSettings() {
   const data = await api("/api/settings");
   state.settings = data;
   const s = data.settings;
   $("ai_assist_enabled").checked = !!s.ai_assist_enabled;
   $("assist_model").value = s.assist_model || "";
+  for (const tier of WRITER_TIERS) $(`writer_tier_${tier}`).value = (s.writer_tiers || {})[tier] || "";
+  $("writer_default_tier").value = s.writer_default_tier || "good";
+  $("writer_plan_boost").checked = s.writer_plan_boost !== false;
+  loadTierStatus();
   applyAssistVisibility();
   $("output_dir").value = s.output_dir || "";
   $("per_job_spend_cap_usd").value = s.per_job_spend_cap_usd ?? "";
@@ -1113,8 +1232,12 @@ async function saveSettings(ev) {
       block_unknown_cost_when_capped: $("block_unknown_cost_when_capped").checked,
       ai_assist_enabled: $("ai_assist_enabled").checked,
       assist_model: $("assist_model").value.trim() || "ollama:qwen2.5:7b",
+      writer_tiers: Object.fromEntries(WRITER_TIERS.map((t) => [t, $(`writer_tier_${t}`).value.trim()])),
+      writer_default_tier: $("writer_default_tier").value,
+      writer_plan_boost: $("writer_plan_boost").checked,
     }),
   });
+  await loadSettings();
   $("settings-ok").hidden = false;
   setTimeout(() => { $("settings-ok").hidden = true; }, 1500);
   await loadSettings();
@@ -1162,8 +1285,11 @@ function collectBeats() {
     const prev = (state.montage.project?.scenes || [])
       .flatMap((s) => s.beats || [])
       .find((b) => b.id === row.dataset.id) || {};
+    const chosen = row.querySelector(".beat-media")?.value || null;
+    const media = chosen !== (prev.asset_id || null) ? { asset_id: chosen, reuse_of: chosen ? null : prev.reuse_of } : {};
     return {
       ...prev,
+      ...media,
       id: row.dataset.id,
       text: row.querySelector(".beat-text").value,
       key_visual: row.querySelector(".beat-visual").value,
@@ -1324,9 +1450,16 @@ function renderBeats(beats) {
   }
   const table = document.createElement("table");
   table.className = "beat-table";
-  table.innerHTML = `<thead><tr><th>id</th><th>t</th><th>line</th><th>key visual</th><th>shot</th><th>motion</th><th>overlay</th></tr></thead>`;
+  table.innerHTML = `<thead><tr><th>id</th><th>t</th><th>line</th><th>key visual</th><th>shot</th><th>motion</th><th>overlay</th><th>кадър</th></tr></thead>`;
   const body = document.createElement("tbody");
+  // Any gallery image or clip (generated or uploaded by you) can be a beat's shot.
+  const media = (state.assets || []).filter((a) => a.kind === "image" || a.kind === "video");
   for (const beat of beats) {
+    const mediaOptions = [`<option value="">${beat.reuse_of ? "повтаря " + escapeHtml(beat.reuse_of) : "генерирай / няма"}</option>`]
+      .concat(media.map((a) => `<option value="${escapeHtml(a.id)}"${a.id === beat.asset_id ? " selected" : ""}>${escapeHtml(a.kind === "video" ? "🎞" : "🖼")} ${escapeHtml((a.title || a.id).slice(0, 40))}</option>`));
+    if (beat.asset_id && !media.some((a) => a.id === beat.asset_id)) {
+      mediaOptions.push(`<option value="${escapeHtml(beat.asset_id)}" selected>${escapeHtml(beat.asset_id)}</option>`);
+    }
     const tr = document.createElement("tr");
     tr.className = "beat-row" + ((beat.flags || []).length ? " is-flag" : "");
     tr.dataset.id = beat.id;
@@ -1339,6 +1472,7 @@ function renderBeats(beats) {
       <td><input class="beat-shot" type="text" value="${escapeHtml(beat.shot_type || "")}" /></td>
       <td><input class="beat-motion" type="text" value="${escapeHtml(beat.motion || "")}" /></td>
       <td><input class="beat-overlay" type="text" value="${escapeHtml(overlay)}" /></td>
+      <td><select class="beat-media">${mediaOptions.join("")}</select></td>
     `;
     body.appendChild(tr);
   }
@@ -1763,6 +1897,13 @@ $("img_refresh").addEventListener("click", () => loadImageModels(true));
 $("generate-form").addEventListener("submit", submitJob);
 $("image-form").addEventListener("submit", submitImage);
 $("settings-form").addEventListener("submit", saveSettings);
+$("refresh-catalog").addEventListener("click", refreshCatalog);
+$("join_run").addEventListener("click", runJoin);
+$("join_clear").addEventListener("click", () => {
+  state.joinPick = [];
+  renderJoinPanel();
+  renderGallery();
+});
 $("key-form").addEventListener("submit", saveKey);
 $("manual-model-form").addEventListener("submit", addManualModel);
 $("character-form").addEventListener("submit", saveCharacter);
