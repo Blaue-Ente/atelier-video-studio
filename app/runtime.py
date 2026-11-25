@@ -98,6 +98,7 @@ def build_runtime(
     series = SeriesStore(paths)
     # The writers room shares Montage's model client (cloud or local ollama: models).
     writers = WritersRoom(paths, series, llm, consistency, settings)
+    writers.analyzer.ffmpeg = ffmpeg  # reference videos are probed with the same ffmpeg as Montage
     series_runner = SeriesRunner(series, writers)
     return Runtime(
         paths=paths,

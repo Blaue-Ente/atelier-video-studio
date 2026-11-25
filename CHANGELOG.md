@@ -9,6 +9,7 @@
 - Per-series settings (model, language, aspect, producer notes) in the tab and via `series set`.
 - „Продължи“ / `series generate --resume` repeats the stopped request and skips finished parts; runs from the CLI and the server see each other.
 - Local Ollama calls get a context window sized to the prompt (8k–32k tokens) instead of Ollama's small default; a model that does not fit the graphics card is retried on the CPU.
+- **Style references** (step „0 Референции“, `series refs`): videos dropped in the series folder or links to videos/channels are turned into transcripts, pace and shot-length numbers and still frames, then into style notes every prompt follows (style only, never content). Optional tools: `yt-dlp`, `faster-whisper`.
 - Writer tiers **Базов / Добър / Фронтиър / Локален** (models set in Settings, `series tiers`); bible and outline can run one tier up.
 - „Обнови каталога“ loads the public OpenRouter model list and flags tier models that disappeared.
 - `x-ai/grok-4-fast` and `x-ai/grok-2-vision-1212` were removed from OpenRouter: the defaults are now `openai/gpt-6-luna`, and saved projects naming the old ids are redirected.

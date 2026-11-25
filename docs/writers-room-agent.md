@@ -25,6 +25,22 @@ python -m app series new --title "Fox Tales" --idea "a fox mechanic and her mole
 - `--model <id>` uses exactly that model instead of a tier; `ollama:<name>` writes locally (nothing leaves the machine).
 - `--language` defaults to English (the Kokoro voice speaks English).
 
+## 2b. Style references (when the person names videos, a channel or a folder)
+
+When the request is "make it like these videos / this channel / the videos in folder X":
+
+```
+python -m app series refs <slug> --add "https://www.youtube.com/@channel" --notes "what they like about it"
+python -m app series refs <slug> --add "C:\path\to\liked-video.mp4"
+python -m app series refs <slug> --analyze --json
+```
+
+- Video files can also be dropped straight into the folder that `series refs <slug>` prints.
+- `--analyze` turns each new reference into text (captions via `yt-dlp`, speech via `faster-whisper`), measures words per minute and shot length, saves 6 still frames per video (`references/<id>/frames/`, for agents that can see images), and condenses everything into style notes (`references/style.json`).
+- Every later prompt follows those style notes. Only the craft is imitated (hook, structure, pace, voice); never copy text, names or plots from the references.
+- If the output says `missing yt_dlp` or `faster_whisper`, ask the person before installing them (`.venv\Scripts\pip install yt-dlp faster-whisper`).
+- A run of `--stage all` analyses references first if the style notes are missing.
+
 ## 3. Write up to the pilot, then stop
 
 ```

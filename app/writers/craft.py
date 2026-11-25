@@ -7,7 +7,7 @@ import re
 from app.hook import WPS
 from app.writers.formats import WritingFormat
 
-STAGES = ("bible", "outline", "pilot", "scene_plan", "scene", "summary")
+STAGES = ("bible", "outline", "pilot", "scene_plan", "scene", "summary", "style")
 
 _BREAK = re.compile(r"\s*<br\s*/?>\s*", re.I)
 _TAG = re.compile(r"</?[a-zA-Z][^>]*>")
@@ -102,6 +102,11 @@ SHAPES = {
     "scene_plan": '{"scenes":[{"title":"...","goal":"what changes in this scene","words":120}]}',
     "scene": '{"text":"the narration of this scene only"}',
     "summary": '{"summary":"what happened, 2-4 sentences","changes":["what changed for characters or the world"]}',
+    "style": (
+        '{"summary":"the style in 2 sentences","hook":"how videos open","structure":"how an episode is built",'
+        '"pacing":"words per minute, shot and scene length","voice":"narration voice and wording",'
+        '"visuals":"what the pictures look like","do":["..."],"dont":["..."]}'
+    ),
 }
 
 TASKS = {
@@ -114,7 +119,17 @@ TASKS = {
     "scene_plan": "Plan the scenes of one episode so their word counts add up to the target.",
     "scene": "Write the narration of one scene, close to the requested number of words.",
     "summary": "Summarise the episode for continuity: what happened and what changed.",
+    "style": (
+        "Study the reference videos the producer likes and write style notes another writer can follow: "
+        "how they hook, how episodes are structured, their pace, voice and visuals. Describe the craft only; "
+        "do not retell their stories."
+    ),
 }
+
+STYLE_RULE = (
+    "Style references (mandatory: follow their hook, structure, pace and tone; never copy their text, "
+    "names, characters or plots):"
+)
 
 
 def _format_block(fmt: WritingFormat) -> str:
@@ -135,7 +150,9 @@ def _format_block(fmt: WritingFormat) -> str:
     return "\n".join(lines)
 
 
-def system_prompt(stage: str, fmt: WritingFormat, mode: str, feedback: list[str], language: str) -> str:
+def system_prompt(
+    stage: str, fmt: WritingFormat, mode: str, feedback: list[str], language: str, style: str = ""
+) -> str:
     if stage not in STAGES:
         raise ValueError(f"unknown stage {stage}")
     parts = [
@@ -146,6 +163,8 @@ def system_prompt(stage: str, fmt: WritingFormat, mode: str, feedback: list[str]
         _format_block(fmt),
         f"Write in {language or 'English'}. Visual descriptions (look) are always in English.",
     ]
+    if style.strip() and stage != "style":
+        parts.append(f"{STYLE_RULE}\n{style.strip()}")
     notes = [note.strip() for note in feedback or [] if note and note.strip()]
     if notes:
         parts.append("Producer notes (mandatory):\n" + "\n".join(f"- {note}" for note in notes))

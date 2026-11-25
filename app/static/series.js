@@ -14,6 +14,7 @@ const sr = {
 };
 
 const SR_STEPS = [
+  ["refs", "0 Референции"],
   ["bible", "1 Библия"],
   ["outline", "2 План"],
   ["pilot", "3 Пилот"],
@@ -364,7 +365,7 @@ function renderSeriesDetail() {
   if (sr.settingsOpen && !isRunning()) bindSeriesSettings(box, s);
   box.querySelector('[data-act="delete"]')?.addEventListener("click", deleteSeries);
   const body = $("sr-step-body");
-  ({ bible: renderBible, outline: renderOutline, pilot: renderPilot, episodes: renderEpisodes, montage: renderMontageStep })[sr.step](body);
+  ({ refs: renderReferences, bible: renderBible, outline: renderOutline, pilot: renderPilot, episodes: renderEpisodes, montage: renderMontageStep })[sr.step](body);
 }
 
 function seriesSettingsHtml(s) {
@@ -674,6 +675,76 @@ function renderMontageStep(body) {
       if (project) openProject(project);
     })
   );
+}
+
+async function renderReferences(body) {
+  body.innerHTML = `<p class="hint">Зареждам…</p>`;
+  let r;
+  try {
+    r = await api(`/api/series/${encodeURIComponent(sr.current)}/references`);
+  } catch (err) {
+    body.innerHTML = `<p class="error">${srEsc(err.message)}</p>`;
+    return;
+  }
+  const missing = Object.entries(r.tools || {}).filter(([, ok]) => !ok).map(([name]) => name);
+  const s = r.style;
+  body.innerHTML = `
+    <p class="hint">Видеа или канали, на които сериалът да прилича. Копира се стилът (кука, структура, темпо, глас), не съдържанието. Пусни видео файлове в папката или добави линк, после „Анализирай“.</p>
+    <p class="meta">Папка: <code>${srEsc(r.folder)}</code></p>
+    ${missing.length ? `<p class="warn">Липсва: ${missing.map(srEsc).join(", ")}. Без yt-dlp линковете не се четат, без faster-whisper видеата нямат текст.</p>` : ""}
+    <div class="inline sr-ref-add">
+      <input type="text" id="sr-ref-source" placeholder="https://www.youtube.com/@канал или линк към видео" />
+      <input type="text" id="sr-ref-notes" placeholder="Какво ти харесва (по желание)" />
+      <button type="button" class="ghost" data-act="ref-add">Добави</button>
+    </div>
+    ${r.items.length
+      ? `<div class="sr-episodes">${r.items
+          .map((i) => {
+            const m = i.analysis?.metrics || {};
+            const facts = i.analysis
+              ? [i.analysis.title, m.duration_seconds && `${m.duration_seconds} s`, m.words_per_minute && `${m.words_per_minute} думи/мин`, m.avg_shot_seconds && `кадър ~${m.avg_shot_seconds} s`]
+                  .filter(Boolean).map(srEsc).join(" · ")
+              : "още не е анализирано";
+            const warn = (i.analysis?.warnings || []).map((w) => `<p class="warn">${srEsc(w)}</p>`).join("");
+            return `<div class="sr-episode"><div class="queue-head"><span>${i.kind === "link" ? "🔗" : "🎞"} ${srEsc(i.source)}</span>
+              <button type="button" class="ghost" data-ref-del="${srEsc(i.id)}">Махни</button></div>
+              <p class="meta">${facts}</p>${warn}
+              <input type="text" data-ref-notes="${srEsc(i.id)}" value="${srEsc(i.notes)}" placeholder="Какво ти харесва" /></div>`;
+          })
+          .join("")}</div>`
+      : `<p class="hint">Още няма референции.</p>`}
+    <div class="inline">
+      <button type="button" class="primary" data-act="ref-analyze" ${!r.items.length || isRunning() ? "disabled" : ""}>Анализирай</button>
+    </div>
+    ${s ? `<div class="sr-read"><h3>Стил, който сценаристът следва</h3><p>${srEsc(s.summary)}</p>
+      ${[["Кука", s.hook], ["Структура", s.structure], ["Темпо", s.pacing], ["Глас", s.voice], ["Картина", s.visuals]]
+        .filter(([, v]) => v).map(([k, v]) => `<p><em>${k}:</em> ${srEsc(v)}</p>`).join("")}
+      ${s.do?.length ? `<p><em>Да:</em></p>${list(s.do)}` : ""}${s.dont?.length ? `<p><em>Не:</em></p>${list(s.dont)}` : ""}</div>` : ""}`;
+  const base = `/api/series/${encodeURIComponent(sr.current)}/references`;
+  body.querySelector('[data-act="ref-add"]').addEventListener("click", async () => {
+    const source = $("sr-ref-source").value.trim();
+    if (!source) return;
+    try {
+      await api(base, { method: "POST", body: JSON.stringify({ source, notes: $("sr-ref-notes").value.trim() }) });
+    } catch (err) {
+      alert(err.message);
+    }
+    renderReferences(body);
+  });
+  body.querySelectorAll("[data-ref-del]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      await api(`${base}/${encodeURIComponent(btn.dataset.refDel)}`, { method: "DELETE" }).catch((err) => alert(err.message));
+      renderReferences(body);
+    })
+  );
+  body.querySelectorAll("[data-ref-notes]").forEach((input) =>
+    input.addEventListener("change", () =>
+      api(`${base}/${encodeURIComponent(input.dataset.refNotes)}`, { method: "PUT", body: JSON.stringify({ notes: input.value.trim() }) })
+        .then(() => { input.defaultValue = input.value; })
+        .catch((err) => alert(err.message))
+    )
+  );
+  body.querySelector('[data-act="ref-analyze"]').addEventListener("click", () => generate("references"));
 }
 
 /* ---------- wiring ---------- */

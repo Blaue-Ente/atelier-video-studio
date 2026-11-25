@@ -609,6 +609,30 @@ def create_app(
         )
         return {"progress": progress}
 
+    @app.get("/api/series/{slug}/references")
+    async def series_references(request: Request, slug: str) -> dict[str, Any]:
+        return _rt(request).writers.references.payload(slug)
+
+    @app.post("/api/series/{slug}/references")
+    async def add_series_reference(request: Request, slug: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        current.writers.references.add(slug, str(payload.get("source") or ""), str(payload.get("notes") or ""))
+        return current.writers.references.payload(slug)
+
+    @app.put("/api/series/{slug}/references/{item_id}")
+    async def edit_series_reference(request: Request, slug: str, item_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        current.writers.references.set_notes(slug, item_id, str(payload.get("notes") or ""))
+        return current.writers.references.payload(slug)
+
+    @app.delete("/api/series/{slug}/references/{item_id}")
+    async def delete_series_reference(request: Request, slug: str, item_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        current.writers.references.remove(slug, item_id)
+        return current.writers.references.payload(slug)
+
     @app.put("/api/series/{slug}/episodes/{number}")
     async def put_series_episode(request: Request, slug: str, number: int) -> dict[str, Any]:
         from app.writers.api import save_episode, series_payload

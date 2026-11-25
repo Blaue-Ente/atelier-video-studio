@@ -254,6 +254,8 @@ Writing formats (horror narration, true story, micro-series, sitcom shorts, expl
 
 Each series picks a writer tier: **Базов** (`openai/gpt-6-luna`), **Добър** (`anthropic/claude-sonnet-5.5`), **Фронтиър** (`anthropic/claude-opus-5.5`) or **Локален** (`ollama:gemma4:12b`), or its own model. The model behind each tier is set in Settings, so changing it there moves every series on that tier. By default the bible and the outline run one tier up: they are short but carry the story. „Обнови каталога“ in Settings loads the public OpenRouter model list (no key) and flags a tier whose model has disappeared. Projects that still name the retired `x-ai/grok-4-fast` or `x-ai/grok-2-vision-1212` are sent to `openai/gpt-6-luna`. A local model that does not fit the graphics card is retried on the CPU automatically (slower, but it runs).
 
+Style references: in step „0 Референции“ (or `series refs`) drop liked videos into the series folder or paste a video or channel link, then „Анализирай“. Atelier turns each one into a transcript (`yt-dlp` captions or `faster-whisper`, both optional: `pip install yt-dlp faster-whisper`), words per minute, shot length and still frames, and condenses them into style notes that every later prompt follows. Only the style is imitated, never the content.
+
 An agent can run the same flow from the CLI. See [docs/writers-room-agent.md](docs/writers-room-agent.md):
 
 ```bash

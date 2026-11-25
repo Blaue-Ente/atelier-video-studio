@@ -65,6 +65,14 @@ def add_series_parser(sub: Any) -> None:
     setp.add_argument("--clear-notes", action="store_true", help="Remove all producer notes")
     setp.add_argument("--json", action="store_true", dest="as_json")
 
+    refs = cmds.add_parser("refs", help="Style references: videos in the series folder or links to videos/channels")
+    refs.add_argument("slug")
+    refs.add_argument("--add", default=None, help="A YouTube/video URL, or a path to a video file to copy in")
+    refs.add_argument("--notes", default="", help="What you like about it (hook, pace, voice ...)")
+    refs.add_argument("--remove", default=None, help="Reference id to remove")
+    refs.add_argument("--analyze", action="store_true", help="Analyse new references and update the style notes")
+    refs.add_argument("--json", action="store_true", dest="as_json")
+
     review = cmds.add_parser("pilot-review", help="Approve the pilot or send it back with notes")
     review.add_argument("slug")
     verdict = review.add_mutually_exclusive_group(required=True)
@@ -223,6 +231,31 @@ async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
             return 1
         if args.as_json:
             _print(series_payload(rt, args.slug))
+        return 0
+    if cmd == "refs":
+        refs = rt.writers.references
+        if args.add:
+            refs.add(args.slug, args.add, args.notes)
+        if args.remove:
+            refs.remove(args.slug, args.remove)
+        if args.analyze:
+            progress = await rt.series_runner.run_now(args.slug, "references", echo=_echo)
+            if progress.get("state") == "error":
+                print(f"error: {progress.get('message')}", file=sys.stderr)
+                return 1
+        data = refs.payload(args.slug)
+        if args.as_json:
+            _print(data)
+            return 0
+        print(f"folder    {data['folder']}  (drop video files here)")
+        for item in data["items"]:
+            done = "analysed" if item["analysis"] else "new"
+            print(f"  {item['id']:30} {item['kind']:5} {done:8} {item['source']}  {item['notes']}")
+        missing = [name for name, ok in data["tools"].items() if not ok]
+        if missing:
+            print(f"missing   {', '.join(missing)} (pip install yt-dlp faster-whisper)")
+        if data["style"]:
+            print(f"style     {data['style']['summary']}")
         return 0
     if cmd == "pilot-review":
         series = review_pilot(rt, args.slug, bool(args.approve), args.notes)

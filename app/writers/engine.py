@@ -54,6 +54,11 @@ class WritersRoom:
         self.llm = llm
         self.consistency = consistency
         self.settings = settings  # SettingsStore; None in unit tests (series use their own model)
+        from app.ffmpeg_util import Ffmpeg
+        from app.writers.references import ReferenceAnalyzer, ReferenceStore
+
+        self.references = ReferenceStore(store)
+        self.analyzer = ReferenceAnalyzer(Ffmpeg())
 
     # --- shared helpers ---
 
@@ -81,7 +86,11 @@ class WritersRoom:
         *,
         temperature: float,
     ) -> Any:
-        system = system_prompt(stage, self._format(series), series.mode, series.feedback, series.language)
+        style = self.references.style(series.slug)
+        system = system_prompt(
+            stage, self._format(series), series.mode, series.feedback, series.language,
+            style.as_prompt() if style else "",
+        )
         models = self.models_for(series)
         parsed, detail = await self.llm.complete(
             model=models["plan"] if stage in PLAN_STAGES else models["write"],
@@ -413,6 +422,38 @@ class WritersRoom:
             },
         )
 
+    # --- stage 0: style references ---
+
+    async def analyze_references(self, slug: str, progress: Progress | None = None) -> None:
+        """Turn each new reference into text and numbers, then condense all of them into style notes."""
+        import asyncio
+
+        from app.writers.references import StyleNotes, describe_for_prompt
+
+        series = self.store.load(slug)
+        items = self.references.scan(slug)
+        if not items:
+            self.references.write_style(slug, None)
+            return
+        folder = self.references.folder(slug)
+        for index, item in enumerate(items):
+            if self.references.analysis(slug, item.id) is not None:
+                continue
+            if progress:
+                progress("references", index, len(items), f"Анализирам {item.source}")
+            if item.kind == "link":
+                data = await asyncio.to_thread(self.analyzer.analyze_link, item.source)
+            else:
+                data = await asyncio.to_thread(self.analyzer.analyze_video, folder / item.source, folder / item.id)
+            self.references.write_analysis(slug, item.id, data)
+        if progress:
+            progress("references", len(items), len(items), "Извличам стила")
+        texts = [describe_for_prompt(i, self.references.analysis(slug, i.id) or {}) for i in items]
+        notes = await self._ask(
+            series, "style", "\n\n".join(texts), StyleNotes, temperature=PLAN_TEMPERATURE
+        )
+        self.references.write_style(slug, notes)
+
     # --- all stages ---
 
     async def run(
@@ -427,8 +468,15 @@ class WritersRoom:
             if progress:
                 progress(name, 0, 1, message)
 
-        if stage not in {"bible", "outline", "pilot", "episodes", "all"}:
+        if stage not in {"references", "bible", "outline", "pilot", "episodes", "all"}:
             raise ValidationFailed(f"Непознат етап „{stage}“.")
+        if stage == "references" or (
+            stage == "all" and self.references.items(slug) and self.references.style(slug) is None
+        ):
+            report("references", "Анализирам референциите")
+            await self.analyze_references(slug, progress)
+            if stage == "references":
+                return
         if stage in {"bible", "all"} and (stage == "bible" or self.store.read_bible(slug) is None):
             report("bible", "Пиша библията")
             await self.generate_bible(slug)

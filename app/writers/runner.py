@@ -23,7 +23,7 @@ from app.writers.store import SeriesStore
 
 log = logging.getLogger(__name__)
 
-STAGES = {"bible", "outline", "pilot", "episodes", "all"}
+STAGES = {"references", "bible", "outline", "pilot", "episodes", "all"}
 HEARTBEAT_SECONDS = 15.0
 STALE_SECONDS = 90.0
 _BUSY = "За тази серия вече се пише. Изчакай да свърши."
