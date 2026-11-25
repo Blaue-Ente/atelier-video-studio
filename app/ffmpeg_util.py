@@ -76,8 +76,7 @@ class Ffmpeg:
             return subprocess.CompletedProcess(argv, 0, stdout=str(result or ""), stderr="")
         completed = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
         if completed.returncode != 0:
-            err = (completed.stderr or completed.stdout or "ffmpeg failed").strip()
-            raise ValidationFailed(f"ffmpeg failed: {err[:800]}")
+            raise ValidationFailed(f"ffmpeg failed: {_error_tail(completed.stderr or completed.stdout or '')}")
         return completed
 
     def probe_duration(self, path: Path) -> float:
@@ -107,6 +106,17 @@ class Ffmpeg:
     def ffmpeg(self, args: list[str], *, timeout: float = 3600) -> subprocess.CompletedProcess:
         binary = self.binary if self.runner is None else "ffmpeg"
         return self.run([binary, "-y", *args], timeout=timeout)
+
+
+_BANNER = ("ffmpeg version", "ffprobe version", "built with", "configuration:", "lib")
+
+
+def _error_tail(text: str, limit: int = 900) -> str:
+    """The cause of an ffmpeg failure is at the end; the start is the build banner."""
+    lines = [line.rstrip() for line in (text or "").splitlines() if line.strip()]
+    useful = [line for line in lines if not line.strip().startswith(_BANNER)]
+    tail = "\n".join(useful or lines)
+    return (tail[-limit:] if len(tail) > limit else tail) or "ffmpeg failed"
 
 
 def escape_drawtext(text: str) -> str:
