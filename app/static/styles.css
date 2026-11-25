@@ -290,6 +290,9 @@ select:disabled { opacity: 0.55; }
 .sr-episode { border: 1px solid var(--line); padding: 0.7rem 0.8rem; }
 .sr-episode textarea { margin: 0.6rem 0; }
 .sr-review { display: grid; grid-template-columns: auto 1fr auto; gap: 0.6rem; align-items: center; margin-top: 0.6rem; }
+.sr-settings { margin: 0.6rem 0; }
+.sr-notes { list-style: none; padding: 0; margin: 0.3rem 0 0.8rem; }
+.sr-notes li { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.2rem 0; }
 .sr-progress { display: flex; align-items: center; gap: 0.8rem; margin: 0.6rem 0; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.86rem; color: var(--muted); }
 .sr-bar { flex: 0 0 12rem; height: 6px; background: #100e0b; border: 1px solid var(--line); overflow: hidden; }
 .sr-bar i { display: block; height: 100%; background: var(--amber); transition: width 0.4s ease; }

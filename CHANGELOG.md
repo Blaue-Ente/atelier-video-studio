@@ -6,6 +6,9 @@
 - Two modes: **serial** (three-act season arc, cliffhangers) and **episodic** (standalone episodes, characters never change).
 - Seven writing formats as editable YAML (`config/writing_formats/`, overrides in `data/writing_formats/`).
 - Works with cloud models or fully local `ollama:` models; new setting `writer_model`.
+- Per-series settings (model, language, aspect, producer notes) in the tab and via `series set`.
+- „Продължи“ / `series generate --resume` repeats the stopped request and skips finished parts; runs from the CLI and the server see each other.
+- Local Ollama calls get a context window sized to the prompt (8k–32k tokens) instead of Ollama's small default.
 - CLI `python -m app series …` for an AI agent, guide in `docs/writers-room-agent.md`.
 - The CLI now prints UTF-8 even when its output is piped on Windows.
 

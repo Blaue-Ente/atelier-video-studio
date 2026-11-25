@@ -539,7 +539,7 @@ def create_app(
 
     @app.get("/api/series")
     async def list_series(request: Request) -> dict[str, Any]:
-        return {"series": _rt(request).series.list()}
+        return {"series": _rt(request).series_runner.list()}
 
     @app.post("/api/series")
     async def create_series_api(request: Request) -> dict[str, Any]:
@@ -571,6 +571,8 @@ def create_app(
     @app.post("/api/series/{slug}/generate")
     async def generate_series(request: Request, slug: str) -> dict[str, Any]:
         payload = await _json_or_empty(request)
+        if payload.get("resume"):
+            return {"progress": _rt(request).series_runner.resume(slug)}
         numbers = [int(n) for n in payload.get("episodes") or []]
         progress = _rt(request).series_runner.start(
             slug,

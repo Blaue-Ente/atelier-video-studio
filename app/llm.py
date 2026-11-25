@@ -208,7 +208,7 @@ class JsonLLM:
             "messages": [{"role": "system", "content": system}, message],
             "stream": False,
             "format": "json",
-            "options": {"temperature": temperature},
+            "options": {"temperature": temperature, "num_ctx": ollama_context(system, user)},
         }
         try:
             # Local CPU/low-VRAM generation can take minutes per call.
@@ -233,6 +233,24 @@ class JsonLLM:
             )
         data = response.json()
         return str((data.get("message") or {}).get("content") or "")
+
+
+OLLAMA_MIN_CONTEXT = 8192
+OLLAMA_MAX_CONTEXT = 32768
+OLLAMA_ANSWER_TOKENS = 6144
+
+
+def ollama_context(system: str, user: str) -> int:
+    """Context window for one Ollama call: the prompt plus room for the answer.
+
+    Ollama's default window (2-4k tokens) silently drops the start of long prompts, so the
+    instructions vanish. About 3 characters per token is a safe estimate for English and
+    Cyrillic text; the window is rounded up to 2k and capped to keep memory use bounded.
+    """
+    prompt = (len(system or "") + len(user or "")) // 3
+    wanted = prompt + OLLAMA_ANSWER_TOKENS
+    wanted = -(-wanted // 2048) * 2048
+    return max(OLLAMA_MIN_CONTEXT, min(OLLAMA_MAX_CONTEXT, wanted))
 
 
 def parse_json_object(text: str) -> dict[str, Any]:

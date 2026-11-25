@@ -44,7 +44,17 @@ def add_series_parser(sub: Any) -> None:
     gen.add_argument("--stage", choices=["bible", "outline", "pilot", "episodes", "all"], default="all")
     gen.add_argument("--episode", type=int, action="append", dest="episodes", default=None)
     gen.add_argument("--regenerate", action="store_true")
+    gen.add_argument("--resume", action="store_true", help="Continue the run that stopped (other flags ignored)")
     gen.add_argument("--json", action="store_true", dest="as_json")
+
+    setp = cmds.add_parser("set", help="Change settings of an existing series (model, language, ...)")
+    setp.add_argument("slug")
+    setp.add_argument("--model", default=None, help="Writer model; ollama:<name> writes locally")
+    setp.add_argument("--language", default=None)
+    setp.add_argument("--aspect", default=None, choices=["16:9", "9:16"])
+    setp.add_argument("--style", default=None, help="Visual style id")
+    setp.add_argument("--clear-notes", action="store_true", help="Remove all producer notes")
+    setp.add_argument("--json", action="store_true", dest="as_json")
 
     review = cmds.add_parser("pilot-review", help="Approve the pilot or send it back with notes")
     review.add_argument("slug")
@@ -79,7 +89,7 @@ def _echo(stage: str, done: int, total: int, message: str) -> None:
 
 
 async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
-    from app.writers.api import create_series, review_pilot, series_payload
+    from app.writers.api import create_series, review_pilot, series_payload, update_series
     from app.writers.export import export_episode, export_pilot
     from app.writers.formats import get_format, list_formats
 
@@ -119,7 +129,7 @@ async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
             print(f"model     {series.writer_model}")
         return 0
     if cmd == "list":
-        items = rt.series.list()
+        items = rt.series_runner.list()
         if args.as_json:
             _print(items)
             return 0
@@ -146,10 +156,35 @@ async def _dispatch(rt: Any, args: argparse.Namespace) -> int:
             mark = "written" if e["written"] else "-"
             print(f"  e{e['number']:02d}  {mark:8} {e.get('words') or '':>5}  {e['title']}")
         return 0
+    if cmd == "set":
+        changes: dict[str, Any] = {}
+        if args.model is not None:
+            changes["writer_model"] = args.model.strip()
+        if args.language is not None:
+            changes["language"] = args.language
+        if args.aspect is not None:
+            changes["aspect"] = args.aspect
+        if args.style is not None:
+            changes["style_id"] = args.style or None
+        if args.clear_notes:
+            changes["feedback"] = []
+        update_series(rt, args.slug, changes)
+        series = rt.series.load(args.slug)
+        if args.as_json:
+            _print(series.model_dump())
+        else:
+            print(f"model     {series.writer_model}")
+            print(f"language  {series.language}")
+            print(f"aspect    {series.aspect}")
+            print(f"notes     {len(series.feedback)}")
+        return 0
     if cmd == "generate":
-        progress = await rt.series_runner.run_now(
-            args.slug, args.stage, args.episodes, regenerate=args.regenerate, echo=_echo
-        )
+        if args.resume:
+            progress = await rt.series_runner.resume_now(args.slug, echo=_echo)
+        else:
+            progress = await rt.series_runner.run_now(
+                args.slug, args.stage, args.episodes, regenerate=args.regenerate, echo=_echo
+            )
         if progress.get("state") == "error":
             print(f"error: {progress.get('message')}", file=sys.stderr)
             return 1

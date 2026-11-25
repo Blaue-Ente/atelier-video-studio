@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Callable
 
 from pydantic import BaseModel
@@ -73,7 +74,7 @@ class WritersRoom:
         )
         if parsed is None:
             raise ValidationFailed(
-                f"Моделът не върна валиден отговор за етап „{stage}“. Опитай пак или смени модела. ({detail[:200]})"
+                f"Моделът не върна валиден отговор за етап „{stage}“. Опитай пак или смени модела от „Настройки“ на серията (CLI: series set --model). ({detail[:200]})"
             )
         return parsed
 
@@ -166,7 +167,7 @@ class WritersRoom:
                 outline = parsed
                 break
         if outline is None:
-            raise ValidationFailed(f"Моделът не върна {wanted} епизода в плана. Опитай пак или смени модела.")
+            raise ValidationFailed(f"Моделът не върна {wanted} епизода в плана. Опитай пак или смени модела от „Настройки“ на серията (CLI: series set --model).")
         outline.episodes = outline.episodes[:wanted]
         for number, episode in enumerate(outline.episodes, start=1):
             episode.number = number
@@ -174,6 +175,13 @@ class WritersRoom:
         return outline
 
     # --- stage 3: pilot ---
+
+    @staticmethod
+    def _season_brief(outline: Outline) -> str:
+        """Arc, titles and loglines only: a 30-episode outline would not fit a local model's context."""
+        lines = [f"Season arc: {outline.season_arc}"] if outline.season_arc else []
+        lines += [f"{e.number}. {e.title} - {e.logline}" for e in outline.episodes]
+        return "\n".join(lines)
 
     async def generate_pilot(self, slug: str) -> str:
         series = self.store.load(slug)
@@ -183,7 +191,7 @@ class WritersRoom:
             f"{self._brief(series)}\n"
             f"Pilot length: {PILOT_SECONDS} seconds, Words: {target_words(PILOT_SECONDS / 60)}\n"
             f"Bible: {self._bible_text(bible)}\n"
-            f"Season outline: {_compact(outline.model_dump())}"
+            f"Season in brief: {self._season_brief(outline)}"
         )
         pilot = await self._ask(series, "pilot", user, PilotScript, temperature=WRITE_TEMPERATURE)
         target = target_words(PILOT_SECONDS / 60)
@@ -382,6 +390,7 @@ class WritersRoom:
                 "seconds": checks["seconds"],
                 "checks": checks,
                 "edited": False,
+                "written_at": time.time(),
             },
         )
 

@@ -180,14 +180,21 @@ function schedulePoll() {
       } catch {
         return;
       }
-      if (sr.data.series.progress.state !== "running") {
+      const finished = sr.data.series.progress.state !== "running";
+      if (finished) {
         clearInterval(sr.poll);
         sr.poll = null;
         const list = await api("/api/series");
         sr.list = list.series || [];
         renderSeriesList();
       }
-      renderSeriesDetail();
+      // Never rebuild the panel under the user's hands: a long local run is when they read and edit.
+      if (detailBusy()) {
+        renderProgressSlot(finished);
+        sr.stale = true;
+      } else {
+        renderSeriesDetail();
+      }
     }, 2000);
   }
   if (!running && sr.poll) {
@@ -198,6 +205,48 @@ function schedulePoll() {
 
 function isRunning() {
   return sr.data?.series?.progress?.state === "running";
+}
+
+/** True while the user is typing in the detail panel or has unsaved text there. */
+function detailBusy() {
+  const box = $("series-detail");
+  if (!box || box.hidden) return false;
+  const fields = [...box.querySelectorAll("textarea, input[type=text], input:not([type])")];
+  return fields.some((el) => el === document.activeElement || el.value !== el.defaultValue);
+}
+
+function srProgressHtml(p, { finishedWhileEditing = false } = {}) {
+  if (finishedWhileEditing) {
+    return `<p class="warn">${srEsc(p.message || "Готово")}. Новите части се показват след <button type="button" class="ghost" data-act="refresh">Опресни</button> (незапазеният текст ще се изгуби).</p>`;
+  }
+  if (p.state === "running") {
+    return `<div class="sr-progress"><div class="sr-bar"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 8}%"></i></div><span>${srEsc(p.message || "Пиша…")}</span></div>`;
+  }
+  if (p.state === "error") {
+    return `<p class="error">Спря с грешка: ${srEsc(p.message)} Готовите части са запазени. Ако моделът е слаб, смени го от „Настройки“. <button type="button" class="ghost" data-act="resume">Продължи</button></p>`;
+  }
+  if (p.state === "interrupted") {
+    return `<p class="warn">${srEsc(p.message)} <button type="button" class="ghost" data-act="resume">Продължи</button></p>`;
+  }
+  return "";
+}
+
+function bindProgressSlot(slot) {
+  // Resume re-sends the request that stopped; the server skips what is already written.
+  slot.querySelectorAll('[data-act="resume"]').forEach((btn) =>
+    btn.addEventListener("click", () => generate("all", { resume: true }))
+  );
+  slot.querySelector('[data-act="refresh"]')?.addEventListener("click", () => {
+    sr.stale = false;
+    renderSeriesDetail();
+  });
+}
+
+function renderProgressSlot(finished) {
+  const slot = $("sr-progress-slot");
+  if (!slot) return;
+  slot.innerHTML = srProgressHtml(sr.data.series.progress || {}, { finishedWhileEditing: finished });
+  bindProgressSlot(slot);
 }
 
 async function generate(stage, extra = {}) {
@@ -260,14 +309,7 @@ function renderSeriesDetail() {
     episodes: d.episodes.length > 0 && d.episodes.every((e) => e.written),
     montage: false,
   };
-  const progressHtml =
-    p.state === "running"
-      ? `<div class="sr-progress"><div class="sr-bar"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 8}%"></i></div><span>${srEsc(p.message || "Пиша…")}</span></div>`
-      : p.state === "error"
-      ? `<p class="error">Спря с грешка: ${srEsc(p.message)} Готовите части са запазени. <button type="button" class="ghost" data-act="resume">Продължи</button></p>`
-      : p.state === "interrupted"
-      ? `<p class="warn">${srEsc(p.message)} <button type="button" class="ghost" data-act="resume">Продължи</button></p>`
-      : "";
+  sr.stale = false;
   box.innerHTML = `
     <div class="queue-head">
       <div>
@@ -276,10 +318,12 @@ function renderSeriesDetail() {
       </div>
       <div class="inline">
         <button type="button" class="primary" data-act="all" ${isRunning() ? "disabled" : ""}>Напиши всичко</button>
+        <button type="button" class="ghost" data-act="settings" ${isRunning() ? "disabled" : ""}>Настройки</button>
         <button type="button" class="ghost" data-act="delete" ${isRunning() ? "disabled" : ""}>Изтрий</button>
       </div>
     </div>
-    ${progressHtml}
+    ${sr.settingsOpen && !isRunning() ? seriesSettingsHtml(s) : ""}
+    <div id="sr-progress-slot">${srProgressHtml(p)}</div>
     <nav class="sr-steps">${SR_STEPS.map(
       ([id, label]) =>
         `<button type="button" class="sr-step ${sr.step === id ? "is-active" : ""} ${done[id] ? "is-done" : ""}" data-step="${id}">${label}${done[id] ? " ✓" : ""}</button>`
@@ -292,13 +336,72 @@ function renderSeriesDetail() {
     })
   );
   box.querySelector('[data-act="all"]')?.addEventListener("click", () => generate("all"));
-  box.querySelectorAll('[data-act="resume"]').forEach((btn) =>
-    // Re-run the stage that stopped; finished episodes are skipped.
-    btn.addEventListener("click", () => generate(["bible", "outline", "pilot", "episodes"].includes(p.stage) ? p.stage : "all"))
-  );
+  bindProgressSlot($("sr-progress-slot"));
+  box.querySelector('[data-act="settings"]')?.addEventListener("click", () => {
+    sr.settingsOpen = !sr.settingsOpen;
+    renderSeriesDetail();
+  });
+  if (sr.settingsOpen && !isRunning()) bindSeriesSettings(box, s);
   box.querySelector('[data-act="delete"]')?.addEventListener("click", deleteSeries);
   const body = $("sr-step-body");
   ({ bible: renderBible, outline: renderOutline, pilot: renderPilot, episodes: renderEpisodes, montage: renderMontageStep })[sr.step](body);
+}
+
+function seriesSettingsHtml(s) {
+  const notes = (s.feedback || [])
+    .map(
+      (note, i) => `<li><span>${srEsc(note)}</span> <button type="button" class="ghost" data-note="${i}" title="Махни бележката">✕</button></li>`
+    )
+    .join("");
+  return `<div class="panel sr-settings">
+    <div class="row">
+      <label>Модел за писане <input type="text" id="sr-set-model" value="${srEsc(s.writer_model)}" placeholder="x-ai/grok-4-fast или ollama:gemma4:12b" /></label>
+      <label>Език <input type="text" id="sr-set-language" value="${srEsc(s.language)}" /></label>
+      <label>Кадър
+        <select id="sr-set-aspect">
+          <option value="16:9" ${s.aspect === "16:9" ? "selected" : ""}>16:9 (YouTube)</option>
+          <option value="9:16" ${s.aspect === "9:16" ? "selected" : ""}>9:16 (Shorts)</option>
+        </select>
+      </label>
+    </div>
+    <p class="meta">Бележки към сценариста (важат за всеки следващ текст):</p>
+    ${notes ? `<ul class="sr-notes">${notes}</ul>` : `<p class="hint">Няма бележки.</p>`}
+    <div class="inline">
+      <button type="button" class="primary" data-act="settings-save">Запази</button>
+      <button type="button" class="ghost" data-act="settings-cancel">Откажи</button>
+    </div>
+  </div>`;
+}
+
+function bindSeriesSettings(box, s) {
+  let feedback = [...(s.feedback || [])];
+  box.querySelectorAll("[data-note]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      feedback = feedback.filter((_, i) => i !== Number(btn.dataset.note));
+      btn.closest("li").remove();
+    })
+  );
+  box.querySelector('[data-act="settings-cancel"]')?.addEventListener("click", () => {
+    sr.settingsOpen = false;
+    renderSeriesDetail();
+  });
+  box.querySelector('[data-act="settings-save"]')?.addEventListener("click", async () => {
+    const model = $("sr-set-model").value.trim();
+    if (!model) {
+      alert("Въведи модел.");
+      return;
+    }
+    const ok = await srPut("", {
+      writer_model: model,
+      language: $("sr-set-language").value.trim() || "English",
+      aspect: $("sr-set-aspect").value,
+      feedback,
+    });
+    if (ok) {
+      sr.settingsOpen = false;
+      renderSeriesDetail();
+    }
+  });
 }
 
 async function deleteSeries() {

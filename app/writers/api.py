@@ -126,6 +126,6 @@ def review_pilot(rt: Any, slug: str, approved: bool, notes: str) -> SeriesSettin
 
 def delete_series(rt: Any, slug: str) -> None:
     rt.series.load(slug)
-    if rt.series_runner.is_running(slug):
+    if rt.series_runner.is_busy(slug):
         raise AtelierError("Серията се пише в момента. Изчакай да свърши.", code="busy", status_code=409)
     rt.series.delete(slug)

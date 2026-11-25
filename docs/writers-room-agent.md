@@ -61,6 +61,21 @@ python -m app series generate <slug> --stage episodes --episode 3 --regenerate
 
 Episodes are written scene by scene. Finished episodes are skipped. An episode the person edited by hand is only rewritten when it is named with `--episode N --regenerate`.
 
+If a run stops (an error, or the process was closed), continue it with the same request; finished parts are skipped:
+
+```
+python -m app series generate <slug> --resume
+```
+
+A series that is being written by another process (the server or another CLI) is refused with `error: ... друг процес`. Wait and try again; do not delete it.
+
+If the model keeps returning invalid answers, change it, or drop producer notes that no longer apply:
+
+```
+python -m app series set <slug> --model ollama:gemma4:12b
+python -m app series set <slug> --language Bulgarian --aspect 9:16 --clear-notes
+```
+
 ## 6. Hand episodes to Montage
 
 ```

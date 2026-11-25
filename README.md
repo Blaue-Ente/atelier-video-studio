@@ -259,11 +259,17 @@ An agent can run the same flow from the CLI. See [docs/writers-room-agent.md](do
 ```bash
 python -m app series formats
 python -m app series new --title "Fox Tales" --format sitcom-shorts --episodes 8 --minutes 2 --cast pip --json
+python -m app series generate fox-tales --stage bible
+python -m app series generate fox-tales --stage outline
 python -m app series generate fox-tales --stage pilot
 python -m app series pilot-review fox-tales --approve
 python -m app series generate fox-tales --stage episodes
 python -m app series export fox-tales --episode 1
+python -m app series set fox-tales --model ollama:gemma4:12b   # change the writer model later
+python -m app series generate fox-tales --resume               # continue a run that stopped
 ```
+
+A run that stops (error, closed server) keeps what it finished; „Продължи“ in the tab, or `--resume`, repeats the same request and skips the finished parts. A run started from the CLI shows as running in the tab too, and the other side refuses to start a second one on the same series.
 
 ## CLI (assistant bot)
 
