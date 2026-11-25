@@ -104,3 +104,41 @@ def test_episode_roundtrip(runtime):
     assert meta["edited"] is True
     assert store.read_episode(slug, 1) is None
     assert store.episode_numbers(slug) == [2]
+
+
+# ---------- Task 3: craft prompts and checks ----------
+
+
+def test_target_words():
+    from app.writers.craft import target_words
+
+    assert target_words(1) == 156
+    assert target_words(12) == 1872
+
+
+def test_prompt_carries_stage_mode_and_feedback(runtime):
+    from app.writers.craft import system_prompt
+    from app.writers.formats import get_format
+
+    fmt = get_format(runtime.paths, "horror-narration")
+    serial = system_prompt("outline", fmt, "serial", [], "English")
+    assert serial.splitlines()[0] == "[stage:outline]"
+    assert "25%" in serial and "cliffhanger" in serial.lower()
+    assert "Producer notes" not in serial
+    episodic = system_prompt("outline", fmt, "episodic", ["less gore"], "English")
+    assert "standalone" in episodic
+    assert episodic.index("Producer notes (mandatory):") < episodic.index("less gore")
+    assert "Write in English" in system_prompt("scene", fmt, "serial", [], "English")
+
+
+def test_check_episode_flags_greeting_and_length():
+    from app.writers.checks import check_episode
+
+    good = "# Ep\n\n## One\n\n" + " ".join(["word"] * 150)
+    result = check_episode(good, target=156, serial=True, ending="A door opens.")
+    assert result["length_ok"] and result["no_greeting"] and result["no_empty_scene"] and result["has_ending"]
+    assert result["words"] == 150
+    bad = "# Ep\n\n## One\n\nHey guys, welcome back. " + " ".join(["word"] * 10) + "\n\n## Two\n\n"
+    result = check_episode(bad, target=156, serial=True, ending="")
+    assert not result["length_ok"] and not result["no_greeting"] and not result["has_ending"]
+    assert check_episode(good, target=156, serial=False, ending="")["has_ending"] is True
