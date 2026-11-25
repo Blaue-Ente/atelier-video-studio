@@ -71,6 +71,17 @@ def test_vtt_captions_become_plain_text_without_repeats():
     assert _vtt_text(vtt) == "Hello there friend"
 
 
+def test_channel_links_point_at_the_uploads():
+    from app.writers.references import channel_videos_url
+
+    assert channel_videos_url("https://www.youtube.com/@gracestudios.x") == "https://www.youtube.com/@gracestudios.x/videos"
+    assert channel_videos_url("https://youtube.com/@a/") == "https://youtube.com/@a/videos"
+    assert channel_videos_url("https://www.youtube.com/channel/UC123") == "https://www.youtube.com/channel/UC123/videos"
+    assert channel_videos_url("https://www.youtube.com/@a/shorts") == "https://www.youtube.com/@a/shorts"
+    assert channel_videos_url("https://www.youtube.com/watch?v=abc") == "https://www.youtube.com/watch?v=abc"
+    assert channel_videos_url("https://youtu.be/abc") == "https://youtu.be/abc"
+
+
 def test_dropped_videos_and_links_are_listed(mrt, tmp_path):
     refs = mrt.writers.references
     slug = _new_series(mrt.writers)

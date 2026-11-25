@@ -249,8 +249,20 @@ def _vtt_text(vtt: str) -> str:
     return " ".join(lines)
 
 
-def ytdlp_fetch(url: str) -> dict[str, Any]:
-    """Metadata, English captions and (for a channel) the latest uploads, without downloading video."""
+_CHANNEL = re.compile(r"^(https?://(?:www\.)?youtube\.com/(?:@[^/?#]+|channel/[^/?#]+|c/[^/?#]+))/?$", re.I)
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+
+
+def channel_videos_url(url: str) -> str:
+    """A bare channel link lists its tabs (Videos, Shorts); point it at the uploads instead."""
+    match = _CHANNEL.match((url or "").strip())
+    return f"{match.group(1)}/videos" if match else url
+
+
+def ytdlp_fetch(url: str, *, sample_captions: int = 2) -> dict[str, Any]:
+    """Metadata, English captions and (for a channel) the latest uploads, without downloading video.
+    For a channel, the captions of its first `sample_captions` uploads stand in for its voice."""
+    url = channel_videos_url(url)
     try:
         import yt_dlp  # type: ignore
     except ImportError as exc:
@@ -268,10 +280,19 @@ def ytdlp_fetch(url: str) -> dict[str, Any]:
         videos = [
             {"title": e.get("title"), "url": e.get("url"), "duration": e.get("duration"), "views": e.get("view_count")}
             for e in (info.get("entries") or [])[:12]
-            if isinstance(e, dict)
+            if isinstance(e, dict) and e.get("url")
         ]
+        samples = []
+        for video in videos[:sample_captions]:
+            try:
+                one = ytdlp_fetch(video["url"], sample_captions=0)
+            except Exception:  # one unreadable upload should not lose the whole channel
+                continue
+            if one.get("transcript"):
+                samples.append(f"[{video['title']}] {one['transcript'][: TRANSCRIPT_CHARS // max(1, sample_captions)]}")
         return {"title": info.get("title") or info.get("channel"), "channel": info.get("channel") or info.get("uploader"),
-                "description": (info.get("description") or "")[:1500], "videos": videos, "transcript": ""}
+                "description": _EMAIL.sub("", info.get("description") or "")[:1500], "videos": videos,
+                "transcript": "\n\n".join(samples)}
     transcript = ""
     tracks = {**(info.get("automatic_captions") or {}), **(info.get("subtitles") or {})}
     for lang in ("en", "en-orig", "en-US"):
@@ -281,7 +302,7 @@ def ytdlp_fetch(url: str) -> dict[str, Any]:
             break
     return {"title": info.get("title"), "channel": info.get("channel") or info.get("uploader"),
             "duration": info.get("duration"), "views": info.get("view_count"),
-            "description": (info.get("description") or "")[:1500], "transcript": transcript}
+            "description": _EMAIL.sub("", info.get("description") or "")[:1500], "transcript": transcript}
 
 
 def whisper_transcribe(path: Path) -> str:
