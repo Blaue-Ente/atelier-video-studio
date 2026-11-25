@@ -142,3 +142,141 @@ def test_check_episode_flags_greeting_and_length():
     result = check_episode(bad, target=156, serial=True, ending="")
     assert not result["length_ok"] and not result["no_greeting"] and not result["has_ending"]
     assert check_episode(good, target=156, serial=False, ending="")["has_ending"] is True
+
+
+# ---------- Task 4: engine — bible, outline, pilot ----------
+
+import json as _json
+import re as _re
+
+from app.errors import ProviderError, ValidationFailed
+
+
+class FakeWriterLLM:
+    """Routes on the `[stage:x]` first line of the system prompt and returns canned JSON."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.systems: list[str] = []
+        self.outline_count: int | None = None
+        self.plan_scenes = 3
+        self.version = 1
+        self.fail_on = None  # callable(stage, user) -> bool
+
+    async def __call__(self, *, system, user, model, images=None):
+        stage = system.splitlines()[0][len("[stage:"):-1]
+        self.calls.append((stage, user))
+        self.systems.append(system)
+        if self.fail_on and self.fail_on(stage, user):
+            raise ProviderError("model went away", status_code=502, kind="provider")
+        if stage == "bible":
+            return _json.dumps({
+                "logline": "A fox fixes the town.",
+                "world": "A small town", "tone": "warm",
+                "characters": [{"name": "Pip", "role": "mechanic", "voice": "quick"}, {"name": "Mo", "role": "friend"}],
+            })
+        if stage == "outline":
+            wanted = int(_re.search(r"Number of episodes: (\d+)", user).group(1))
+            count = self.outline_count if self.outline_count is not None else wanted
+            return _json.dumps({"season_arc": "arc", "episodes": [
+                {"number": i, "title": f"Episode {i} title", "logline": f"log {i}", "beats": ["a", "b"],
+                 "ending": f"Hook {i}", "characters": ["Pip"]}
+                for i in range(1, count + 1)
+            ]})
+        if stage == "pilot":
+            return _json.dumps({"title": "Pilot", "scenes": [
+                {"title": "Hook", "text": "6:52 a.m. The lights die."},
+                {"title": "Promise", "text": "Pip has one night to fix it."},
+            ]})
+        if stage == "scene_plan":
+            return _json.dumps({"scenes": [
+                {"title": f"Scene {i}", "goal": f"goal {i}", "words": 40} for i in range(1, self.plan_scenes + 1)
+            ]})
+        if stage == "scene":
+            words = int(_re.search(r"Words: (\d+)", user).group(1))
+            return _json.dumps({"text": f"Version {self.version}. " + " ".join(["word"] * words)})
+        if stage == "summary":
+            number = _re.search(r"Episode (\d+)", user).group(1)
+            return _json.dumps({"summary": f"SUMMARY-OF-E{number}", "changes": [f"change {number}"]})
+        raise AssertionError(stage)
+
+
+@pytest.fixture
+def room(runtime):
+    from app.llm import JsonLLM
+    from app.writers.engine import WritersRoom
+    from app.writers.store import SeriesStore
+
+    fake = FakeWriterLLM()
+    store = SeriesStore(runtime.paths)
+    writers = WritersRoom(runtime.paths, store, JsonLLM(runtime.secrets, chat_fn=fake), runtime.consistency)
+    writers.fake = fake
+    return writers
+
+
+def _new_series(room, **overrides):
+    payload = {"title": "Fox Tales", "idea": "a fox mechanic", "mode": "serial",
+               "format_id": "micro-series", "episode_count": 3, "episode_minutes": 1}
+    payload.update(overrides)
+    return room.store.create(payload, default_model="test-model").slug
+
+
+async def test_bible_uses_catalog_cast(room, runtime):
+    runtime.consistency.save_character(
+        {"id": "pip", "name": "Pip", "description": "a small orange fox in blue overalls",
+         "profile": {"temperament": "cheerful"}}
+    )
+    slug = _new_series(room, cast=["pip", "deleted-hero"])
+    bible = await room.generate_bible(slug)
+    stage, user = room.fake.calls[0]
+    assert stage == "bible" and "a small orange fox in blue overalls" in user
+    pip = next(c for c in bible.characters if c.name == "Pip")
+    assert pip.character_id == "pip"
+    assert room.store.read_bible(slug).characters[0].name == "Pip"
+
+
+async def test_outline_trims_extra_episodes(room):
+    slug = _new_series(room)
+    await room.generate_bible(slug)
+    room.fake.outline_count = 5
+    outline = await room.generate_outline(slug)
+    assert [e.number for e in outline.episodes] == [1, 2, 3]
+    assert len(room.store.read_outline(slug).episodes) == 3
+
+
+async def test_outline_too_few_retries_then_fails(room):
+    slug = _new_series(room)
+    await room.generate_bible(slug)
+    room.fake.outline_count = 2
+    with pytest.raises(ValidationFailed):
+        await room.generate_outline(slug)
+    assert [s for s, _ in room.fake.calls].count("outline") == 2
+
+
+async def test_outline_requires_bible(room):
+    slug = _new_series(room)
+    with pytest.raises(ValidationFailed, match="библията"):
+        await room.generate_outline(slug)
+
+
+async def test_pilot_is_markdown_scenes_and_pending(room):
+    from app.scriptsplit import split_script
+
+    slug = _new_series(room)
+    await room.generate_bible(slug)
+    await room.generate_outline(slug)
+    pilot = await room.generate_pilot(slug)
+    assert pilot.startswith("# ") and "\n## " in pilot
+    assert len(split_script(pilot)) == 2
+    assert room.store.read_pilot(slug) == pilot
+    assert room.store.load(slug).pilot["status"] == "pending"
+
+
+async def test_feedback_reaches_every_prompt(room):
+    slug = _new_series(room)
+    series = room.store.load(slug)
+    series.feedback = ["warmer colours, less shouting"]
+    room.store.save(series)
+    await room.generate_bible(slug)
+    await room.generate_outline(slug)
+    assert all("warmer colours, less shouting" in system for system in room.fake.systems)
