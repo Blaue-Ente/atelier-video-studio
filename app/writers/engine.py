@@ -11,7 +11,7 @@ from app.consistency import ConsistencyStore
 from app.errors import AtelierError, ValidationFailed
 from app.llm import JsonLLM
 from app.paths import Paths
-from app.writers.craft import system_prompt, target_words
+from app.writers.craft import clean_text, system_prompt, target_words
 from app.writers.formats import WritingFormat, get_format
 from app.writers.models import (
     Bible,
@@ -138,7 +138,10 @@ class WritersRoom:
 
     @staticmethod
     def _bind_catalog(bible: Bible, catalog: list[Any]) -> None:
-        """Catalog heroes keep their id and look; a hero the model dropped is added back."""
+        """Catalog heroes keep their id and look; a hero the model dropped is added back.
+        Any other character_id the model invented is cleared."""
+        for character in bible.characters:
+            character.character_id = None
         for hero in catalog:
             match = next((c for c in bible.characters if c.name.strip().lower() == hero.name.strip().lower()), None)
             if match is None:
@@ -185,7 +188,7 @@ class WritersRoom:
         pilot = await self._ask(series, "pilot", user, PilotScript, temperature=WRITE_TEMPERATURE)
 
         markdown = scenes_markdown(
-            pilot.title or f"{series.title} - pilot", [(scene.title, scene.text) for scene in pilot.scenes]
+            pilot.title or f"{series.title} - pilot", [(scene.title, clean_text(scene.text)) for scene in pilot.scenes]
         )
         self.store.write_pilot(slug, markdown)
         series = self.store.load(slug)
@@ -314,7 +317,7 @@ class WritersRoom:
                 if part
             )
             text = await self._ask(series, "scene", scene_user, SceneText, temperature=WRITE_TEMPERATURE)
-            written.append((scene.title, text.text))
+            written.append((scene.title, clean_text(text.text)))
         markdown = scenes_markdown(episode.title or f"Episode {episode.number}", written)
         summary = await self._ask(
             series,

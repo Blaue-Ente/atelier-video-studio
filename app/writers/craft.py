@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
+import re
+
 from app.hook import WPS
 from app.writers.formats import WritingFormat
 
 STAGES = ("bible", "outline", "pilot", "scene_plan", "scene", "summary")
+
+_BREAK = re.compile(r"\s*<br\s*/?>\s*", re.I)
+_TAG = re.compile(r"</?[a-zA-Z][^>]*>")
+_GAPS = re.compile(r"\n{3,}")
+
+
+def clean_text(text: str) -> str:
+    """Narration only: models sometimes add <br> or other HTML, which the voice would read."""
+    out = _BREAK.sub("\n\n", text or "")
+    out = _TAG.sub("", out)
+    out = "\n".join(line.strip() for line in out.split("\n"))
+    out = _GAPS.sub("\n\n", out)
+    out = re.sub(r"(\n\n)+", "\n\n", out)
+    return out.strip()
 
 
 def target_words(minutes: float) -> int:

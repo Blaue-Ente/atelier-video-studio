@@ -459,3 +459,46 @@ async def test_short_episode_gets_few_scenes_and_keeps_its_length(room):
     assert abs(sum(asked) - 78) <= 0.2 * 78
     last_scene_user = [u for s, u in room.fake.calls if s == "scene"][-1]
     assert "Scene 7" in last_scene_user  # the planned ending scene is kept
+
+
+async def test_invented_character_ids_are_dropped(room, runtime):
+    """qwen2.5:7b gave a non-catalog character `character_id: 2`; only real catalog ids may stay."""
+    runtime.consistency.save_character({"id": "pip", "name": "Pip", "description": "fox"})
+    slug = _new_series(room, cast=["pip"])
+    original = room.fake.__call__
+
+    async def with_fake_id(*, system, user, model, images=None):
+        raw = await original(system=system, user=user, model=model, images=images)
+        if system.startswith("[stage:bible]"):
+            data = _json.loads(raw)
+            data["characters"][1]["character_id"] = 2
+            raw = _json.dumps(data)
+        return raw
+
+    room.llm.chat_fn = with_fake_id
+    bible = await room.generate_bible(slug)
+    assert {c.name: c.character_id for c in bible.characters} == {"Pip": "pip", "Mo": None}
+
+
+def test_clean_text_removes_html():
+    from app.writers.craft import clean_text
+
+    assert clean_text("One. <br><br>Two.<br/>Three <b>bold</b>") == "One.\n\nTwo.\n\nThree bold"
+    assert clean_text("a\n\n\n\nb") == "a\n\nb"
+
+
+async def test_generated_text_is_cleaned(room):
+    slug = await _ready(room, episode_count=1)
+    original = room.fake.__call__
+
+    async def with_html(*, system, user, model, images=None):
+        raw = await original(system=system, user=user, model=model, images=images)
+        if system.startswith("[stage:scene]") or system.startswith("[stage:pilot]"):
+            raw = raw.replace("word", "word<br>", 1).replace("Pip has", "Pip <br><br>has")
+        return raw
+
+    room.llm.chat_fn = with_html
+    pilot = await room.generate_pilot(slug)
+    await room.generate_episodes(slug)
+    assert "<br" not in pilot
+    assert "<br" not in room.store.read_episode(slug, 1)[0]
