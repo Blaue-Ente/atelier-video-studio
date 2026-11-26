@@ -980,6 +980,29 @@ def create_app(
         current.publisher.open(folder)
         return {"ok": True, "folder": str(folder)}
 
+    @app.get("/api/overview")
+    async def studio_overview(request: Request) -> dict[str, Any]:
+        import asyncio
+
+        from app.overview import overview
+
+        return await asyncio.to_thread(overview, _rt(request))
+
+    @app.post("/api/musicvideo/{name}/shots/{shot_id}/redo")
+    async def musicvideo_redo(request: Request, name: str, shot_id: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).musicvideo.redo_shot(name, shot_id, note=str(payload.get("note") or ""),
+                                                       confirm=bool(payload.get("confirm")))
+
+    @app.post("/api/musicvideo/{name}/shots/{shot_id}/pick")
+    async def musicvideo_pick(request: Request, name: str, shot_id: str) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        return await _rt(request).musicvideo.pick_picture(name, shot_id, str(payload.get("asset_id") or ""))
+
+    @app.post("/api/musicvideo/{name}/rerender")
+    async def musicvideo_rerender(request: Request, name: str) -> dict[str, Any]:
+        return await _rt(request).musicvideo.rerender(name)
+
     @app.get("/api/musicvideo/{name}/audio")
     async def musicvideo_audio(request: Request, name: str) -> FileResponse:
         data = _rt(request).musicvideo.load(name)
