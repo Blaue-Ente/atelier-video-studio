@@ -89,8 +89,28 @@ function renderProjects() {
     open.className = "primary";
     actions.append(open);
     actions.append(actionButton(hero ? "Смени героя" : "Избери герой", () => openHeroPicker(item.name)));
+    actions.append(actionButton("За публикуване", (ev) => publishProject(item.name, ev.currentTarget)));
+    actions.append(actionButton("Отвори папката", () =>
+      api(`/api/publish/${encodeURIComponent(item.name)}/open`, { method: "POST" }).catch((e) => alert(e.message))));
     actions.append(actionButton("Изтрий", () => deleteProject(item.name)));
     grid.appendChild(card);
+  }
+}
+
+async function publishProject(name, button) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Подготвям… (вертикалното видео отнема минути)";
+  try {
+    const res = await api(`/api/publish/${encodeURIComponent(name)}`, { method: "POST", body: "{}" });
+    button.textContent = "Готово";
+    alert(`Папката е готова:
+${res.folder}`);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
   }
 }
 

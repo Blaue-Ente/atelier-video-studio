@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Publish folders**: every finished episode is copied automatically to `Videos\Atelier\<project>\Епизод NN - <title>\`, and clips to `Videos\Atelier\Клипове\<title>\`. Each folder holds:
+  - the 16:9 video and a 9:16 vertical;
+  - a 1280x720 thumbnail with the title;
+  - `публикуване.txt`: title, description, YouTube chapters (3+, 10 s each), tags and an AI-content note;
+  - `.srt` subtitles;
+  - the music file;
+  - `източници и лицензи.txt`.
+
+  „Отвори папката“ buttons on projects and clips. Old projects: `python -m app publish --all` (`--clips` for clips). Setting `publish_dir`.
+- ffmpeg error messages with Cyrillic paths are decoded as UTF-8 instead of crashing the reader thread.
 - **Клип** (music video mode, `docs/musicvideo.md`): a MeloForge song folder in, a clip out. Atelier listens to the song (beat grid, bars on the kick, energy, sections, lyric times via Whisper on the vocal stem aligned to the known lyrics), cuts on bar lines, lets the writer script every shot from the song as data, and renders with the song as the only sound and no drift. Modes A stills / B mixed (video in the choruses) / C all video; a budget turns the least important clips back into stills; nothing paid before confirmation. API `/api/musicvideo`, CLI `python -m app musicvideo`.
 - The local writer tier defaults to `ollama:qwen2.5:7b` (`gemma4:12b` is no longer installed).
 

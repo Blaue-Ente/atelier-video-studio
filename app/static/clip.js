@@ -67,6 +67,9 @@ function renderClip() {
     ${d.error ? `<p class="error">${mvEsc(d.error)}</p>` : ""}
     ${(d.warnings || []).map((w) => `<p class="hint">⚠ ${mvEsc(w)}</p>`).join("")}
     ${video}
+    ${d.status === "done" ? `<p><button type="button" id="mv_open" class="ghost">Отвори папката</button>
+      <button type="button" id="mv_publish" class="ghost">Подготви отново за публикуване</button></p>
+      ${(d.outputs || {}).publish_folder ? `<p class="hint">${mvEsc(d.outputs.publish_folder)}</p>` : ""}` : ""}
     <p><strong>Оценка: $${mvEsc(est.amount_usd ?? "?")}</strong>${est.budget_usd != null ? ` при бюджет $${mvEsc(est.budget_usd)}` : ""} · похарчено $${mvEsc(d.spent_usd || 0)}</p>
     <ul>${parts}</ul>
     ${(est.downgraded_to_stills || []).length ? `<p class="hint">Заради бюджета остават кадри вместо видео: ${mvEsc(est.downgraded_to_stills.join(", "))}</p>` : ""}
@@ -76,6 +79,17 @@ function renderClip() {
     ${d.script && d.script.concept ? `<p><strong>Идея:</strong> ${mvEsc(d.script.concept)}</p><p class="hint">${mvEsc(d.script.look || "")}</p>` : ""}
     <details><summary>Части на песента</summary><table class="mv-table"><tr><th>време</th><th>част</th><th>сила</th><th>текст</th></tr>${sections}</table></details>
     <details><summary>Кадри (${(d.shots || []).length})</summary><table class="mv-table"><tr><th></th><th>от</th><th>дълж.</th><th>вид</th><th>картина</th></tr>${shots}</table></details>`;
+  const open = $("mv_open");
+  if (open) open.addEventListener("click", () =>
+    api(`/api/musicvideo/${encodeURIComponent(d.project)}/open`, { method: "POST" }).catch((e) => alert(e.message)));
+  const pub = $("mv_publish");
+  if (pub) pub.addEventListener("click", async () => {
+    pub.disabled = true;
+    try {
+      await api(`/api/musicvideo/${encodeURIComponent(d.project)}/publish`, { method: "POST" });
+      await openClip(d.project);
+    } catch (e) { alert(e.message); pub.disabled = false; }
+  });
   const btn = $("mv_confirm");
   if (btn) {
     btn.addEventListener("click", async () => {

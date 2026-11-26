@@ -61,6 +61,7 @@ class MontageService:
         self.store = ProjectStore(paths)
         self.narration = NarrationService(paths, tts)
         self.renderer = Renderer(paths, ffmpeg, gallery)
+        self.on_final_render: Callable | None = None  # copies a finished episode to its publish folder
 
     def _character_id(self, project: MontageProject) -> str | None:
         """The project's character, or None when it was deleted (GET /api/projects reports it as missing)."""
@@ -603,6 +604,11 @@ class MontageService:
                     progress=report,
                 )
                 output = result.get("path")
+                if self.on_final_render and not params.get("preview") and not params.get("shorts"):
+                    try:
+                        result["publish"] = self.on_final_render(name, progress=report)
+                    except Exception as exc:  # the render is done; a failed copy must not fail it
+                        result["publish_error"] = str(getattr(exc, "message", None) or exc)
             else:
                 raise ValidationFailed(f"Unknown local job kind '{job.kind}'.")
             extra = json.loads((self.db.get_job(job.id) or job).extra_json or "{}")
