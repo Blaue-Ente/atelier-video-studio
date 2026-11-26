@@ -81,3 +81,21 @@ def test_lipsync_spend_is_in_the_daily_total(runtime):
     money = spend(runtime)
     assert money["by_provider"]["fal"] == pytest.approx(0.07)
     assert runtime.db.daily_spend_usd() == pytest.approx(0.07)
+
+
+async def test_deleting_a_clip_keeps_the_publish_folder_and_shared_videos(runtime, monkeypatch, song_dir, client):  # noqa: F811
+    service, done, _ = await _done_clip(runtime, monkeypatch, song_dir)
+    name = done["project"]
+    video = done["outputs"]["video"]
+    folder = service.root / name
+    publish = runtime.publisher.root() / "kept"
+    publish.mkdir(parents=True)
+    data = service.load(name)
+    data["outputs"]["publish_folder"] = str(publish)
+    service.save(data)
+    res = client.delete(f"/api/musicvideo/{name}")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert not folder.exists() and video in body["removed"]
+    assert publish.is_dir() and body["kept_publish_folder"] == str(publish)
+    assert client.get(f"/api/musicvideo/{name}").status_code == 404

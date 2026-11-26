@@ -486,6 +486,28 @@ class MusicVideoService:
         self.save(data)
         return self.public(data)
 
+    def delete(self, name: str) -> dict[str, Any]:
+        """Remove a clip project and its video in Atelier's output folder.
+        The ready-to-publish copy in Videos\\Atelier is the user's library and is never touched here."""
+        import shutil
+
+        data = self.load(name)
+        if name in self._tasks and not self._tasks[name].done():
+            raise ValidationFailed("Клипът още се прави; изчакай да свърши, преди да го изтриеш.")
+        removed = []
+        video = Path(str((data.get("outputs") or {}).get("video") or ""))
+        output_root = Path(self.rt.settings.current.output_dir or self.rt.paths.output_dir).resolve()
+        others = {str((c.get("outputs") or {}).get("video") or "") for c in self.list() if c["project"] != name}
+        if video.is_file() and output_root in video.resolve().parents and str(video) not in others:
+            video.unlink()
+            removed.append(str(video))
+        folder = (self.root / name).resolve()
+        if self.root.resolve() in folder.parents and folder.is_dir():
+            shutil.rmtree(folder)
+            removed.append(str(folder))
+        kept = (data.get("outputs") or {}).get("publish_folder")
+        return {"deleted": name, "removed": removed, "kept_publish_folder": kept}
+
     async def rerender(self, name: str, *, wait: bool = False) -> dict[str, Any]:
         """Put the clip together again from the pictures it has (free, on the CPU)."""
         data = self.load(name)

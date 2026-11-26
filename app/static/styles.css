@@ -461,3 +461,5 @@ kbd { font: 0.75rem ui-sans-serif, system-ui, sans-serif; padding: 0.05rem 0.4re
   .top-status { margin-left: 0; flex-wrap: wrap; }
   .pop, .pop-wide { position: fixed; left: 16px; right: 16px; top: 120px; width: auto; }
 }
+
+.mv-bill .danger { margin-top: 0.6rem; color: var(--danger); border-color: rgba(224, 112, 88, 0.45); }
