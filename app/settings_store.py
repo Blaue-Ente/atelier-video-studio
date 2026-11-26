@@ -28,6 +28,7 @@ def normalize_tiers(value: object) -> dict:
 @dataclass
 class AppSettings:
     output_dir: str = ""
+    publish_dir: str = ""  # empty = Videos\Atelier in the user's home
     default_provider: str = "openrouter"
     default_model: str = ""
     default_image_provider: str = "comfyui"

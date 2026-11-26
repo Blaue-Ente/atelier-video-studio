@@ -185,6 +185,14 @@ def main(argv: list[str] | None = None) -> int:
     from app.writers.cli import add_series_parser
 
     add_series_parser(sub)
+    pub = sub.add_parser("publish", help="Copy finished episodes/clips to Videos\Atelier ready to upload")
+    pub.add_argument("names", nargs="*", help="Montage project names (or clip names with --clips)")
+    pub.add_argument("--all", action="store_true", help="Every project that has a finished render")
+    pub.add_argument("--clips", action="store_true", help="Music-video clips instead of Montage episodes")
+    pub.add_argument("--no-vertical", action="store_true", help="Skip the 9:16 version")
+    pub.add_argument("--open", action="store_true", help="Open the folder afterwards")
+    pub.add_argument("--json", action="store_true", dest="as_json")
+
     from app.musicvideo.cli import add_musicvideo_parser
 
     add_musicvideo_parser(sub)
@@ -196,6 +204,47 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         return _serve(args)
     return asyncio.run(_async_cmd(args))
+
+
+def _publish_cmd(rt: Any, args: argparse.Namespace) -> int:
+    from app.errors import AtelierError
+
+    names = list(args.names)
+    if args.all and args.clips:
+        names = [c["project"] for c in rt.musicvideo.list() if c.get("status") == "done"]
+    elif args.all:
+        for item in rt.montage.list_projects():
+            name = item.get("name") if isinstance(item, dict) else getattr(item, "name", None)
+            try:
+                project = rt.montage.store.load(name)
+            except Exception:
+                continue
+            final = Path(project.last_render_path or "")
+            if final.is_file() and final.name != "preview.mp4":
+                names.append(name)
+    if not names:
+        print("Нищо за публикуване: дай имена или --all.")
+        return 2
+    results, failed = [], 0
+    for name in names:
+        try:
+            if args.clips:
+                manifest = rt.publisher.publish_clip(name, vertical=not args.no_vertical)
+            else:
+                manifest = rt.publisher.publish(name, vertical=not args.no_vertical)
+            results.append(manifest)
+            if not args.as_json:
+                print(f"ok     {name}	{manifest['folder']}")
+            if args.open:
+                rt.publisher.open(Path(manifest["folder"]))
+        except AtelierError as exc:
+            failed += 1
+            results.append({"project": name, "error": exc.message})
+            if not args.as_json:
+                print(f"skip   {name}	{exc.message}")
+    if args.as_json:
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+    return 1 if failed and failed == len(names) else 0
 
 
 def _serve(args: argparse.Namespace) -> int:
@@ -471,6 +520,8 @@ async def _async_cmd(args: argparse.Namespace) -> int:
             from app.writers.cli import run_series_command
 
             return await run_series_command(rt, args)
+        if args.command == "publish":
+            return _publish_cmd(rt, args)
         if args.command == "musicvideo":
             from app.musicvideo.cli import run_musicvideo_command
 

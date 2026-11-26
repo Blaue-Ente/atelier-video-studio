@@ -927,6 +927,47 @@ def create_app(
         result = await _rt(request).musicvideo.confirm(name)
         return {**result, "job_id": name}
 
+    # ---- publish folders (Видеа\Atelier\...) ----
+    def _publish_info(folder: Path) -> dict[str, Any]:
+        manifest = folder / "publish.json"
+        data = None
+        if manifest.is_file():
+            import json as _json
+
+            data = _json.loads(manifest.read_text(encoding="utf-8"))
+        return {"folder": str(folder), "exists": folder.is_dir(), "manifest": data}
+
+    @app.get("/api/publish/{name}")
+    async def publish_info(request: Request, name: str) -> dict[str, Any]:
+        return _publish_info(_rt(request).publisher.folder_for(name))
+
+    @app.post("/api/publish/{name}")
+    async def publish_project(request: Request, name: str) -> dict[str, Any]:
+        import asyncio
+
+        payload = await _json_or_empty(request)
+        return await asyncio.to_thread(_rt(request).publisher.publish, name, vertical=payload.get("vertical", True) is not False)
+
+    @app.post("/api/publish/{name}/open")
+    async def publish_open(request: Request, name: str) -> dict[str, Any]:
+        current = _rt(request)
+        folder = current.publisher.folder_for(name)
+        current.publisher.open(folder)
+        return {"ok": True, "folder": str(folder)}
+
+    @app.post("/api/musicvideo/{name}/publish")
+    async def musicvideo_publish(request: Request, name: str) -> dict[str, Any]:
+        import asyncio
+
+        return await asyncio.to_thread(_rt(request).publisher.publish_clip, name)
+
+    @app.post("/api/musicvideo/{name}/open")
+    async def musicvideo_open(request: Request, name: str) -> dict[str, Any]:
+        current = _rt(request)
+        folder = current.publisher.clip_folder(current.musicvideo.load(name))
+        current.publisher.open(folder)
+        return {"ok": True, "folder": str(folder)}
+
     @app.get("/api/musicvideo/{name}/video")
     async def musicvideo_video(request: Request, name: str) -> FileResponse:
         data = _rt(request).musicvideo.load(name)

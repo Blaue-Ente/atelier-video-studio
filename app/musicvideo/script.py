@@ -18,7 +18,7 @@ sections with start/end seconds, energy (0 quiet .. 1 loudest), the lyric lines 
 Write ONE coherent clip: a concept that grows from the lyrics and the genre, a consistent look, a cast, and a picture for EVERY slot.
 
 Return ONLY JSON:
-{"concept": "2-4 sentences", "look": "one line: palette, light, lens, era, texture (no art-style names, no artist names)",
+{"concept": "2-4 sentences", "description": "2-3 sentences for the video page, in the song's language","look": "one line: palette, light, lens, era, texture (no art-style names, no artist names)",
  "cast": [{"id": "short-id", "name": "...", "look": "origin, age, build, face, hair, facial hair, clothes with colours - the same in every shot"}],
  "shots": [{"id": "<slot id>", "prompt": "...", "subject": ["cast ids on screen"], "camera": "wide|medium|close|extreme close|low angle|high angle|over shoulder|tracking", "action": "what moves, for moving slots"}]}
 
@@ -67,6 +67,7 @@ class ClipShotLLM(BaseModel):
 class ClipScriptLLM(BaseModel):
     model_config = ConfigDict(extra="ignore")
     concept: str = ""
+    description: str = ""
     look: str = ""
     cast: list[CastLLM] = Field(default_factory=list)
     shots: list[ClipShotLLM] = Field(default_factory=list)
@@ -105,7 +106,7 @@ CAMERAS = ["wide", "medium", "close", "low angle", "over shoulder", "high angle"
 async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis: SongAnalysis, shots: list[Shot],
                        notes: str = "") -> dict[str, Any]:
     """Fill the shots in place, a batch of slots per call. Returns {concept, look, cast, source, missing}."""
-    concept, look, cast = "", "", []
+    concept, look, cast, description = "", "", [], ""
     by_id: dict[str, ClipShotLLM] = {}
     statuses: list[str] = []
     ids = {s.id for s in shots}
@@ -129,6 +130,7 @@ async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis:
                     continue
                 if not (concept or look):
                     concept, look = parsed.concept.strip(), clean_prompt(parsed.look)
+                    description = parsed.description.strip()
                     cast = [{**c.model_dump(), "look": clean_prompt(c.look)} for c in parsed.cast][:5]
                 for written in parsed.shots:
                     if written.id in ids and clean_prompt(written.prompt):
@@ -148,7 +150,7 @@ async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis:
     _fill_missing(shots, missing, by_id)
     _vary_repeats(shots)
     status = "ok" if statuses and all(s == "ok" for s in statuses) else ("; ".join(dict.fromkeys(statuses)) or "skipped")
-    return {"concept": concept, "look": look, "cast": cast, "people": people_hint(package),
+    return {"concept": concept, "description": description, "look": look, "cast": cast, "people": people_hint(package),
             "source": "llm" if by_id else "fallback", "status": status[:300], "model": model, "missing": missing}
 
 

@@ -230,6 +230,14 @@ class MusicVideoService:
         try:
             await self._run_steps(data)
             data["status"], data["stage"], data["pct"] = "done", "готово", 100
+            self.save(data)
+            publisher = getattr(self.rt, "publisher", None)
+            if publisher:
+                try:
+                    await asyncio.to_thread(publisher.publish_clip, name)
+                    data = self.load(name)
+                except Exception as exc:  # the clip is done; a failed copy is only a warning
+                    data["warnings"] = [*(data.get("warnings") or []), f"Папката за публикуване не стана: {exc}"]
         except Exception as exc:
             data["status"], data["stage"] = "failed", "грешка"
             data["error"] = getattr(exc, "message", None) or f"{type(exc).__name__}: {exc}"

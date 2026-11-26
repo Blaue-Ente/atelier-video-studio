@@ -74,7 +74,7 @@ class Ffmpeg:
             if isinstance(result, subprocess.CompletedProcess):
                 return result
             return subprocess.CompletedProcess(argv, 0, stdout=str(result or ""), stderr="")
-        completed = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        completed = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         if completed.returncode != 0:
             raise ValidationFailed(f"ffmpeg failed: {_error_tail(completed.stderr or completed.stdout or '')}")
         return completed

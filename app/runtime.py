@@ -50,6 +50,7 @@ class Runtime:
     model_catalog: ModelCatalog
     joiner: ClipJoiner
     musicvideo: Any = None
+    publisher: Any = None
 
 
 def build_runtime(
@@ -128,4 +129,8 @@ def build_runtime(
     from app.musicvideo.service import MusicVideoService
 
     runtime.musicvideo = MusicVideoService(runtime)
+    from app.publish import Publisher
+
+    runtime.publisher = Publisher(runtime)
+    montage.on_final_render = runtime.publisher.publish
     return runtime
