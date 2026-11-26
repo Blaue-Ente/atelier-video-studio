@@ -8,6 +8,7 @@ under Видеа\\Atelier\\Клипове\\. Everything here runs on the CPU (ff
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -90,7 +91,7 @@ class Publisher:
 
     # ------------------------------------------------------------ places
     def root(self) -> Path:
-        configured = str(getattr(self.rt.settings.current, "publish_dir", "") or "").strip()
+        configured = str(getattr(self.rt.settings.current, "publish_dir", "") or "").strip()             or os.environ.get("ATELIER_PUBLISH_DIR", "").strip()
         return Path(configured).expanduser() if configured else Path.home() / "Videos" / "Atelier"
 
     def episode_info(self, project) -> dict[str, Any]:
@@ -408,7 +409,7 @@ class Publisher:
         tags = tags_for(data["title"], song.get("genre") or "", song.get("prompt") or "",
                         extra=[data["title"], "музикален клип", "music video", song.get("genre") or ""])
         lines = [f"ЗАГЛАВИЕ\n{title} (Официален клип)"[:110], "", "ОПИСАНИЕ",
-                 (script.get("concept") or "").strip() or f"Клип към песента „{data['title']}“.", ""]
+                 (script.get("description") or "").strip() or f"Клип към песента „{data['title']}“.", ""]
         if marks:
             lines += ["Раздели:"] + [f"{stamp(t)} {n}" for t, n in marks] + [""]
         if lyrics:

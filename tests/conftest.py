@@ -26,6 +26,12 @@ from app.cost import estimate_cost as sku_estimate
 from fastapi.testclient import TestClient
 
 
+@pytest.fixture(autouse=True)
+def _publish_into_tmp(tmp_path, monkeypatch):
+    """Publish folders go to a temp dir in tests, never to the user's real Videos\Atelier."""
+    monkeypatch.setenv("ATELIER_PUBLISH_DIR", str(tmp_path / "publish"))
+
+
 class FakeProvider:
     id = "fake"
     display_name = "Fake"
