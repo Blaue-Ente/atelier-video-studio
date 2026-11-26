@@ -418,11 +418,13 @@ def test_two_clips_of_one_song_never_share_a_file_name():
 
 async def test_crowds_are_locals_of_the_song_not_one_default_face(analysis, tmp_path):
     shots = plan_shots(analysis, "stills")
-    llm = FakeLLM({"concept": "c", "look": "warm", "cast": [], "shots": [{"id": shots[0].id, "prompt": "friends drink"}]})
+    llm = FakeLLM({"concept": "c", "look": "warm", "cast": [], "shots": [{"id": shots[0].id, "prompt": "friends drink"},
+                                                                         {"id": shots[1].id, "prompt": "fog over the river"}]})
     script = await write_script(llm, "m", package(tmp_path), analysis, shots)
     assert "Bulgarian" in llm.calls[0]["song"]["people"]
     prompt = full_prompt(shots[0], script)
-    assert "any other people: Bulgarian and Balkan locals" in prompt and "varied ages" in prompt
+    assert "the people: Bulgarian and Balkan locals" in prompt and "varied ages" in prompt
+    assert "Bulgarian" not in full_prompt(shots[1], script)  # an empty landscape does not get a crowd
 
 
 def test_package_lyric_timing_is_used_with_full_confidence(tmp_path):
@@ -436,3 +438,13 @@ def test_package_lyric_timing_is_used_with_full_confidence(tmp_path):
     assert lines["Градът заспива под дъжда"].start == pytest.approx(6.0)
     assert lines["Градът заспива под дъжда"].end == pytest.approx(8.0)
     assert lines["през улици и сенки"].confidence == pytest.approx(1.0)
+
+
+async def test_repeated_prompts_become_detail_inserts(analysis, tmp_path):
+    shots = plan_shots(analysis, "stills")
+    same = "an old man raises a glass in a smoky tavern"
+    llm = FakeLLM({"concept": "c", "look": "warm", "shots": [{"id": s.id, "prompt": same} for s in shots]})
+    await write_script(llm, "m", package(tmp_path), analysis, shots)
+    assert shots[0].prompt == same
+    assert len({s.prompt for s in shots}) == min(len(shots), 1 + 6)
+    assert all(a.prompt != b.prompt for a, b in zip(shots, shots[1:]))
