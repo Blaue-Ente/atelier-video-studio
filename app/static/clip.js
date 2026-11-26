@@ -150,6 +150,7 @@ $("mv-form").addEventListener("submit", async (event) => {
         budget_usd: budget === "" ? null : Number(budget),
         notes: $("mv_notes").value,
         lipsync_model: $("mv_lipsync").value,
+        still_motion: $("mv_still_motion").value,
         lipsync_max: Number($("mv_lipsync_max").value || 6),
       }),
     });

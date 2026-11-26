@@ -319,7 +319,7 @@ def _service(runtime, monkeypatch, reply=None):
 
 
 OPTS = {"image_provider": "fake-image", "image_model": "fake/image", "video_provider": "fake",
-        "video_model": "fake/demo", "writer_model": "fake/writer"}
+        "video_model": "fake/demo", "writer_model": "fake/writer", "still_motion": "kenburns"}
 
 
 async def test_nothing_is_spent_before_confirm_then_clip_is_made(runtime, monkeypatch, song_dir, fake_image_provider,
@@ -546,3 +546,63 @@ async def test_local_lipsync_model_is_refused_until_installed(runtime, monkeypat
     service, _ = _service(runtime, monkeypatch)
     with pytest.raises(ValidationFailed):
         await service.create({"song_dir": str(song_dir), "mode": "stills", **OPTS, "lipsync_model": "local/musetalk-1.5"})
+
+
+# ---------------------------------------------------------------- 2.5D parallax
+
+def _gradient_depth(rgb):
+    """Fake depth: the bottom of the picture is near, the top is far."""
+    h, w = rgb.shape[:2]
+    return np.repeat(np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None], w, axis=1)
+
+
+@needs_ffmpeg
+def test_parallax_moves_near_things_more_than_far_things(tmp_path):
+    from PIL import Image
+
+    from app.parallax import render_parallax
+
+    ramp = np.repeat(np.linspace(0, 255, 640, dtype=np.float32)[None, :], 360, axis=0)  # brightness = x position
+    Image.fromarray(np.stack([ramp] * 3, axis=-1).astype(np.uint8)).save(tmp_path / "still.png")
+    dest = render_parallax(tmp_path / "still.png", tmp_path / "p.mp4", frames=24, width=320, height=180, fps=24,
+                           move="truck_right", depth_fn=_gradient_depth)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(dest), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                         capture_output=True, check=True).stdout
+    video = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 180, 320).astype(np.float32)
+    assert video.shape[0] == 24
+    change = np.abs(video[-1] - video[0])[:, 40:280]  # a shift shows as a brightness change on the ramp
+    assert change[150:170].mean() > change[5:25].mean() * 1.5  # the near bottom slid more than the far top
+
+
+def test_still_motion_default_follows_the_model_on_disk(monkeypatch):
+    from app.musicvideo.service import MusicVideoService
+
+    monkeypatch.setattr("app.parallax.model_available", lambda: False)
+    assert MusicVideoService._still_motion(None) == "kenburns"
+    with pytest.raises(ValidationFailed):
+        MusicVideoService._still_motion("parallax")
+    monkeypatch.setattr("app.parallax.model_available", lambda: True)
+    assert MusicVideoService._still_motion("") == "parallax"
+
+
+async def test_parallax_clips_feed_the_render_for_every_still(runtime, monkeypatch, song_dir):
+    service, rendered = _service(runtime, monkeypatch)
+    monkeypatch.setattr("app.parallax.model_available", lambda: True)
+    made = []
+
+    def fake_parallax(picture, dest, *, frames, width, height, fps, move, strength, depth_fn, ffmpeg_binary):
+        made.append((frames, move))
+        dest.write_bytes(b"mp4")
+        return dest
+
+    monkeypatch.setattr("app.parallax.render_parallax", fake_parallax)
+    service.depth_fn = _gradient_depth
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", **OPTS, "still_motion": "parallax"})
+    done = await service.confirm(created["project"], wait=True)
+    assert done["status"] == "done", done["error"]
+    assert len(made) == len(done["shots"])
+    assert all(is_video and path.suffix == ".mp4" for path, is_video in rendered["sources"].values())
+    from app.musicvideo.render import frame_plan
+    from app.musicvideo.shots import Shot as _Shot
+
+    assert [f for f, _m in made] == frame_plan([_Shot.from_dict(s) for s in done["shots"]])
