@@ -403,3 +403,14 @@ async def test_skipped_slots_borrow_a_written_neighbour_not_the_lyrics(analysis,
         assert "no text" in prompt
     assert shots[0].prompt == "raises a glass in a smoky tavern"
     assert "old man, grey cap" in full_prompt(shots[0], script)
+
+
+def test_two_clips_of_one_song_never_share_a_file_name():
+    from app.musicvideo.service import clip_file_name
+
+    a = {"name": "кръчмата-на-цеко-20261125-230555", "title": "Кръчмата на Цеко",
+         "options": {"mode": "stills", "mode_used": "stills", "aspect": "16:9"}}
+    b = {**a, "name": "кръчмата-на-цеко-20261126-051729", "options": {"mode": "mixed", "aspect": "16:9"}}
+    assert clip_file_name(a) == "Кръчмата на Цеко - клип кадри 16x9 20261125-230555.mp4"
+    assert clip_file_name(a) != clip_file_name(b)
+    assert clip_file_name({**a, "name": "my-clip"}).endswith("my-clip.mp4")

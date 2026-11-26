@@ -31,6 +31,18 @@ def _slug(text: str) -> str:
     return f"{base}-{time.strftime('%Y%m%d-%H%M%S')}"
 
 
+MODE_LABEL = {"stills": "кадри", "mixed": "смесен", "video": "видео"}
+
+
+def clip_file_name(data: dict[str, Any]) -> str:
+    """Title, mode, aspect and the project's own stamp: two clips of one song never overwrite each other."""
+    options = data["options"]
+    mode = MODE_LABEL.get(options.get("mode_used") or options.get("mode"), "клип")
+    stamp = data["name"].rsplit("-", 2)[-2:] if re.search(r"-\d{8}-\d{6}$", data["name"]) else [data["name"][-20:]]
+    name = f"{data['title']} - клип {mode} {options['aspect'].replace(':', 'x')} {'-'.join(stamp)}.mp4"
+    return re.sub(r'[<>:"/\\|?*]+', "", name).strip()
+
+
 class MusicVideoService:
     def __init__(self, runtime: Any) -> None:
         self.rt = runtime
@@ -326,9 +338,8 @@ class MusicVideoService:
             else:
                 sources[shot.id] = (Path(gallery.get(shot.asset_id).path), False)
         folder = self.root / data["name"]
-        dest_name = re.sub(r'[<>:"/\\|?*]+', "", f"{data['title']} - клип {options['aspect'].replace(':', 'x')}.mp4").strip()
         out_dir = Path(self.rt.settings.current.output_dir or (self.rt.paths.output_dir)) / "musicvideo"
-        dest = out_dir / dest_name
+        dest = out_dir / clip_file_name(data)
         self._progress(data, 82, "монтаж")
         result = await asyncio.to_thread(
             render_clip, self.rt.ffmpeg, shots=shots, sources=sources, audio=package.audio, analysis=analysis,
