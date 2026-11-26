@@ -414,3 +414,12 @@ def test_two_clips_of_one_song_never_share_a_file_name():
     assert clip_file_name(a) == "Кръчмата на Цеко - клип кадри 16x9 20261125-230555.mp4"
     assert clip_file_name(a) != clip_file_name(b)
     assert clip_file_name({**a, "name": "my-clip"}).endswith("my-clip.mp4")
+
+
+async def test_crowds_are_locals_of_the_song_not_one_default_face(analysis, tmp_path):
+    shots = plan_shots(analysis, "stills")
+    llm = FakeLLM({"concept": "c", "look": "warm", "cast": [], "shots": [{"id": shots[0].id, "prompt": "friends drink"}]})
+    script = await write_script(llm, "m", package(tmp_path), analysis, shots)
+    assert "Bulgarian" in llm.calls[0]["song"]["people"]
+    prompt = full_prompt(shots[0], script)
+    assert "any other people: Bulgarian and Balkan locals" in prompt and "varied ages" in prompt
