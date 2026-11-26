@@ -59,7 +59,9 @@ def test_tts_not_installed_on_default_client(client, monkeypatch):
     assert "am_fenrir" in client.get("/static/app.js").text
     js = client.get("/static/app.js").text
     assert "ensureMontageScript" in js
-    assert "SAMPLE_SCRIPT" in js
+    # No silent sample: it once wrote into "night-shift-12" whenever Montage had no project open.
+    assert "SAMPLE_SCRIPT" not in js and "night-shift-12" not in js
+    assert "Първо отвори проект" in js
 
 
 @pytest.mark.asyncio
