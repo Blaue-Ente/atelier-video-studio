@@ -917,6 +917,10 @@ def create_app(
     async def musicvideo_create(request: Request) -> dict[str, Any]:
         return await _rt(request).musicvideo.create(await _json_or_empty(request))
 
+    @app.delete("/api/musicvideo/{name}")
+    async def musicvideo_delete(request: Request, name: str) -> dict[str, Any]:
+        return _rt(request).musicvideo.delete(name)
+
     @app.get("/api/musicvideo/{name}")
     async def musicvideo_get(request: Request, name: str) -> dict[str, Any]:
         service = _rt(request).musicvideo

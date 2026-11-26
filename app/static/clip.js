@@ -112,6 +112,7 @@ function renderClip() {
       <ul class="mv-bill-lines">${parts}</ul>
       ${canConfirm ? `<button type="button" id="mv_confirm" class="primary">${d.status === "needs_confirm" ? "Направи клипа" : "Продължи"}</button>` : ""}
       ${est.fits_budget === false ? `<p class="error">${mvEsc(est.reason || "Не се побира в бюджета.")}</p>` : ""}
+      ${d.status !== "running" ? `<button type="button" id="mv_delete" class="ghost danger">Изтрий клипа</button>` : ""}
     </aside>`;
   $("mv-notes").innerHTML = `
     ${d.error ? `<p class="error">${mvEsc(d.error)}</p>` : ""}
@@ -317,6 +318,25 @@ function bindDesk(d, duration) {
 }
 
 function bindClipActions(d) {
+  const del = $("mv_delete");
+  if (del) del.addEventListener("click", async () => {
+    const keep = (d.outputs || {}).publish_folder;
+    const ok = confirm(`Да изтрия ли клипа „${d.title}“ (${mvWhen(d.created_at)})?\n\n` +
+      "Изтриват се данните на клипа и видеото му в папката на Atelier. Това не може да се върне." +
+      (keep ? `\n\nГотовата папка за публикуване остава:\n${keep}` : ""));
+    if (!ok) return;
+    del.disabled = true;
+    try {
+      await api(`/api/musicvideo/${encodeURIComponent(d.project)}`, { method: "DELETE" });
+      mv.current = null;
+      mv.data = null;
+      mv.deskKey = null;
+      $("mv-detail").hidden = true;
+      $("mv_status").textContent = `Клипът „${d.title}“ е изтрит.`;
+      await loadClips();
+      if (typeof loadOverview === "function") loadOverview();
+    } catch (e) { alert(e.message); del.disabled = false; }
+  });
   const rerender = $("mv_rerender");
   if (rerender) rerender.addEventListener("click", async () => {
     rerender.disabled = true;
