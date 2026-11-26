@@ -114,6 +114,14 @@
             <label class="check"><input id="mv_local" type="checkbox" /> <span>Безплатно: локален сценарист и локални кадри</span></label>
             <label class="check"><input id="mv_lyrics" type="checkbox" /> <span>Текстът на екрана</span></label>
             <label>
+              <span>Движение на неподвижните кадри</span>
+              <select id="mv_still_motion">
+                <option value="">Автоматично (2.5D, ако моделът е свален)</option>
+                <option value="parallax">2.5D паралакс: дълбочина, безплатно, на процесора</option>
+                <option value="kenburns">Обикновено приближаване</option>
+              </select>
+            </label>
+            <label>
               <span>Пеещ герой (синхрон на устните)</span>
               <select id="mv_lipsync"><option value="">Без — само картини</option></select>
             </label>

@@ -52,6 +52,7 @@ class MusicVideoService:
         self._tasks: dict[str, asyncio.Task] = {}
         self.recogniser = None  # set by tests; None = faster-whisper when a vocal stem exists
         self.lipsync_runner = None  # set by tests; None = fal.ai
+        self.depth_fn = None  # set by tests; None = Depth Anything V2 Small on the CPU
 
     # ------------------------------------------------------------ storage
     def _file(self, name: str) -> Path:
@@ -128,7 +129,20 @@ class MusicVideoService:
                 "image_provider": image[0], "image_model": image[1], "video_provider": video[0],
                 "video_model": video[1], "writer_model": writer or "", "listen_to_mix": bool(raw.get("listen_to_mix")),
                 "lipsync_model": str(raw.get("lipsync_model") or "").strip(),
-                "lipsync_max": max(0, min(20, int(raw.get("lipsync_max") or 6)))}
+                "lipsync_max": max(0, min(20, int(raw.get("lipsync_max") or 6))),
+                "still_motion": self._still_motion(raw.get("still_motion"))}
+
+    @staticmethod
+    def _still_motion(value: Any) -> str:
+        """parallax (2.5D, needs the depth model on disk) or kenburns. Default: parallax when it can run."""
+        from app.parallax import model_available
+
+        wanted = str(value or "").strip() or ("parallax" if model_available() else "kenburns")
+        if wanted not in {"parallax", "kenburns"}:
+            raise ValidationFailed("still_motion must be parallax or kenburns")
+        if wanted == "parallax" and not model_available():
+            raise ValidationFailed("2.5D паралаксът иска модела Depth Anything V2 Small (~100 MB), който още не е свален.")
+        return wanted
 
     async def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         song_dir = payload.get("song_dir")
@@ -300,6 +314,38 @@ class MusicVideoService:
             data["shots"] = [s.to_dict() for s in shots]
             self.save(data)
 
+    async def _parallax(self, data: dict[str, Any], shots: list[Shot]) -> dict[str, Path]:
+        """Every still shot as a 2.5D camera move of exactly its frame count. Free, on the CPU."""
+        options = data["options"]
+        if options.get("still_motion") != "parallax":
+            return {}
+        from app.musicvideo.render import FPS, SIZES, SIZES_HD, frame_plan
+        from app.parallax import DepthEstimator, move_for, render_parallax
+
+        width, height = (SIZES_HD if options.get("hd") else SIZES).get(options["aspect"], SIZES["16:9"])
+        frames = frame_plan(shots)
+        estimator = self.depth_fn or DepthEstimator("cpu")
+        out: dict[str, Path] = {}
+        still = [(i, s) for i, s in enumerate(shots)
+                 if not (s.lipsync_path and Path(s.lipsync_path).is_file()) and not (s.motion == "video" and s.video_path)]
+        folder = self.root / data["name"] / "parallax"
+        folder.mkdir(parents=True, exist_ok=True)
+        for n, (index, shot) in enumerate(still):
+            self._progress(data, 81, f"2.5D движение {n + 1}/{len(still)}")
+            dest = folder / f"{shot.id}-{frames[index]}-{shot.asset_id}.mp4"
+            if not dest.is_file():
+                try:
+                    picture = Path(self.rt.gallery.get(shot.asset_id).path)
+                    await asyncio.to_thread(
+                        render_parallax, picture, dest, frames=frames[index], width=width, height=height, fps=FPS,
+                        move=move_for(index, shot.kind), strength=1.3 if shot.kind == "chorus" else 1.0,
+                        depth_fn=estimator, ffmpeg_binary=self.rt.ffmpeg.binary)
+                except Exception as exc:  # that shot keeps the plain Ken Burns move
+                    shot.error = f"2.5D: {exc}"[:200]
+                    continue
+            out[shot.id] = dest
+        return out
+
     def _budget_left(self, data: dict[str, Any]) -> float | None:
         budget = data["options"].get("budget_usd")
         return None if budget is None else budget - float(data.get("spent_usd") or 0)
@@ -394,6 +440,7 @@ class MusicVideoService:
             self.save(data)
 
         await self._lipsync(data, shots, package)
+        parallax = await self._parallax(data, shots)
 
         # Render.
         sources: dict[str, tuple[Path, bool]] = {}
@@ -402,6 +449,8 @@ class MusicVideoService:
                 sources[shot.id] = (Path(shot.lipsync_path), True)
             elif shot.motion == "video" and shot.video_path:
                 sources[shot.id] = (Path(shot.video_path), True)
+            elif shot.id in parallax:
+                sources[shot.id] = (parallax[shot.id], True)
             else:
                 sources[shot.id] = (Path(gallery.get(shot.asset_id).path), False)
         folder = self.root / data["name"]

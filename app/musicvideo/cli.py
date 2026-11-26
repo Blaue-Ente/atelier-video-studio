@@ -27,6 +27,8 @@ def add_musicvideo_parser(sub: Any) -> None:
     create.add_argument("--lipsync", dest="lipsync_model", default=None,
                         help="Lip-sync model id for singing close-ups (see: musicvideo lipsync-models)")
     create.add_argument("--lipsync-max", type=int, default=None, help="How many sung lines get a singing close-up")
+    create.add_argument("--still-motion", choices=["parallax", "kenburns"], default=None,
+                        help="How stills move: 2.5D parallax (default when the depth model is on disk) or Ken Burns")
     create.add_argument("--name", default=None)
     create.add_argument("--confirm", action="store_true", help="Spend and render now, wait until done")
     create.add_argument("--json", action="store_true", dest="as_json")
@@ -85,7 +87,7 @@ async def run_musicvideo_command(rt: Any, args: Any) -> int:
         if args.mv_command == "create":
             payload = {k: getattr(args, k) for k in ("song_dir", "mode", "aspect", "lyrics_on_screen", "local_only",
                                                        "budget_usd", "notes", "writer_model", "image_model",
-                                                       "video_model", "hd", "name", "lipsync_model", "lipsync_max")
+                                                       "video_model", "hd", "name", "lipsync_model", "lipsync_max", "still_motion")
                        if getattr(args, k) not in (None, "")}
             data = await service.create(payload)
             if args.confirm:
