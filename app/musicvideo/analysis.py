@@ -258,6 +258,19 @@ def whisper_recogniser(model_size: str = "small") -> Recogniser:
     return run
 
 
+def _line_words(timing: list[dict[str, Any]]) -> list[tuple[str, float, float]]:
+    """Timed lines from the package as timed words (spread evenly), so every word can anchor its line."""
+    words: list[tuple[str, float, float]] = []
+    for item in timing:
+        tokens = _norm_words(item["text"])
+        if not tokens:
+            continue
+        step = (float(item["end"]) - float(item["start"])) / len(tokens)
+        for k, token in enumerate(tokens):
+            words.append((token, float(item["start"]) + k * step, float(item["start"]) + (k + 1) * step))
+    return words
+
+
 def _monotonic(times: list[tuple[float, float, float] | None]) -> list[tuple[float, float, float] | None]:
     """Drop line times that go backwards (a chorus matched to the wrong repeat)."""
     out: list[tuple[float, float, float] | None] = []
@@ -321,7 +334,7 @@ def analyse(
     times: list[tuple[float, float, float] | None] = [None] * len(all_lines)
     source = "estimate"
     if package.lyric_timing and all_lines:
-        aligned = align_lines(all_lines, [(t["text"], t["start"], t["end"]) for t in package.lyric_timing])
+        aligned = _monotonic(align_lines(all_lines, _line_words(package.lyric_timing)))
         if sum(1 for a in aligned if a) >= max(1, len(all_lines) // 2):
             times, source = aligned, "package"
     if source == "estimate" and all_lines and recogniser is not None and (package.vocals or listen_to_mix):

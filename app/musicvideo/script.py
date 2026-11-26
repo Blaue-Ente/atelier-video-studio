@@ -26,7 +26,8 @@ Rules:
 - One entry in "shots" for every slot id, same ids, same order.
 - prompt: English only, 15-45 words, only what the camera sees: people by their cast look (never by name), place, light, action, mood. Never quote or translate lyrics into it; no words, signs, captions or letters in the picture.
 - Follow the song: quiet sections calmer and wider, choruses the strongest images, the loudest section is the climax, the outro resolves.
-- Lines repeat in choruses; vary the angle and moment, do not repeat the same picture.
+- Lines repeat in choruses; vary the angle and moment, do not repeat the same picture. Every prompt is different.
+- Mix the shot types: about a third of the slots show no people or one person only (the place, the weather, objects and details: hands, glasses, an instrument, a door, a window); crowds only where the song is at its loudest.
 - Slots marked "moving" become short video clips: give them an action that reads in 2-6 seconds (walking, turning, raising a glass, rain falling, lights passing). Still slots need a strong frozen moment.
 - Cast: 3-5 clearly different people who belong to the song's place (see "people" in song): different ages, builds, faces, hair and clothes. Every cast look starts with where they are from (e.g. "Bulgarian villager, 60s, ...").
 - Extras without a cast id are described the same way in the prompt: locals of that place, varied ages, faces and clothes. Never leave a crowd undescribed.
@@ -145,6 +146,7 @@ async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis:
         else:
             missing.append(shot.id)
     _fill_missing(shots, missing, by_id)
+    _vary_repeats(shots)
     status = "ok" if statuses and all(s == "ok" for s in statuses) else ("; ".join(dict.fromkeys(statuses)) or "skipped")
     return {"concept": concept, "look": look, "cast": cast, "people": people_hint(package),
             "source": "llm" if by_id else "fallback", "status": status[:300], "model": model, "missing": missing}
@@ -219,6 +221,31 @@ _MOOD = {"intro": "establishing wide view, calm, anticipation", "verse": "intima
          "bridge": "reflective turn, different angle", "outro": "resolution, the scene fades", "instrumental": "atmosphere, details"}
 
 
+_PEOPLE_WORDS = re.compile(r"\b(people|person|man|men|woman|women|friends?|crowd|villagers?|locals?|guests?|regulars?|"
+                           r"drinkers?|group|couple|boys?|girls?|children|family|someone|figures?|musicians?|dancers?)\b", re.I)
+DETAILS = [
+    "close-up detail of hands around a glass on a worn table",
+    "the empty place itself in quiet light, no people",
+    "an object from the scene in sharp focus, the room soft behind it",
+    "view through a window to the weather outside, no people",
+    "a single face in profile, half in shadow",
+    "feet and floorboards, a shoe tapping the beat",
+]
+
+
+def _vary_repeats(shots: list[Shot]) -> None:
+    """Small writers repeat a prompt word for word; a repeat becomes a detail insert from a new angle."""
+    seen: dict[str, int] = {}
+    for index, shot in enumerate(shots):
+        key = re.sub(r"\W+", " ", shot.prompt.lower()).strip()[:90]
+        if key in seen:
+            detail = DETAILS[(seen[key] - 1) % len(DETAILS)]
+            shot.prompt = f"{detail}, in the same place as: {shot.prompt}"
+            shot.subject = [] if "no people" in detail else shot.subject[:1]
+            shot.camera = "close" if "close" in detail else CAMERAS[index % len(CAMERAS)]
+        seen[key] = seen.get(key, 0) + 1
+
+
 def full_prompt(shot: Shot, script: dict[str, Any]) -> str:
     """What the image model gets: the shot, the cast looks of who is on screen, the clip's look."""
     cast = {c["id"]: c for c in script.get("cast") or []}
@@ -230,8 +257,8 @@ def full_prompt(shot: Shot, script: dict[str, Any]) -> str:
         parts.append("; ".join(people))
     if script.get("look"):
         parts.append(script["look"])
-    if script.get("people"):
-        parts.append(f"any other people: {script['people']}")
+    if script.get("people") and not people and _PEOPLE_WORDS.search(shot.prompt):
+        parts.append(f"the people: {script['people']}")
     parts.append("no text or lettering anywhere")
     return ". ".join(p.rstrip(". ") for p in parts if p)
 

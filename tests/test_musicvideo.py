@@ -418,8 +418,33 @@ def test_two_clips_of_one_song_never_share_a_file_name():
 
 async def test_crowds_are_locals_of_the_song_not_one_default_face(analysis, tmp_path):
     shots = plan_shots(analysis, "stills")
-    llm = FakeLLM({"concept": "c", "look": "warm", "cast": [], "shots": [{"id": shots[0].id, "prompt": "friends drink"}]})
+    llm = FakeLLM({"concept": "c", "look": "warm", "cast": [], "shots": [{"id": shots[0].id, "prompt": "friends drink"},
+                                                                         {"id": shots[1].id, "prompt": "fog over the river"}]})
     script = await write_script(llm, "m", package(tmp_path), analysis, shots)
     assert "Bulgarian" in llm.calls[0]["song"]["people"]
     prompt = full_prompt(shots[0], script)
-    assert "any other people: Bulgarian and Balkan locals" in prompt and "varied ages" in prompt
+    assert "the people: Bulgarian and Balkan locals" in prompt and "varied ages" in prompt
+    assert "Bulgarian" not in full_prompt(shots[1], script)  # an empty landscape does not get a crowd
+
+
+def test_package_lyric_timing_is_used_with_full_confidence(tmp_path):
+    timing = [{"start": 6.0, "end": 8.0, "text": "Градът заспива под дъжда", "heard": True},
+              {"start": 9.0, "end": 11.0, "text": "светят прозорци в тъмнина", "heard": True},
+              {"start": 20.0, "end": 22.5, "text": "Нощни светлини, водете ме до теб", "heard": True},
+              {"start": 23.0, "end": 24.6, "text": "през улици и сенки", "heard": False}]
+    a = analyse(package(tmp_path, lyric_timing=timing), samples=click_track())
+    assert a.lyric_source == "package"
+    lines = {l.text: l for s in a.sections for l in s.lines}
+    assert lines["Градът заспива под дъжда"].start == pytest.approx(6.0)
+    assert lines["Градът заспива под дъжда"].end == pytest.approx(8.0)
+    assert lines["през улици и сенки"].confidence == pytest.approx(1.0)
+
+
+async def test_repeated_prompts_become_detail_inserts(analysis, tmp_path):
+    shots = plan_shots(analysis, "stills")
+    same = "an old man raises a glass in a smoky tavern"
+    llm = FakeLLM({"concept": "c", "look": "warm", "shots": [{"id": s.id, "prompt": same} for s in shots]})
+    await write_script(llm, "m", package(tmp_path), analysis, shots)
+    assert shots[0].prompt == same
+    assert len({s.prompt for s in shots}) == min(len(shots), 1 + 6)
+    assert all(a.prompt != b.prompt for a, b in zip(shots, shots[1:]))
