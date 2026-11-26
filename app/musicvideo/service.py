@@ -44,6 +44,24 @@ def clip_file_name(data: dict[str, Any]) -> str:
     return re.sub(r'[<>:"/\\|?*]+', "", name).strip()
 
 
+def key_stills(shots: list[Shot], limit: int = 5) -> list[Shot]:
+    """The stills worth two pictures: the opening shot and the first still of each chorus."""
+    picked: list[Shot] = []
+    seen_sections: set[str] = set()
+    for index, shot in enumerate(shots):
+        if shot.motion == "video" or shot.sing:
+            continue
+        opening = index == 0
+        chorus_start = shot.kind == "chorus" and shot.section_id not in seen_sections
+        if shot.kind == "chorus":
+            seen_sections.add(shot.section_id)
+        if opening or chorus_start:
+            picked.append(shot)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
 PARALLAX_SHARE = 0.35  # a 2.5D move on every still is too much; about a third, never two in a row
 
 
@@ -122,7 +140,7 @@ class MusicVideoService:
 
     def public(self, data: dict[str, Any], *, brief: bool = False) -> dict[str, Any]:
         keys = ["name", "title", "status", "stage", "pct", "options", "estimate", "spent_usd", "outputs",
-                "sync_report", "error", "created_at", "updated_at", "warnings"]
+                "sync_report", "error", "created_at", "updated_at", "warnings", "needs_render"]
         out = {k: data.get(k) for k in keys}
         out["project"] = data["name"]
         if not brief:
@@ -166,6 +184,7 @@ class MusicVideoService:
                 "lipsync_model": str(raw.get("lipsync_model") or "").strip(),
                 "lipsync_max": max(0, min(20, int(raw.get("lipsync_max") or 6))),
                 "still_motion": self._still_motion(raw.get("still_motion")),
+                "pick_two": raw.get("pick_two", True) is not False,
                 "parallax_share": max(0.0, min(1.0, float(raw.get("parallax_share") if raw.get("parallax_share")
                                                          not in (None, "") else PARALLAX_SHARE)))}
 
@@ -207,6 +226,9 @@ class MusicVideoService:
                 warnings.append("Няма отделен глас: синхронът на устните ще следва целия микс и може да е неточен.")
         if options["lipsync_model"]:
             shots = mark_singing(shots, analysis, options["lipsync_max"])
+        if options["pick_two"]:
+            for shot in key_stills(shots):
+                shot.pick = True
         if options["still_motion"] == "parallax":
             planned = choose_parallax(shots, share=options["parallax_share"],
                                       skip={s.id for s in shots if s.sing or s.motion == "video"})
@@ -258,8 +280,9 @@ class MusicVideoService:
         if singing and options.get("lipsync_model"):
             model = get_lipsync_model(self.rt.paths, options["lipsync_model"])
             lip_cost = sum(model.cost(s.duration) for s in singing)
+        extra_pictures = sum(1 for s in shots if s.pick) * still_cost
         total, downgraded = fit_budget(shots, still_cost=still_cost, video_cost_per_second=per_second,
-                                       fixed_cost=writer + lip_cost, budget=options["budget_usd"])
+                                       fixed_cost=writer + lip_cost + extra_pictures, budget=options["budget_usd"])
         data["shots"] = [s.to_dict() for s in shots]
         moving = [s for s in shots if s.motion == "video"]
         breakdown = [
@@ -270,6 +293,9 @@ class MusicVideoService:
              "unit_usd_per_second": round(per_second, 4), "usd": round(per_second * sum(s.video_seconds for s in moving), 4),
              "model": options["video_model"] if moving else None},
         ]
+        if extra_pictures:
+            breakdown.append({"item": "second pictures", "count": sum(1 for s in shots if s.pick),
+                              "usd": round(extra_pictures, 4), "model": options["image_model"]})
         if singing:
             breakdown.append({"item": "lip-sync", "count": len(singing), "seconds": round(sum(s.duration for s in singing), 1),
                               "usd": round(lip_cost, 4), "model": options["lipsync_model"]})
@@ -353,6 +379,8 @@ class MusicVideoService:
                 continue
             shot.lipsync_path = str(result)
             data["spent_usd"] = round(float(data.get("spent_usd") or 0) + cost, 5)
+            self._record_spend(provider="fal", model=model.id, cost=cost, what=f"lip-sync {data['name']} {shot.id}",
+                               output=str(result))
             data["shots"] = [s.to_dict() for s in shots]
             self.save(data)
 
@@ -392,6 +420,81 @@ class MusicVideoService:
             out[shot.id] = dest
         return out
 
+    def _record_spend(self, *, provider: str, model: str, cost: float, what: str, output: str | None = None) -> None:
+        """Calls made outside the job service still belong in the spend log."""
+        import uuid
+
+        from app.schemas import JobRecord
+
+        now = utcnow()
+        self.rt.db.insert_job(JobRecord(id=uuid.uuid4().hex[:12], provider=provider, model=model, prompt=what,
+                                        status="completed", kind="lipsync", params_json="{}", estimated_cost=cost, estimated_known=1,
+                                        actual_cost=cost, output_path=output, completed_at=now))
+
+    # ------------------------------------------------------------ one shot at a time
+    async def redo_estimate(self, name: str, shot_id: str) -> dict[str, Any]:
+        data = self.load(name)
+        shot = next((Shot.from_dict(s) for s in data["shots"] if s["id"] == shot_id), None)
+        if shot is None:
+            raise ValidationFailed(f"No shot {shot_id}.")
+        options = data["options"]
+        still_cost, per_second = await self._unit_costs(options)
+        cost = (still_cost or 0) * (2 if shot.pick else 1)
+        parts = [{"item": "stills", "count": 2 if shot.pick else 1, "usd": round(cost, 4)}]
+        if shot.motion == "video" and per_second:
+            parts.append({"item": "video clips", "count": 1, "usd": round(per_second * shot.video_seconds, 4)})
+            cost += per_second * shot.video_seconds
+        if shot.sing and options.get("lipsync_model"):
+            lip = get_lipsync_model(self.rt.paths, options["lipsync_model"]).cost(shot.duration)
+            parts.append({"item": "lip-sync", "count": 1, "usd": round(lip, 4)})
+            cost += lip
+        return {"shot": shot_id, "amount_usd": round(cost, 4), "breakdown": parts,
+                "note": "Само този кадър се прави наново; после монтажът се обновява сам, безплатно."}
+
+    async def redo_shot(self, name: str, shot_id: str, *, note: str = "", confirm: bool = False,
+                        wait: bool = False) -> dict[str, Any]:
+        estimate = await self.redo_estimate(name, shot_id)
+        if not confirm:
+            return {**estimate, "confirm_required": True}
+        data = self.load(name)
+        if data.get("status") == "running":
+            raise ValidationFailed("Клипът още работи; изчакай да свърши.")
+        for item in data["shots"]:
+            if item["id"] == shot_id:
+                item.update({"asset_id": None, "alternatives": [], "video_path": None, "video_job_id": None,
+                             "lipsync_path": None, "error": None, "note": str(note or "")[:300]})
+        budget = data["options"].get("budget_usd")
+        if budget is not None:  # this one shot is paid on top of the clip's own budget
+            data["options"]["budget_usd"] = round(float(data.get("spent_usd") or 0) + estimate["amount_usd"] + 1e-6, 5)
+        data["status"] = "interrupted"
+        self.save(data)
+        return await self.confirm(name, wait=wait)
+
+    async def pick_picture(self, name: str, shot_id: str, asset_id: str) -> dict[str, Any]:
+        data = self.load(name)
+        if data.get("status") == "running":
+            raise ValidationFailed("Клипът още работи; изчакай да свърши.")
+        for item in data["shots"]:
+            if item["id"] == shot_id:
+                if asset_id not in (item.get("alternatives") or []):
+                    raise ValidationFailed("Тази картина не е от двете за избор.")
+                item["asset_id"] = asset_id
+                break
+        else:
+            raise ValidationFailed(f"No shot {shot_id}.")
+        data["needs_render"] = True
+        self.save(data)
+        return self.public(data)
+
+    async def rerender(self, name: str, *, wait: bool = False) -> dict[str, Any]:
+        """Put the clip together again from the pictures it has (free, on the CPU)."""
+        data = self.load(name)
+        if data.get("status") == "running":
+            return self.public(data)
+        data["status"], data["needs_render"] = "interrupted", False
+        self.save(data)
+        return await self.confirm(name, wait=wait)
+
     def _budget_left(self, data: dict[str, Any]) -> float | None:
         budget = data["options"].get("budget_usd")
         return None if budget is None else budget - float(data.get("spent_usd") or 0)
@@ -416,9 +519,12 @@ class MusicVideoService:
             if shot.asset_id:
                 continue
             self._progress(data, 8 + int(40 * index / len(shots)), f"кадър {index + 1}/{len(shots)}")
+            prompt = full_prompt(shot, script)
+            if shot.note:
+                prompt = f"{shot.note.strip().rstrip('.')}. {prompt}"
             payload = {"provider": options["image_provider"], "model": options["image_model"],
-                       "prompt": full_prompt(shot, script), "negative_prompt": f"{NEGATIVE_STILL}, captions, subtitles, signage, writing, identical faces, same outfit, clones",
-                       "negative_prompt_optional": True, "n": 1, "aspect_ratio": options["aspect"],
+                       "prompt": prompt, "negative_prompt": f"{NEGATIVE_STILL}, captions, subtitles, signage, writing, identical faces, same outfit, clones",
+                       "negative_prompt_optional": True, "n": 2 if shot.pick else 1, "aspect_ratio": options["aspect"],
                        "project": f"clip-{data['name']}"}
             _req, _model, cost = await images.prepare(payload)
             left = self._budget_left(data)
@@ -436,6 +542,7 @@ class MusicVideoService:
                     payload["prompt"] = f"{shot.camera or 'medium'} shot, {script.get('look') or ''}, atmospheric scene, no people"
             if result and result.get("assets"):
                 shot.asset_id = result["assets"][0]["id"]
+                shot.alternatives = [a["id"] for a in result["assets"]] if len(result["assets"]) > 1 else []
                 shot.error = None
                 data["spent_usd"] = round(float(data.get("spent_usd") or 0) + float(result.get("actual_cost") or cost.amount_usd or 0), 5)
             elif index:

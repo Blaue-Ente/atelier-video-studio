@@ -39,6 +39,9 @@ class Shot:
     sing: bool = False  # a close-up face that sings this shot's line (lip-sync)
     lipsync_path: str | None = None
     still_motion: str = ""  # "parallax" when this still gets the 2.5D move
+    pick: bool = False  # a key still: two pictures are made and the user picks one
+    alternatives: list[str] = field(default_factory=list)
+    note: str = ""  # the user's note for a new picture of this shot
 
     @property
     def duration(self) -> float:

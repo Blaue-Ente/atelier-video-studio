@@ -15,23 +15,59 @@
         <span class="sub">Local studio · Nikolay &amp; bot</span>
       </div>
       <nav class="tabs" role="tablist">
-        <button class="tab is-active" data-tab="projects">Проекти</button>
+        <button class="tab is-active" data-tab="home">Начало</button>
+        <button class="tab" data-tab="projects">Проекти</button>
         <button class="tab" data-tab="series">Сценарий</button>
         <button class="tab" data-tab="consistency">Герои и стилове</button>
         <button class="tab" data-tab="montage">Монтаж</button>
         <button class="tab" data-tab="clip">Клип</button>
         <span class="tab-sep" aria-hidden="true"></span>
-        <button class="tab" data-tab="images">Изображения</button>
-        <button class="tab" data-tab="generate">Видео</button>
-        <button class="tab" data-tab="gallery">Галерия</button>
-        <button class="tab" data-tab="queue">Опашка</button>
-        <button class="tab" data-tab="settings">Настройки</button>
+        <button class="tab tab-minor" data-tab="images">Изображения</button>
+        <button class="tab tab-minor" data-tab="generate">Видео</button>
+        <button class="tab tab-minor" data-tab="gallery">Галерия</button>
+        <button class="tab tab-minor" data-tab="queue">Опашка</button>
+        <button class="tab tab-minor" data-tab="settings">Настройки</button>
       </nav>
-      <div class="bind-note" id="bind-note">127.0.0.1 only</div>
+      <div class="top-status">
+        <div class="status-pop">
+          <button type="button" class="meter" id="meter_btn" aria-haspopup="dialog" aria-expanded="false">Днес <b>$0.00</b></button>
+          <div class="pop" id="meter_panel" role="dialog" aria-label="Похарчено днес" hidden></div>
+        </div>
+        <div class="status-pop">
+          <button type="button" class="inbox-btn" id="inbox_btn" aria-haspopup="dialog" aria-expanded="false">Чака теб <span class="badge" id="inbox_count" hidden>0</span></button>
+          <div class="pop pop-wide" id="inbox_panel" role="dialog" aria-label="Чака теб" hidden></div>
+        </div>
+        <div class="bind-note" id="bind-note">127.0.0.1 only</div>
+      </div>
     </header>
 
     <main>
-      <section id="view-projects" class="view is-active">
+      <section id="view-home" class="view is-active">
+        <div class="home-resume" id="home-resume"></div>
+        <div class="doors">
+          <button type="button" class="door" data-door="series">
+            <strong>Сериал</strong>
+            <span>Цял сезон от една идея: библия, план, пилот, епизоди.</span>
+            <small id="door_series_count"></small>
+          </button>
+          <button type="button" class="door" data-door="clip">
+            <strong>Клип</strong>
+            <span>Видео към песен от MeloForge, нарязано в ритъма й.</span>
+            <small id="door_clip_count"></small>
+          </button>
+          <button type="button" class="door" data-door="montage">
+            <strong>Монтаж</strong>
+            <span>Твой текст или епизод: глас, кадри, музика, готово видео.</span>
+            <small id="door_montage_count"></small>
+          </button>
+        </div>
+        <section class="home-inbox-wrap" aria-labelledby="home-inbox-title">
+          <h2 id="home-inbox-title">Чака теб</h2>
+          <div id="home-inbox"></div>
+        </section>
+      </section>
+
+      <section id="view-projects" class="view">
         <ol class="steps" aria-label="Как се прави видео">
           <li><strong>1. Герой</strong><span>Създай или избери герой в „Герои и стилове“. Стилът му е фиксиран.</span></li>
           <li><strong>2. Проект</strong><span>Нов проект и потвърди героя за него. Проектът пази свое копие на героя.</span></li>
@@ -845,5 +881,6 @@ The radio clicks. A job uptown, cash only.</textarea>
     <script src="/static/app.js"></script>
     <script src="/static/series.js"></script>
     <script src="/static/clip.js"></script>
+    <script src="/static/home.js"></script>
   </body>
 </html>

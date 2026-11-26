@@ -78,7 +78,7 @@ function mvShotKind(s) {
 }
 
 function mvDeskKey(d) {
-  return JSON.stringify([d.project, (d.shots || []).map((s) => [s.id, s.asset_id, s.sing, s.motion, s.still_motion])]);
+  return JSON.stringify([d.project, d.status === "done", (d.shots || []).map((s) => [s.id, s.asset_id, s.sing, s.motion, s.still_motion])]);
 }
 
 function renderClip() {
@@ -117,6 +117,8 @@ function renderClip() {
     ${d.error ? `<p class="error">${mvEsc(d.error)}</p>` : ""}
     ${(d.warnings || []).map((w) => `<p class="hint mv-warn">${mvEsc(w)}</p>`).join("")}
     ${(est.downgraded_to_stills || []).length ? `<p class="hint">Заради бюджета ${est.downgraded_to_stills.length} кадъра остават неподвижни вместо видео.</p>` : ""}
+    ${d.needs_render ? `<div class="render-banner"><span>Смени картина. Монтажът трябва да се направи наново (безплатно, на процесора).</span>
+      <button type="button" class="primary" id="mv_rerender">Обнови монтажа</button></div>` : ""}
     ${d.script && d.script.concept ? `<p class="mv-concept">${mvEsc(d.script.concept)}</p>` : ""}
     ${rep ? `<p class="hint">Синхрон: ${rep.cuts} смени на кадъра, най-много ${rep.max_cut_offset_ms} ms от такта, разминаване накрая ${rep.drift_ms} ms. Чути редове: ${rep.lines_heard} от ${rep.lines}.</p>` : ""}`;
   const key = mvDeskKey(d);
@@ -193,7 +195,64 @@ function inspectShot(d, index) {
       ${(s.lyrics || []).length ? `<blockquote>${s.lyrics.map(mvEsc).join("<br>")}</blockquote>` : ""}
       <p>${mvEsc(s.prompt || "Сценаристът ще напише картината след потвърждение.")}</p>
       ${s.error ? `<p class="error">${mvEsc(s.error)}</p>` : ""}
+      ${(s.alternatives || []).length > 1 ? `
+        <p class="hint">Избери едната от двете картини (клавиши 1 и 2). Монтажът се обновява безплатно.</p>
+        <div class="inspect-alts">${s.alternatives.map((id, k) => `
+          <button type="button" data-alt="${mvEsc(id)}" class="${id === s.asset_id ? "is-chosen" : ""}" aria-pressed="${id === s.asset_id}">
+            <img src="/api/assets/${encodeURIComponent(id)}/file" alt="Картина ${k + 1}" /><kbd>${k + 1}</kbd></button>`).join("")}
+        </div>` : ""}
+      ${d.status === "done" || d.status === "failed" || d.status === "interrupted" ? `
+        <div class="inspect-actions">
+          <input type="text" id="redo_note" placeholder="Бележка, напр. по-отблизо, без тълпа" aria-label="Бележка за новата картина" />
+          <button type="button" class="ghost" id="redo_btn">Нова картина</button>
+        </div>
+        <p class="hint" id="redo_hint">Клавиш N. Плаща се само този кадър, после монтажът се прави наново сам.</p>` : ""}
     </div>`;
+  bindInspector(d, index);
+}
+
+function bindInspector(d, index) {
+  const s = (d.shots || [])[index];
+  document.querySelectorAll("[data-alt]").forEach((btn) => btn.addEventListener("click", () => pickAlt(d, s, btn.dataset.alt)));
+  const redo = $("redo_btn");
+  if (!redo) return;
+  let estimate = null;
+  redo.addEventListener("click", async () => {
+    const note = $("redo_note").value.trim();
+    redo.disabled = true;
+    try {
+      if (!estimate) {
+        estimate = await api(`/api/musicvideo/${encodeURIComponent(d.project)}/shots/${encodeURIComponent(s.id)}/redo`,
+          { method: "POST", body: JSON.stringify({ note }) });
+        redo.textContent = `Направи за $${Number(estimate.amount_usd).toFixed(2)}`;
+        redo.className = "primary";
+        $("redo_hint").textContent = estimate.note;
+      } else {
+        await api(`/api/musicvideo/${encodeURIComponent(d.project)}/shots/${encodeURIComponent(s.id)}/redo`,
+          { method: "POST", body: JSON.stringify({ note, confirm: true }) });
+        $("redo_hint").textContent = "Новата картина се прави. Масата ще се обнови, когато е готово.";
+        mv.deskKey = null;
+        await openClip(d.project);
+      }
+    } catch (err) {
+      $("redo_hint").textContent = err.message;
+    } finally {
+      redo.disabled = false;
+    }
+  });
+}
+
+async function pickAlt(d, s, assetId) {
+  if (!s || assetId === s.asset_id) return;
+  try {
+    mv.data = await api(`/api/musicvideo/${encodeURIComponent(d.project)}/shots/${encodeURIComponent(s.id)}/pick`,
+      { method: "POST", body: JSON.stringify({ asset_id: assetId }) });
+    mv.deskKey = null;
+    renderClip();
+    inspectShot(mv.data, mv.selected);
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 function bindDesk(d, duration) {
@@ -246,11 +305,26 @@ function bindDesk(d, duration) {
     } else if (event.key === " ") {
       event.preventDefault();
       play.click();
+    } else if ((event.key === "1" || event.key === "2") && mv.selected != null) {
+      const s = shots[mv.selected];
+      const alt = (s.alternatives || [])[Number(event.key) - 1];
+      if (alt) pickAlt(d, s, alt);
+    } else if ((event.key === "n" || event.key === "N") && $("redo_note")) {
+      event.preventDefault();
+      $("redo_note").focus();
     }
   });
 }
 
 function bindClipActions(d) {
+  const rerender = $("mv_rerender");
+  if (rerender) rerender.addEventListener("click", async () => {
+    rerender.disabled = true;
+    try {
+      await api(`/api/musicvideo/${encodeURIComponent(d.project)}/rerender`, { method: "POST" });
+      await openClip(d.project);
+    } catch (e) { alert(e.message); rerender.disabled = false; }
+  });
   const open = $("mv_open");
   if (open) open.addEventListener("click", () =>
     api(`/api/musicvideo/${encodeURIComponent(d.project)}/open`, { method: "POST" }).catch((e) => alert(e.message)));
