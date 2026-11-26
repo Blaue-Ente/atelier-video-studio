@@ -32,6 +32,7 @@ Rules:
 - Cast: 3-5 clearly different people who belong to the song's place (see "people" in song): different ages, builds, faces, hair and clothes. Every cast look starts with where they are from (e.g. "Bulgarian villager, 60s, ...").
 - Extras without a cast id are described the same way in the prompt: locals of that place, varied ages, faces and clothes. Never leave a crowd undescribed.
 - Keep the cast and places consistent across the clip.
+- Slots marked "sing" show ONE cast member singing the given line: a close-up portrait, face to camera, mouth clearly visible, no other faces. Pick the cast member who fits the line.
 - Respect the producer notes.
 """
 
@@ -88,7 +89,7 @@ def brief(package: SongPackage, analysis: SongAnalysis, shots: list[Shot], notes
             "lyrics": [f"{l.start:.1f}s {l.text}" for l in section.lines],
         })
     slots = [{"id": s.id, "section": s.section_id, "start": round(s.start, 2), "end": round(s.end, 2),
-              "moving": s.motion == "video", "sung": s.lyrics} for s in shots]
+              "moving": s.motion == "video", "sing": s.sing, "sung": s.lyrics} for s in shots]
     song = {"title": package.title, "artist": package.artist, "genre": package.genre, "style": package.prompt,
             "language": package.language, "people": people_hint(package), "bpm": round(analysis.bpm, 1), "key": package.keyscale,
             "duration": round(analysis.duration, 1)}
@@ -253,13 +254,19 @@ def full_prompt(shot: Shot, script: dict[str, Any]) -> str:
     cast = {c["id"]: c for c in script.get("cast") or []}
     people = [cast[s]["look"] for s in shot.subject if s in cast and cast[s].get("look")]
     parts = [shot.prompt]
-    if shot.camera:
+    if shot.sing:
+        parts.insert(0, "close-up portrait of one person singing, face to the camera, mouth open and clearly visible, "
+                        "no other faces")
+        people = people[:1]
+    if shot.camera and not shot.sing:
         parts.append(f"{shot.camera} shot")
     if people:
         parts.append("; ".join(people))
     if script.get("look"):
         parts.append(script["look"])
-    if script.get("people") and not people and _PEOPLE_WORDS.search(shot.prompt):
+    if shot.sing and not people and script.get("people"):
+        parts.append(f"the singer is one of: {script['people']}")
+    elif script.get("people") and not people and _PEOPLE_WORDS.search(shot.prompt):
         parts.append(f"the people: {script['people']}")
     parts.append("no text or lettering anywhere")
     return ". ".join(p.rstrip(". ") for p in parts if p)

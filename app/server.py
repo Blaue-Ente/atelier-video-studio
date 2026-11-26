@@ -927,6 +927,18 @@ def create_app(
         result = await _rt(request).musicvideo.confirm(name)
         return {**result, "job_id": name}
 
+    @app.get("/api/lipsync/models")
+    async def lipsync_models(request: Request, refresh: bool = False) -> dict[str, Any]:
+        import asyncio
+
+        from app.musicvideo.lipsync import catalog, gpu_memory_gb, refresh_prices
+
+        current = _rt(request)
+        if refresh:
+            await asyncio.to_thread(refresh_prices, current.paths)
+        gpu = await asyncio.to_thread(gpu_memory_gb)
+        return {"gpu_gb": gpu, "models": catalog(current.paths, gpu_gb=gpu, has_fal_key=bool(current.secrets.get("fal")))}
+
     # ---- publish folders (Видеа\Atelier\...) ----
     def _publish_info(folder: Path) -> dict[str, Any]:
         manifest = folder / "publish.json"

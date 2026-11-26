@@ -36,6 +36,8 @@ class Shot:
     video_job_id: str | None = None
     error: str | None = None
     clip_seconds: int | None = None  # set to a length the video model accepts
+    sing: bool = False  # a close-up face that sings this shot's line (lip-sync)
+    lipsync_path: str | None = None
 
     @property
     def duration(self) -> float:
