@@ -19,6 +19,11 @@ EDITABLE = {
 }
 
 
+def _montage_project(rt: Any, name: str) -> str | None:
+    """The Montage project an episode was sent to, if it still exists."""
+    return name if rt.montage.store.path_for(name).is_file() else None
+
+
 def series_payload(rt: Any, slug: str) -> dict[str, Any]:
     store = rt.series
     progress = rt.series_runner.status(slug)
@@ -42,6 +47,7 @@ def series_payload(rt: Any, slug: str) -> dict[str, Any]:
                 "edited": bool(meta.get("edited")),
                 "summary": meta.get("summary", ""),
                 "script": script,
+                "project": _montage_project(rt, f"{slug}-e{number:02d}"),
             }
         )
     return {
@@ -49,7 +55,7 @@ def series_payload(rt: Any, slug: str) -> dict[str, Any]:
         "models": rt.writers.models_for(series),
         "bible": bible.model_dump() if bible else None,
         "outline": outline.model_dump() if outline else None,
-        "pilot": {**series.pilot, "script": store.read_pilot(slug)},
+        "pilot": {**series.pilot, "script": store.read_pilot(slug), "project": _montage_project(rt, f"{slug}-pilot")},
         "episodes": episodes,
     }
 
