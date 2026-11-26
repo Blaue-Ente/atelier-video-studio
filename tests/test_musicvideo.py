@@ -423,3 +423,16 @@ async def test_crowds_are_locals_of_the_song_not_one_default_face(analysis, tmp_
     assert "Bulgarian" in llm.calls[0]["song"]["people"]
     prompt = full_prompt(shots[0], script)
     assert "any other people: Bulgarian and Balkan locals" in prompt and "varied ages" in prompt
+
+
+def test_package_lyric_timing_is_used_with_full_confidence(tmp_path):
+    timing = [{"start": 6.0, "end": 8.0, "text": "Градът заспива под дъжда", "heard": True},
+              {"start": 9.0, "end": 11.0, "text": "светят прозорци в тъмнина", "heard": True},
+              {"start": 20.0, "end": 22.5, "text": "Нощни светлини, водете ме до теб", "heard": True},
+              {"start": 23.0, "end": 24.6, "text": "през улици и сенки", "heard": False}]
+    a = analyse(package(tmp_path, lyric_timing=timing), samples=click_track())
+    assert a.lyric_source == "package"
+    lines = {l.text: l for s in a.sections for l in s.lines}
+    assert lines["Градът заспива под дъжда"].start == pytest.approx(6.0)
+    assert lines["Градът заспива под дъжда"].end == pytest.approx(8.0)
+    assert lines["през улици и сенки"].confidence == pytest.approx(1.0)
