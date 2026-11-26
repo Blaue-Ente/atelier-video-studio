@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="bg">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Atelier: идеи за по-ясен интерфейс</title>
+<style>
+  :root {
+    --ink: #14110d; --panel: #1c1812; --paper: #f3ead7; --muted: #b9ad96; --line: rgba(243, 234, 215, 0.14);
+    --amber: #e2b15c; --amber-dim: #9a7431; --ok: #8fbf7a; --danger: #e07058; --slate: #6f7f8c; --olive: #8a9a5b;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", serif;
+    --sans: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ink); color: var(--paper); font-family: var(--serif); line-height: 1.5; }
+  main { max-width: 1060px; margin: 0 auto; padding: 3rem 1.25rem 5rem; }
+  h1 { font-weight: 400; font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.05; margin: 0 0 0.6rem; max-width: 18ch; }
+  .lede { max-width: 62ch; color: var(--muted); font-family: var(--sans); font-size: 1rem; margin: 0 0 3rem; }
+  section { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 2.2rem; align-items: start;
+            padding: 2.2rem 0; border-top: 1px solid var(--line); }
+  h2 { font-weight: 400; font-size: 1.6rem; line-height: 1.15; margin: 0 0 0.7rem; }
+  .why { font-family: var(--sans); font-size: 0.95rem; color: var(--paper); max-width: 52ch; }
+  .why p { margin: 0 0 0.7rem; }
+  .why .now { color: var(--muted); }
+  .effort { font-family: var(--sans); font-size: 0.85rem; color: var(--amber); }
+  .mock { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem; font-family: var(--sans);
+          font-size: 0.85rem; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); }
+  .row { display: flex; align-items: center; gap: 0.7rem; }
+  .between { justify-content: space-between; }
+  .muted { color: var(--muted); }
+  .btn { display: inline-block; padding: 0.45rem 0.85rem; border-radius: 8px; background: var(--amber); color: var(--ink); font-weight: 600; }
+  .btn.ghost { background: transparent; color: var(--paper); border: 1px solid var(--line); font-weight: 500; }
+  .doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.7rem; margin-top: 0.8rem; }
+  .door { border: 1px solid var(--line); border-radius: 10px; padding: 0.9rem 0.8rem; min-height: 120px; }
+  .door b { display: block; font-family: var(--serif); font-weight: 400; font-size: 1.25rem; margin-bottom: 0.3rem; }
+  .door.lit { border-color: var(--amber); }
+  .resume { margin-top: 0.8rem; padding: 0.7rem 0.8rem; border-radius: 10px; background: rgba(226, 177, 92, 0.08); }
+  .meter { position: relative; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 0.4rem 0; }
+  .meter span { position: absolute; inset: 0 auto 0 0; background: var(--amber); }
+  .meter i { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--paper); }
+  .topbar { display: flex; justify-content: space-between; align-items: center; padding: 0.4rem 0.2rem 0.8rem; border-bottom: 1px solid var(--line); }
+  .pill { padding: 0.3rem 0.65rem; border-radius: 999px; border: 1px solid var(--line); }
+  .pill b { color: var(--amber); font-weight: 600; }
+  .inbox li { display: grid; grid-template-columns: 1fr auto; gap: 0.6rem; align-items: center; padding: 0.65rem 0; border-top: 1px solid var(--line); }
+  .inbox li:first-child { border-top: 0; }
+  .inbox ul { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+  .inbox small { display: block; color: var(--muted); }
+  .badge { min-width: 1.6em; text-align: center; padding: 0.05rem 0.4rem; border-radius: 999px; background: var(--amber); color: var(--ink); font-weight: 700; }
+  .strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 0.7rem 0; }
+  .strip div { aspect-ratio: 16 / 9; border-radius: 4px; background: linear-gradient(135deg, #3a2f22, #241f18); border: 1px solid var(--line); }
+  .strip .sel { outline: 2px solid var(--paper); outline-offset: 1px; }
+  .strip .bad { border-color: var(--danger); }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 0.7rem; margin-top: 0.6rem; }
+  kbd { font-family: var(--sans); font-size: 0.78rem; padding: 0.1rem 0.45rem; border-radius: 5px; border: 1px solid var(--line); border-bottom-width: 2px; background: #241f18; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 0.7rem; }
+  .compare div { aspect-ratio: 16 / 9; border-radius: 6px; border: 1px solid var(--line); background: linear-gradient(160deg, #2b2419, #191510); display: flex; align-items: flex-end; padding: 0.4rem; }
+  .compare .pick { border-color: var(--amber); }
+  footer { margin-top: 2rem; font-family: var(--sans); font-size: 0.9rem; color: var(--muted); max-width: 62ch; }
+  @media (max-width: 760px) {
+    section { grid-template-columns: 1fr; gap: 1.2rem; }
+    .doors { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Пет идеи Atelier да се ползва по-лесно</h1>
+  <p class="lede">Atelier вече може много, но е разпилян в девет раздела. Всяка идея по-долу решава конкретно затруднение, което видях при работата с него. Под всяко описание има груб макет. Подредени са от най-полезната към най-малката.</p>
+
+  <section>
+    <div class="why">
+      <h2>Начален екран с три врати</h2>
+      <p class="now">Сега: девет раздела наравно. Не е ясно откъде се започва и къде е недовършената работа.</p>
+      <p>Предложение: начален екран с три големи врати: Сериал, Клип, Монтаж. Отгоре стои лента „Продължи оттук“ с последното недовършено нещо. Галерия, Опашка и Настройки отиват в малко меню.</p>
+      <p class="effort">Работа: средна. Нищо не се маха, само се пренарежда.</p>
+    </div>
+    <div class="mock" aria-hidden="true">
+      <div class="resume row between"><span>Продължи: <b>Кръчмата на Цеко</b>, клип чака потвърждение ($1.01)</span><span class="btn">Отвори</span></div>
+      <div class="doors">
+        <div class="door"><b>Сериал</b><span class="muted">Цял сезон от една идея. Сценарият става епизоди.</span></div>
+        <div class="door lit"><b>Клип</b><span class="muted">Видео към песен от MeloForge, в ритъм.</span></div>
+        <div class="door"><b>Монтаж</b><span class="muted">Твой текст или епизод с глас, кадри и музика.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="why">
+      <h2>Брояч на парите, винаги на екрана</h2>
+      <p class="now">Сега: колко е похарчено днес се вижда само в оценката на всяка задача.</p>
+      <p>Предложение: малък брояч горе вдясно показва похарченото днес спрямо дневния таван. Щом нещо чака потвърждение, до него се появява и сумата, която ще се похарчи. Клик отваря разбивка по доставчик.</p>
+      <p class="effort">Работа: малка. Данните вече ги има.</p>
+    </div>
+    <div class="mock" aria-hidden="true">
+      <div class="topbar"><b style="font-family:var(--serif);font-size:1.2rem">Atelier</b><span class="pill">Днес <b>$0.96</b> от $3.00, чака още $1.01</span></div>
+      <div style="margin-top:0.8rem">
+        <div class="row between"><span>OpenRouter (кадри, сценарист)</span><span>$0.33</span></div>
+        <div class="row between"><span>fal.ai (видео, устни)</span><span>$0.63</span></div>
+        <div class="meter"><span style="width:32%"></span><i style="left:66%"></i></div>
+        <span class="muted">Чертичката показва къде ще стигнеш, ако потвърдиш чакащото.</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="why">
+      <h2>„Чака теб“: един списък с решенията</h2>
+      <p class="now">Сега: пилотът чака одобрение в Сценарий, клипът чака потвърждение в Клип, а неуспешна задача стои в Опашка. Трябва да обикаляш.</p>
+      <p>Предложение: един списък с всичко, което не може да продължи без теб, с бутон за действието направо в реда. Брой на чакащите има и на иконката горе.</p>
+      <p class="effort">Работа: средна.</p>
+    </div>
+    <div class="mock inbox" aria-hidden="true">
+      <div class="row between"><b style="font-family:var(--serif);font-size:1.15rem">Чака теб</b><span class="badge">3</span></div>
+      <ul>
+        <li><span>Клип „Кръчмата на Цеко“<small>Оценка $1.01 при бюджет $1.05</small></span><span class="btn">Направи клипа</span></li>
+        <li><span>Пилот „Midnight Ramen“<small>60 s проба на стила</small></span><span class="btn ghost">Прегледай</span></li>
+        <li><span>Кадър 18 отказан от доставчика<small>Филтър за съдържание</small></span><span class="btn ghost">Нова картина</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <div class="why">
+      <h2>Поправка на един кадър, без да се прави всичко наново</h2>
+      <p class="now">Сега: ако един кадър не ти харесва, трябва да правиш целия клип или епизод отначало.</p>
+      <p>Предложение: на монтажната маса избираш кадър и натискаш „Нова картина“, по желание с бележка („по-отблизо“, „без тълпа“). Плаща се само този кадър, а монтажът се прави наново автоматично. Бързи клавиши за преглед.</p>
+      <p class="effort">Работа: средна. Масата вече я има.</p>
+    </div>
+    <div class="mock" aria-hidden="true">
+      <div class="strip"><div></div><div></div><div class="sel"></div><div></div><div class="bad"></div><div></div><div></div></div>
+      <div class="row between"><span>Кадър 3 от 42, 0:12–0:16, куплет</span><span class="btn">Нова картина ($0.01)</span></div>
+      <div class="keys">
+        <kbd>← →</kbd><span>предишен и следващ кадър</span>
+        <kbd>N</kbd><span>нова картина за този кадър</span>
+        <kbd>Space</kbd><span>пусни и спри песента от този кадър</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="why">
+      <h2>Избор между две картини</h2>
+      <p class="now">Сега: всеки кадър има една картина и тя се приема, каквато е.</p>
+      <p>Предложение: за важните кадри (началото, припевите) да се правят по две евтини картини, а ти да избереш едната с клик или с клавиш 1 и 2. Неизбраната остава в галерията.</p>
+      <p class="effort">Работа: малка. Цената за клип расте с около $0.10.</p>
+    </div>
+    <div class="mock" aria-hidden="true">
+      <div class="row between"><span>Кадър 1: начален</span><span class="muted">избери</span></div>
+      <div class="compare"><div class="pick"><kbd>1</kbd></div><div><kbd>2</kbd></div></div>
+    </div>
+  </section>
+
+  <footer>Смятам, че най-полезни ще са „Чака теб“ и брояча на парите: и двете пестят обикаляне и изненади. Кажи кои искаш и ги правя едно по едно.</footer>
+</main>
+</body>
+</html>
