@@ -13,6 +13,10 @@ const MV_MODE = { stills: "А. кадри", mixed: "Б. смесено", video: 
 const MV_KIND = { intro: "интро", verse: "куплет", prechorus: "преди припев", chorus: "припев", bridge: "бридж",
   outro: "финал", instrumental: "инструментал" };
 const mvEsc = (value) => escapeHtml(value == null ? "" : String(value));
+const mvWhen = (iso) => {
+  const d = iso ? new Date(iso) : null;
+  return d && !isNaN(d) ? d.toLocaleString("bg-BG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+};
 const mvTime = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
 async function loadLipsyncModels() {
@@ -48,13 +52,14 @@ async function loadClips() {
   $("mv-list").innerHTML = mv.list
     .map((c) => `<button type="button" class="series-item${c.project === mv.current ? " is-active" : ""}" data-clip="${mvEsc(c.project)}">
       <strong>${mvEsc(c.title)}</strong>
-      <span>${mvEsc(MV_STATUS[c.status] || c.status)} · ${mvEsc(MV_MODE[(c.options || {}).mode_used] || "")}
-      · $${mvEsc((c.estimate || {}).amount_usd ?? "?")}</span></button>`)
+      <span>${mvEsc(mvWhen(c.created_at))}, ${mvEsc(MV_MODE[(c.options || {}).mode_used] || "")}${(c.options || {}).still_motion === "parallax" ? ", 2.5D" : ""},
+      ${mvEsc(MV_STATUS[c.status] || c.status)}, $${Number(c.status === "done" ? c.spent_usd || 0 : (c.estimate || {}).amount_usd || 0).toFixed(2)}</span></button>`)
     .join("");
   if (mv.current) await openClip(mv.current);
 }
 
 async function openClip(name) {
+  if (mv.current !== name) { mv.deskKey = null; mv.selected = null; }
   mv.current = name;
   mv.data = await api(`/api/musicvideo/${encodeURIComponent(name)}`);
   renderClip();
@@ -62,44 +67,190 @@ async function openClip(name) {
   if (mv.data.status === "running") mv.poll = setTimeout(() => openClip(name), 3000);
 }
 
+const MV_PX = 28; // pixels per second on the editing desk
+const MV_MOTION = { still: "неподвижен", video: "видео", parallax: "2.5D", sing: "пее" };
+
+function mvShotKind(s) {
+  if (s.sing) return "sing";
+  if (s.motion === "video") return "video";
+  if (s.still_motion === "parallax") return "parallax";
+  return "still";
+}
+
+function mvDeskKey(d) {
+  return JSON.stringify([d.project, (d.shots || []).map((s) => [s.id, s.asset_id, s.sing, s.motion, s.still_motion])]);
+}
+
 function renderClip() {
   const d = mv.data;
   if (!d) return;
+  $("mv-detail").hidden = false;
   const est = d.estimate || {};
-  const parts = (est.breakdown || [])
-    .map((b) => `<li>${mvEsc(b.item)}: $${mvEsc(b.usd)}${b.count != null ? ` · ${mvEsc(b.count)}` : ""}${b.model ? ` · <code>${mvEsc(b.model)}</code>` : ""}</li>`)
-    .join("");
-  const sections = (d.sections || [])
-    .map((s) => `<tr><td>${mvTime(s.start)}–${mvTime(s.end)}</td><td>${mvEsc(MV_KIND[s.kind] || s.kind)}</td>
-      <td>${Math.round((s.energy || 0) * 100)}%</td><td>${(s.lines || []).map((l) => mvEsc(l.text)).join("<br>")}</td></tr>`)
-    .join("");
-  const shots = (d.shots || [])
-    .map((s) => `<tr><td>${mvEsc(s.id)}</td><td>${mvTime(s.start)}</td><td>${(s.end - s.start).toFixed(1)} s</td>
-      <td>${s.motion === "video" ? "видео" : "кадър"}</td><td>${mvEsc(s.prompt || "сценаристът ще го напише")}${s.error ? `<br><span class="error">${mvEsc(s.error)}</span>` : ""}</td></tr>`)
+  const song = d.song || {};
+  const tl = d.timeline || {};
+  const facts = [
+    tl.bpm ? `${Math.round(tl.bpm)} удара в минута` : "",
+    song.keyscale || "",
+    tl.duration ? mvTime(tl.duration) : "",
+    tl.lyric_source === "whisper-vocals" || tl.lyric_source === "package" ? "текстът е чут от гласа" : "текстът е разпределен приблизително",
+  ].filter(Boolean);
+  const canConfirm = ["needs_confirm", "interrupted", "failed"].includes(d.status) && est.fits_budget !== false;
+  const parts = (est.breakdown || []).filter((b) => b.usd > 0 || b.count)
+    .map((b) => `<li><span>${mvEsc(MV_BREAKDOWN[b.item] || b.item)}${b.count != null ? ` × ${mvEsc(b.count)}` : ""}</span><span>$${Number(b.usd || 0).toFixed(2)}</span></li>`)
     .join("");
   const rep = d.sync_report;
-  const video = d.status === "done" && (d.outputs || {}).video
-    ? `<video controls preload="metadata" style="width:100%;max-height:420px" src="/api/musicvideo/${encodeURIComponent(d.project)}/video"></video>
-       <p class="hint">${mvEsc(d.outputs.video)}</p>`
-    : "";
-  $("mv-detail").innerHTML = `
-    <h3>${mvEsc(d.title)}</h3>
-    <p class="hint">${mvEsc(MV_STATUS[d.status] || d.status)} · ${mvEsc(d.stage || "")} ${d.status === "running" ? `· ${d.pct || 0}%` : ""}</p>
+  $("mv-head").innerHTML = `
+    <div class="mv-heading">
+      <h3 class="mv-title">${mvEsc(d.title)}</h3>
+      <p class="mv-facts">${facts.map(mvEsc).join(", ")}</p>
+      <p class="mv-state mv-state-${mvEsc(d.status)}">${mvEsc(MV_STATUS[d.status] || d.status)}${d.status === "running" ? `: ${mvEsc(d.stage || "")}, ${d.pct || 0}%` : ""}</p>
+      ${d.status === "running" ? `<div class="mv-progress" role="progressbar" aria-valuenow="${d.pct || 0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${d.pct || 0}%"></span></div>` : ""}
+    </div>
+    <aside class="mv-bill" aria-label="Цена">
+      <p class="mv-bill-total"><span>${d.status === "done" ? "Похарчено" : "Оценка"}</span><strong>$${Number((d.status === "done" ? d.spent_usd : est.amount_usd) || 0).toFixed(2)}</strong></p>
+      ${est.budget_usd != null ? `<p class="mv-bill-budget">бюджет $${Number(est.budget_usd).toFixed(2)}</p>` : ""}
+      <ul class="mv-bill-lines">${parts}</ul>
+      ${canConfirm ? `<button type="button" id="mv_confirm" class="primary">${d.status === "needs_confirm" ? "Направи клипа" : "Продължи"}</button>` : ""}
+      ${est.fits_budget === false ? `<p class="error">${mvEsc(est.reason || "Не се побира в бюджета.")}</p>` : ""}
+    </aside>`;
+  $("mv-notes").innerHTML = `
     ${d.error ? `<p class="error">${mvEsc(d.error)}</p>` : ""}
-    ${(d.warnings || []).map((w) => `<p class="hint">⚠ ${mvEsc(w)}</p>`).join("")}
-    ${video}
-    ${d.status === "done" ? `<p><button type="button" id="mv_open" class="ghost">Отвори папката</button>
-      <button type="button" id="mv_publish" class="ghost">Подготви отново за публикуване</button></p>
-      ${(d.outputs || {}).publish_folder ? `<p class="hint">${mvEsc(d.outputs.publish_folder)}</p>` : ""}` : ""}
-    <p><strong>Оценка: $${mvEsc(est.amount_usd ?? "?")}</strong>${est.budget_usd != null ? ` при бюджет $${mvEsc(est.budget_usd)}` : ""} · похарчено $${mvEsc(d.spent_usd || 0)}</p>
-    <ul>${parts}</ul>
-    ${(est.downgraded_to_stills || []).length ? `<p class="hint">Заради бюджета остават кадри вместо видео: ${mvEsc(est.downgraded_to_stills.join(", "))}</p>` : ""}
-    ${["needs_confirm", "interrupted", "failed"].includes(d.status) && est.fits_budget !== false
-      ? `<button type="button" id="mv_confirm">${d.status === "needs_confirm" ? "Потвърди и направи клипа" : "Продължи"}</button>` : ""}
-    ${rep ? `<p class="hint">Синхрон: ${rep.cuts} смени, най-голямо отместване ${rep.max_cut_offset_ms} ms, разминаване ${rep.drift_ms} ms. Текст: ${mvEsc(rep.lyric_source)} (${rep.lines_heard}/${rep.lines} чути).</p>` : ""}
-    ${d.script && d.script.concept ? `<p><strong>Идея:</strong> ${mvEsc(d.script.concept)}</p><p class="hint">${mvEsc(d.script.look || "")}</p>` : ""}
-    <details><summary>Части на песента</summary><table class="mv-table"><tr><th>време</th><th>част</th><th>сила</th><th>текст</th></tr>${sections}</table></details>
-    <details><summary>Кадри (${(d.shots || []).length})</summary><table class="mv-table"><tr><th></th><th>от</th><th>дълж.</th><th>вид</th><th>картина</th></tr>${shots}</table></details>`;
+    ${(d.warnings || []).map((w) => `<p class="hint mv-warn">${mvEsc(w)}</p>`).join("")}
+    ${(est.downgraded_to_stills || []).length ? `<p class="hint">Заради бюджета ${est.downgraded_to_stills.length} кадъра остават неподвижни вместо видео.</p>` : ""}
+    ${d.script && d.script.concept ? `<p class="mv-concept">${mvEsc(d.script.concept)}</p>` : ""}
+    ${rep ? `<p class="hint">Синхрон: ${rep.cuts} смени на кадъра, най-много ${rep.max_cut_offset_ms} ms от такта, разминаване накрая ${rep.drift_ms} ms. Чути редове: ${rep.lines_heard} от ${rep.lines}.</p>` : ""}`;
+  const key = mvDeskKey(d);
+  if (mv.deskKey !== key) {
+    mv.deskKey = key;
+    renderDesk(d);
+  }
+  const done = d.status === "done" && (d.outputs || {}).video;
+  $("mv-result").innerHTML = done ? `
+    <video controls preload="metadata" src="/api/musicvideo/${encodeURIComponent(d.project)}/video"></video>
+    <p class="mv-result-actions">
+      <button type="button" id="mv_open" class="primary">Отвори папката</button>
+      <button type="button" id="mv_publish" class="ghost">Подготви отново за публикуване</button>
+    </p>
+    ${(d.outputs || {}).publish_folder ? `<p class="hint">${mvEsc(d.outputs.publish_folder)}</p>` : ""}` : "";
+  bindClipActions(d);
+}
+
+const MV_BREAKDOWN = { writer: "Сценарист", stills: "Кадри", "video clips": "Видео кадри", "lip-sync": "Пеещи кадри" };
+
+function renderDesk(d) {
+  const tl = d.timeline || {};
+  const duration = tl.duration || ((d.shots || []).slice(-1)[0] || {}).end || 1;
+  const width = Math.ceil(duration * MV_PX);
+  const bars = tl.bars || [];
+  const energy = tl.bar_energy || [];
+  const ticks = bars.map((t, i) => {
+    const major = i % 4 === 0;
+    return `<span class="desk-tick${major ? " is-major" : ""}" style="left:${(t * MV_PX).toFixed(1)}px">${major ? `<b>${mvTime(t)}</b>` : ""}</span>`;
+  }).join("");
+  const points = bars.map((t, i) => `${(t * MV_PX).toFixed(1)},${(36 - (energy[i] || 0) * 32).toFixed(1)}`);
+  const area = points.length ? `M0,36 L${points.join(" L")} L${width},${points[points.length - 1].split(",")[1]} L${width},36 Z` : "";
+  const sections = (d.sections || []).map((s) => `<div class="desk-part part-${mvEsc(s.kind)}" style="left:${s.start * MV_PX}px;width:${(s.end - s.start) * MV_PX}px" title="${mvEsc(MV_KIND[s.kind] || s.kind)}">${mvEsc(MV_KIND[s.kind] || s.tag)}</div>`).join("");
+  const shots = (d.shots || []).map((s, i) => {
+    const kind = mvShotKind(s);
+    const thumb = s.asset_id ? `<img src="/api/assets/${encodeURIComponent(s.asset_id)}/file" alt="" loading="lazy" />` : "";
+    return `<button type="button" class="desk-shot shot-${kind}${s.error ? " has-error" : ""}" data-shot="${i}" style="left:${s.start * MV_PX}px;width:${Math.max(6, (s.end - s.start) * MV_PX - 2)}px" aria-label="Кадър ${i + 1}, ${mvTime(s.start)}, ${MV_MOTION[kind]}">${thumb}<span class="desk-badge">${kind === "sing" ? "♪" : kind === "video" ? "▶" : kind === "parallax" ? "2.5D" : ""}</span></button>`;
+  }).join("");
+  const lines = (d.sections || []).flatMap((s) => s.lines || []).map((l) => `<span class="desk-line" style="left:${l.start * MV_PX}px;max-width:${Math.max(40, (l.end - l.start) * MV_PX)}px" title="${mvEsc(l.text)}">${mvEsc(l.text)}</span>`).join("");
+  $("mv-desk").innerHTML = `
+    <div class="desk-tools">
+      <button type="button" id="desk_play" class="primary" aria-pressed="false">Пусни песента</button>
+      <span class="desk-clock" id="desk_clock">0:00 / ${mvTime(duration)}</span>
+      <span class="desk-legend"><i class="lg lg-still"></i>неподвижен <i class="lg lg-parallax"></i>2.5D <i class="lg lg-video"></i>видео <i class="lg lg-sing"></i>пее</span>
+      <audio id="desk_audio" preload="none" src="/api/musicvideo/${encodeURIComponent(d.project)}/audio"></audio>
+    </div>
+    <div class="desk-scroll" id="desk_scroll" tabindex="0" aria-label="Монтажна маса: песента отляво надясно">
+      <div class="desk-track" style="width:${width}px">
+        <div class="desk-ruler">${ticks}</div>
+        <svg class="desk-energy" width="${width}" height="36" viewBox="0 0 ${width} 36" preserveAspectRatio="none" aria-hidden="true"><path d="${area}"/></svg>
+        <div class="desk-parts">${sections}</div>
+        <div class="desk-shots">${shots}</div>
+        <div class="desk-lines">${lines}</div>
+        <div class="desk-head" id="desk_head" hidden></div>
+      </div>
+    </div>
+    <div class="desk-inspect" id="desk_inspect"><p class="hint">Избери кадър на масата, за да видиш картината и описанието му. Стрелките ← → минават през кадрите.</p></div>`;
+  bindDesk(d, duration);
+}
+
+function inspectShot(d, index) {
+  const shots = d.shots || [];
+  const s = shots[index];
+  if (!s) return;
+  mv.selected = index;
+  document.querySelectorAll(".desk-shot").forEach((b) => b.classList.toggle("is-selected", Number(b.dataset.shot) === index));
+  const kind = mvShotKind(s);
+  const part = (d.sections || []).find((x) => x.id === s.section_id);
+  $("desk_inspect").innerHTML = `
+    <figure class="inspect-pic">${s.asset_id ? `<img src="/api/assets/${encodeURIComponent(s.asset_id)}/file" alt="" />` : `<div class="inspect-empty">Картината се прави след потвърждение.</div>`}</figure>
+    <div class="inspect-text">
+      <h4>Кадър ${index + 1} от ${shots.length}</h4>
+      <p class="mv-facts">${mvTime(s.start)}–${mvTime(s.end)} (${(s.end - s.start).toFixed(1)} s), ${mvEsc(MV_KIND[part ? part.kind : s.kind] || s.kind)}, ${mvEsc(MV_MOTION[kind])}</p>
+      ${(s.lyrics || []).length ? `<blockquote>${s.lyrics.map(mvEsc).join("<br>")}</blockquote>` : ""}
+      <p>${mvEsc(s.prompt || "Сценаристът ще напише картината след потвърждение.")}</p>
+      ${s.error ? `<p class="error">${mvEsc(s.error)}</p>` : ""}
+    </div>`;
+}
+
+function bindDesk(d, duration) {
+  const audio = $("desk_audio");
+  const play = $("desk_play");
+  const head = $("desk_head");
+  const scroll = $("desk_scroll");
+  const shots = d.shots || [];
+  let frame = null;
+  const tick = () => {
+    const t = audio.currentTime || 0;
+    head.hidden = false;
+    head.style.left = `${t * MV_PX}px`;
+    $("desk_clock").textContent = `${mvTime(t)} / ${mvTime(duration)}`;
+    const current = shots.findIndex((s) => t >= s.start && t < s.end);
+    if (current >= 0 && current !== mv.playing) {
+      mv.playing = current;
+      document.querySelectorAll(".desk-shot").forEach((b) => b.classList.toggle("is-playing", Number(b.dataset.shot) === current));
+    }
+    const x = t * MV_PX;
+    if (x < scroll.scrollLeft + 80 || x > scroll.scrollLeft + scroll.clientWidth - 160) scroll.scrollLeft = x - 120;
+    if (!audio.paused) frame = requestAnimationFrame(tick);
+  };
+  play.addEventListener("click", () => {
+    if (audio.paused) audio.play(); else audio.pause();
+  });
+  audio.addEventListener("play", () => { play.textContent = "Пауза"; play.setAttribute("aria-pressed", "true"); tick(); });
+  audio.addEventListener("pause", () => { play.textContent = "Пусни песента"; play.setAttribute("aria-pressed", "false"); cancelAnimationFrame(frame); });
+  audio.addEventListener("error", () => { play.disabled = true; play.textContent = "Песента липсва"; });
+  scroll.querySelector(".desk-track").addEventListener("click", (event) => {
+    const shot = event.target.closest("[data-shot]");
+    if (shot) {
+      const index = Number(shot.dataset.shot);
+      inspectShot(d, index);
+      audio.currentTime = shots[index].start;
+      tick();
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    audio.currentTime = Math.max(0, (event.clientX - rect.left) / MV_PX);
+    tick();
+  });
+  scroll.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const next = Math.min(shots.length - 1, Math.max(0, (mv.selected ?? -1) + (event.key === "ArrowRight" ? 1 : -1)));
+      inspectShot(d, next);
+      const btn = scroll.querySelector(`[data-shot="${next}"]`);
+      if (btn) btn.scrollIntoView({ block: "nearest", inline: "center" });
+    } else if (event.key === " ") {
+      event.preventDefault();
+      play.click();
+    }
+  });
+}
+
+function bindClipActions(d) {
   const open = $("mv_open");
   if (open) open.addEventListener("click", () =>
     api(`/api/musicvideo/${encodeURIComponent(d.project)}/open`, { method: "POST" }).catch((e) => alert(e.message)));
