@@ -600,9 +600,26 @@ async def test_parallax_clips_feed_the_render_for_every_still(runtime, monkeypat
     created = await service.create({"song_dir": str(song_dir), "mode": "stills", **OPTS, "still_motion": "parallax"})
     done = await service.confirm(created["project"], wait=True)
     assert done["status"] == "done", done["error"]
-    assert len(made) == len(done["shots"])
-    assert all(is_video and path.suffix == ".mp4" for path, is_video in rendered["sources"].values())
-    from app.musicvideo.render import frame_plan
-    from app.musicvideo.shots import Shot as _Shot
+    shots = done["shots"]
+    moving = [sid for sid, (path, is_video) in rendered["sources"].items() if is_video]
+    assert len(made) == len(moving) and 1 <= len(moving) <= round(len(shots) * 0.35) + 1
+    order = [s["id"] for s in shots]
+    picked = sorted(order.index(sid) for sid in moving)
+    assert all(b - a > 1 for a, b in zip(picked, picked[1:]))  # never two parallax shots in a row
 
-    assert [f for f, _m in made] == frame_plan([_Shot.from_dict(s) for s in done["shots"]])
+
+def test_parallax_goes_to_wide_and_opening_shots_not_quick_chorus_cuts():
+    from app.musicvideo.service import choose_parallax
+
+    def shot(i, kind, length, camera="medium", section=None):
+        return Shot(id=f"sh{i:03d}", section_id=section or kind, kind=kind, start=i * 3.0, end=i * 3.0 + length,
+                    bar_start=i, bar_end=i + 1, energy=0.5, camera=camera)
+
+    shots = [shot(0, "intro", 6.5, "wide"), shot(1, "intro", 6.5), shot(2, "verse", 4.5), shot(3, "verse", 4.5),
+             shot(4, "chorus", 2.3), shot(5, "chorus", 2.3), shot(6, "chorus", 2.3), shot(7, "chorus", 2.3),
+             shot(8, "verse", 4.5, section="verse2"), shot(9, "outro", 7.0)]
+    chosen = choose_parallax(shots, share=0.35)
+    assert {"sh000", "sh009"} <= chosen and len(chosen) == 4
+    assert not chosen & {"sh005", "sh006", "sh007"}
+    assert choose_parallax(shots, share=0) == set()
+    assert "sh000" not in choose_parallax(shots, share=0.35, skip={"sh000"})

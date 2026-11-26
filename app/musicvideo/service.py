@@ -44,6 +44,38 @@ def clip_file_name(data: dict[str, Any]) -> str:
     return re.sub(r'[<>:"/\\|?*]+', "", name).strip()
 
 
+PARALLAX_SHARE = 0.35  # a 2.5D move on every still is too much; about a third, never two in a row
+
+
+def choose_parallax(shots: list[Shot], *, share: float = PARALLAX_SHARE, skip: set[str] | None = None) -> set[str]:
+    """Which stills get the 2.5D move: wide / opening / closing shots and the first shot of each section first,
+    long shots before short ones, quick chorus cuts last, never two neighbours."""
+    skip = skip or set()
+    candidates = [(i, s) for i, s in enumerate(shots) if s.id not in skip]
+    if not candidates or share <= 0:
+        return set()
+    budget = max(1, round(len(candidates) * min(1.0, share)))
+
+    def score(item: tuple[int, Shot]) -> float:
+        index, shot = item
+        first_of_section = index == 0 or shots[index - 1].section_id != shot.section_id
+        value = shot.duration
+        value += 3.0 if shot.kind in {"intro", "outro", "bridge", "instrumental"} else 0.0
+        value += 2.0 if first_of_section else 0.0
+        value += 1.5 if shot.camera in {"wide", "high angle", "tracking"} else 0.0
+        value -= 2.0 if shot.kind == "chorus" and shot.duration < 3.0 else 0.0
+        return value
+
+    chosen: set[int] = set()
+    for index, shot in sorted(candidates, key=score, reverse=True):
+        if len(chosen) >= budget:
+            break
+        if index - 1 in chosen or index + 1 in chosen:
+            continue
+        chosen.add(index)
+    return {shots[i].id for i in chosen}
+
+
 class MusicVideoService:
     def __init__(self, runtime: Any) -> None:
         self.rt = runtime
@@ -96,8 +128,11 @@ class MusicVideoService:
         if not brief:
             out["script"] = data.get("script")
             out["shots"] = data.get("shots")
-            out["sections"] = (data.get("analysis") or {}).get("sections")
+            analysis = data.get("analysis") or {}
+            out["sections"] = analysis.get("sections")
             out["song"] = data.get("song")
+            out["timeline"] = {k: analysis.get(k) for k in ("duration", "bpm", "beats_per_bar", "bar_seconds", "bars",
+                                                            "bar_energy", "lyric_source")}
         return out
 
     # ------------------------------------------------------------ create + estimate
@@ -130,7 +165,9 @@ class MusicVideoService:
                 "video_model": video[1], "writer_model": writer or "", "listen_to_mix": bool(raw.get("listen_to_mix")),
                 "lipsync_model": str(raw.get("lipsync_model") or "").strip(),
                 "lipsync_max": max(0, min(20, int(raw.get("lipsync_max") or 6))),
-                "still_motion": self._still_motion(raw.get("still_motion"))}
+                "still_motion": self._still_motion(raw.get("still_motion")),
+                "parallax_share": max(0.0, min(1.0, float(raw.get("parallax_share") if raw.get("parallax_share")
+                                                         not in (None, "") else PARALLAX_SHARE)))}
 
     @staticmethod
     def _still_motion(value: Any) -> str:
@@ -170,6 +207,11 @@ class MusicVideoService:
                 warnings.append("Няма отделен глас: синхронът на устните ще следва целия микс и може да е неточен.")
         if options["lipsync_model"]:
             shots = mark_singing(shots, analysis, options["lipsync_max"])
+        if options["still_motion"] == "parallax":
+            planned = choose_parallax(shots, share=options["parallax_share"],
+                                      skip={s.id for s in shots if s.sing or s.motion == "video"})
+            for shot in shots:
+                shot.still_motion = "parallax" if shot.id in planned else ""
         name = str(payload.get("name") or "") or _slug(package.title)
         data = {
             "name": name, "title": package.title, "created_at": utcnow(), "status": "needs_confirm",
@@ -326,8 +368,12 @@ class MusicVideoService:
         frames = frame_plan(shots)
         estimator = self.depth_fn or DepthEstimator("cpu")
         out: dict[str, Path] = {}
-        still = [(i, s) for i, s in enumerate(shots)
-                 if not (s.lipsync_path and Path(s.lipsync_path).is_file()) and not (s.motion == "video" and s.video_path)]
+        moving = {s.id for s in shots
+                  if (s.lipsync_path and Path(s.lipsync_path).is_file()) or (s.motion == "video" and s.video_path)}
+        chosen = choose_parallax(shots, share=float(options.get("parallax_share") or PARALLAX_SHARE), skip=moving)
+        still = [(i, s) for i, s in enumerate(shots) if s.id in chosen]
+        for shot in shots:
+            shot.still_motion = "parallax" if shot.id in chosen else ""
         folder = self.root / data["name"] / "parallax"
         folder.mkdir(parents=True, exist_ok=True)
         for n, (index, shot) in enumerate(still):
@@ -338,7 +384,7 @@ class MusicVideoService:
                     picture = Path(self.rt.gallery.get(shot.asset_id).path)
                     await asyncio.to_thread(
                         render_parallax, picture, dest, frames=frames[index], width=width, height=height, fps=FPS,
-                        move=move_for(index, shot.kind), strength=1.3 if shot.kind == "chorus" else 1.0,
+                        move=move_for(index, shot.kind), strength=0.85,
                         depth_fn=estimator, ffmpeg_binary=self.rt.ffmpeg.binary)
                 except Exception as exc:  # that shot keeps the plain Ken Burns move
                     shot.error = f"2.5D: {exc}"[:200]
