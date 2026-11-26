@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -23,7 +24,7 @@ Return ONLY JSON:
 
 Rules:
 - One entry in "shots" for every slot id, same ids, same order.
-- prompt: English, 15-45 words, only what the camera sees: people by their cast look, place, light, action, mood. Never put lyrics, words, signs, captions or letters in the picture.
+- prompt: English only, 15-45 words, only what the camera sees: people by their cast look (never by name), place, light, action, mood. Never quote or translate lyrics into it; no words, signs, captions or letters in the picture.
 - Follow the song: quiet sections calmer and wider, choruses the strongest images, the loudest section is the climax, the outro resolves.
 - Lines repeat in choruses; vary the angle and moment, do not repeat the same picture.
 - Slots marked "moving" become short video clips: give them an action that reads in 2-6 seconds (walking, turning, raising a glass, rain falling, lights passing). Still slots need a strong frozen moment.
@@ -73,7 +74,8 @@ class ClipScriptLLM(BaseModel):
         return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
 
 
-def brief(package: SongPackage, analysis: SongAnalysis, shots: list[Shot], notes: str = "") -> str:
+def brief(package: SongPackage, analysis: SongAnalysis, shots: list[Shot], notes: str = "",
+          fixed: dict[str, Any] | None = None) -> str:
     sections = []
     for section in analysis.sections:
         sections.append({
@@ -86,41 +88,100 @@ def brief(package: SongPackage, analysis: SongAnalysis, shots: list[Shot], notes
     song = {"title": package.title, "artist": package.artist, "genre": package.genre, "style": package.prompt,
             "language": package.language, "bpm": round(analysis.bpm, 1), "key": package.keyscale,
             "duration": round(analysis.duration, 1)}
-    return json.dumps({"song": song, "producer_notes": notes or "", "sections": sections, "slots": slots},
-                      ensure_ascii=False, indent=1)
+    data = {"song": song, "producer_notes": notes or "", "sections": sections, "slots": slots}
+    if fixed:
+        data["already_decided"] = {**fixed, "instruction": "Keep this concept, look and cast exactly; return them "
+                                   "unchanged and write the shots for these slots only."}
+    return json.dumps(data, ensure_ascii=False, indent=1)
+
+
+BATCH = 12  # slots per writer call: small local models drop most slots of a long list
+CAMERAS = ["wide", "medium", "close", "low angle", "over shoulder", "high angle", "extreme close", "tracking"]
 
 
 async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis: SongAnalysis, shots: list[Shot],
                        notes: str = "") -> dict[str, Any]:
-    """Fill the shots in place. Returns {concept, look, cast, source, missing}."""
-    result: ClipScriptLLM | None = None
-    status = "skipped"
+    """Fill the shots in place, a batch of slots per call. Returns {concept, look, cast, source, missing}."""
+    concept, look, cast = "", "", []
+    by_id: dict[str, ClipShotLLM] = {}
+    statuses: list[str] = []
+    ids = {s.id for s in shots}
     if model:
-        try:
-            parsed, status = await llm.complete(model=model, system=SYSTEM, user=brief(package, analysis, shots, notes),
-                                                schema=ClipScriptLLM, temperature=0.7, retries=1)
-            result = parsed if isinstance(parsed, ClipScriptLLM) else None
-        except Exception as exc:  # the clip still gets made from the fallback
-            status = f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"[:300]
-    by_id = {s.id: s for s in (result.shots if result else [])}
+        for begin in range(0, len(shots), BATCH):
+            chunk = shots[begin:begin + BATCH]
+            for _attempt in range(2):
+                todo = [s for s in chunk if s.id not in by_id]
+                if not todo:
+                    break
+                fixed = {"concept": concept, "look": look, "cast": cast} if concept or look else None
+                try:
+                    parsed, status = await llm.complete(model=model, system=SYSTEM,
+                                                        user=brief(package, analysis, todo, notes, fixed=fixed),
+                                                        schema=ClipScriptLLM, temperature=0.7, retries=1)
+                except Exception as exc:  # the clip still gets made from the fallback
+                    statuses.append(f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"[:300])
+                    break
+                statuses.append(status)
+                if not isinstance(parsed, ClipScriptLLM):
+                    continue
+                if not (concept or look):
+                    concept, look = parsed.concept.strip(), clean_prompt(parsed.look)
+                    cast = [{**c.model_dump(), "look": clean_prompt(c.look)} for c in parsed.cast][:3]
+                for written in parsed.shots:
+                    if written.id in ids and clean_prompt(written.prompt):
+                        by_id.setdefault(written.id, written)
+    look = look or _fallback_look(package)
+    cast_ids = {c["id"] for c in cast}
     missing = []
-    look = (result.look if result and result.look else "").strip() or _fallback_look(package)
-    cast = [c.model_dump() for c in (result.cast if result else [])][:3]
     for shot in shots:
         written = by_id.get(shot.id)
-        if written and written.prompt.strip():
-            shot.prompt = written.prompt.strip()
-            shot.subject = [s for s in written.subject if any(s == c["id"] for c in cast)]
+        if written:
+            shot.prompt = clean_prompt(written.prompt)
+            shot.subject = [s for s in written.subject if s in cast_ids]
             shot.camera = written.camera.strip()
-            shot.action = written.action.strip()
+            shot.action = clean_prompt(written.action)
         else:
             missing.append(shot.id)
-            shot.prompt = _fallback_prompt(package, analysis, shot)
-            shot.camera = shot.camera or ("wide" if shot.kind in {"intro", "outro"} else "medium")
-            shot.action = shot.action or "slow drift, light flickers"
-    return {"concept": (result.concept if result else "").strip(), "look": look, "cast": cast,
-            "source": "llm" if result and len(missing) < len(shots) else "fallback", "status": status,
-            "model": model, "missing": missing}
+    _fill_missing(shots, missing, by_id)
+    status = "ok" if statuses and all(s == "ok" for s in statuses) else ("; ".join(dict.fromkeys(statuses)) or "skipped")
+    return {"concept": concept, "look": look, "cast": cast,
+            "source": "llm" if by_id else "fallback", "status": status[:300], "model": model, "missing": missing}
+
+
+def _fill_missing(shots: list[Shot], missing: list[str], written: dict) -> None:
+    """A slot the writer skipped borrows the nearest written slot (same section first) from another angle.
+    Lyrics never go into a picture prompt: image models paint them as garbled lettering."""
+    done = [s for s in shots if s.id in written]
+    for index, shot in enumerate(shots):
+        if shot.id not in missing:
+            continue
+        same = [s for s in done if s.section_id == shot.section_id]
+        pool = same or done
+        if pool:
+            source = min(pool, key=lambda s: abs(shots.index(s) - index))
+            shot.prompt = source.prompt
+            shot.subject = list(source.subject)
+            base = CAMERAS.index(source.camera) if source.camera in CAMERAS else 0
+            shot.camera = CAMERAS[(base + 1 + index) % len(CAMERAS)]
+            shot.action = source.action or "slow drift, light flickers"
+        else:
+            shot.prompt = _MOOD.get(shot.kind, "cinematic moment")
+            shot.camera = "wide" if shot.kind in {"intro", "outro"} else CAMERAS[index % len(CAMERAS)]
+            shot.action = "slow drift, light flickers"
+
+
+_QUOTED = re.compile(r"[\"“„«][^\"”“»]*[\"”»]|'[^']{3,}'")
+_NON_LATIN = re.compile(r"[^\x00-\x7FÀ-ɏ‘-”]+")
+
+
+def clean_prompt(text: str) -> str:
+    """English picture words only: drop quoted lines and non-Latin words (sung lines, Cyrillic names)."""
+    text = _QUOTED.sub(" ", text or "")
+    text = _NON_LATIN.sub(" ", text)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    text = re.sub(r"([,;:])(\s*[,;:])+", r"\1", text)
+    return text.strip(" ,;:")
 
 
 def _fallback_look(package: SongPackage) -> str:
@@ -133,16 +194,10 @@ _MOOD = {"intro": "establishing wide view, calm, anticipation", "verse": "intima
          "bridge": "reflective turn, different angle", "outro": "resolution, the scene fades", "instrumental": "atmosphere, details"}
 
 
-def _fallback_prompt(package: SongPackage, analysis: SongAnalysis, shot: Shot) -> str:
-    line = shot.lyrics[0] if shot.lyrics else ""
-    scene = f"scene evoking the line '{line}'" if line else "atmospheric scene"
-    return f"{_MOOD.get(shot.kind, 'cinematic moment')}, {scene}, {package.genre or 'music video'}"
-
-
 def full_prompt(shot: Shot, script: dict[str, Any]) -> str:
     """What the image model gets: the shot, the cast looks of who is on screen, the clip's look."""
     cast = {c["id"]: c for c in script.get("cast") or []}
-    people = [f"{cast[s].get('name') or s}: {cast[s].get('look')}" for s in shot.subject if s in cast and cast[s].get("look")]
+    people = [cast[s]["look"] for s in shot.subject if s in cast and cast[s].get("look")]
     parts = [shot.prompt]
     if shot.camera:
         parts.append(f"{shot.camera} shot")
@@ -150,6 +205,7 @@ def full_prompt(shot: Shot, script: dict[str, Any]) -> str:
         parts.append("; ".join(people))
     if script.get("look"):
         parts.append(script["look"])
+    parts.append("no text or lettering anywhere")
     return ". ".join(p.rstrip(". ") for p in parts if p)
 
 

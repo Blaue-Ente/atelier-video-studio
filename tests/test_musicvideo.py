@@ -14,7 +14,7 @@ from app.errors import ValidationFailed
 from app.musicvideo.analysis import SR, SongAnalysis, align_lines, analyse
 from app.musicvideo.package import SongPackage, load_package, parse_sections, section_kind
 from app.musicvideo.render import frame_plan, render_clip, sync_report, write_lyrics_ass
-from app.musicvideo.script import full_prompt, write_script
+from app.musicvideo.script import BATCH, clean_prompt, full_prompt, write_script
 from app.musicvideo.shots import Shot, fit_budget, plan_shots
 
 LYRICS = """[Intro]
@@ -229,7 +229,7 @@ async def test_writer_fills_every_slot_and_keeps_the_cast(analysis, tmp_path):
     llm = FakeLLM(reply)
     script = await write_script(llm, "anthropic/x", package(tmp_path), analysis, shots, notes="без пушене")
     brief = llm.calls[0]
-    assert brief["producer_notes"] == "без пушене" and len(brief["slots"]) == len(shots)
+    assert brief["producer_notes"] == "без пушене" and len(brief["slots"]) == min(BATCH, len(shots))
     assert any(line.endswith("Градът заспива под дъжда") for s in brief["sections"] for line in s["lyrics"])
     assert script["source"] == "llm" and len(script["missing"]) == len(shots) - 2
     assert shots[0].subject == ["ivan"] and shots[1].subject == []  # unknown cast ids are dropped
@@ -378,3 +378,28 @@ def test_api_create_status_and_missing_video(client, runtime, monkeypatch, song_
     assert client.get("/api/musicvideo/nope-not-here").status_code == 404
     assert any(c["project"] == name for c in client.get("/api/musicvideo").json()["clips"])
     assert client.post("/api/musicvideo", json={"mode": "stills"}).status_code == 400
+
+
+def test_picture_prompts_never_carry_lyrics_or_cyrillic():
+    assert clean_prompt("An old man, Цеко, sits by the window") == "An old man, sits by the window"
+    assert clean_prompt("a toast, 'Наздраве, бре, братя', glasses up") == "a toast, glasses up"
+    assert clean_prompt('neon sign reading "Nosht", rain') == "neon sign reading, rain"
+
+
+async def test_skipped_slots_borrow_a_written_neighbour_not_the_lyrics(analysis, tmp_path):
+    shots = plan_shots(analysis, "stills")
+    first = shots[0]
+    reply = {"concept": "c", "look": "warm amber", "cast": [{"id": "tseko", "name": "Цеко", "look": "old man, grey cap"}],
+             "shots": [{"id": first.id, "prompt": "Цеко raises a glass in a smoky tavern", "subject": ["tseko"],
+                        "camera": "medium"}]}
+    llm = FakeLLM(reply)
+    script = await write_script(llm, "ollama:small", package(tmp_path), analysis, shots)
+    assert len(llm.calls) >= 2 and "already_decided" in llm.calls[-1]  # later batches keep the same concept
+    lyrics = {l.text for s in analysis.sections for l in s.lines}
+    for shot in shots:
+        prompt = full_prompt(shot, script)
+        assert not any(line in prompt for line in lyrics)
+        assert not any("Ѐ" <= ch <= "ӿ" for ch in prompt)
+        assert "no text" in prompt
+    assert shots[0].prompt == "raises a glass in a smoky tavern"
+    assert "old man, grey cap" in full_prompt(shots[0], script)
