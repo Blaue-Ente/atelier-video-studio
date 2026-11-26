@@ -262,7 +262,7 @@ class MusicVideoService:
                 continue
             self._progress(data, 8 + int(40 * index / len(shots)), f"кадър {index + 1}/{len(shots)}")
             payload = {"provider": options["image_provider"], "model": options["image_model"],
-                       "prompt": full_prompt(shot, script), "negative_prompt": f"{NEGATIVE_STILL}, captions, subtitles, signage, writing",
+                       "prompt": full_prompt(shot, script), "negative_prompt": f"{NEGATIVE_STILL}, captions, subtitles, signage, writing, identical faces, same outfit, clones",
                        "negative_prompt_optional": True, "n": 1, "aspect_ratio": options["aspect"],
                        "project": f"clip-{data['name']}"}
             _req, _model, cost = await images.prepare(payload)

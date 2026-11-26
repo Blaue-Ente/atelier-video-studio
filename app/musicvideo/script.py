@@ -15,11 +15,11 @@ from app.musicvideo.shots import Shot
 
 SYSTEM = """You are the director and screenwriter of a music video. You cannot hear the song, so it is given to you as data:
 sections with start/end seconds, energy (0 quiet .. 1 loudest), the lyric lines sung in each, and a fixed list of shot slots.
-Write ONE coherent clip: a concept that grows from the lyrics and the genre, a consistent look, a small cast, and a picture for EVERY slot.
+Write ONE coherent clip: a concept that grows from the lyrics and the genre, a consistent look, a cast, and a picture for EVERY slot.
 
 Return ONLY JSON:
 {"concept": "2-4 sentences", "look": "one line: palette, light, lens, era, texture (no art-style names, no artist names)",
- "cast": [{"id": "short-id", "name": "...", "look": "age, build, face, hair, clothes - the same in every shot"}],
+ "cast": [{"id": "short-id", "name": "...", "look": "origin, age, build, face, hair, facial hair, clothes with colours - the same in every shot"}],
  "shots": [{"id": "<slot id>", "prompt": "...", "subject": ["cast ids on screen"], "camera": "wide|medium|close|extreme close|low angle|high angle|over shoulder|tracking", "action": "what moves, for moving slots"}]}
 
 Rules:
@@ -28,7 +28,9 @@ Rules:
 - Follow the song: quiet sections calmer and wider, choruses the strongest images, the loudest section is the climax, the outro resolves.
 - Lines repeat in choruses; vary the angle and moment, do not repeat the same picture.
 - Slots marked "moving" become short video clips: give them an action that reads in 2-6 seconds (walking, turning, raising a glass, rain falling, lights passing). Still slots need a strong frozen moment.
-- Keep the cast and places consistent across the clip. 1-3 cast members.
+- Cast: 3-5 clearly different people who belong to the song's place (see "people" in song): different ages, builds, faces, hair and clothes. Every cast look starts with where they are from (e.g. "Bulgarian villager, 60s, ...").
+- Extras without a cast id are described the same way in the prompt: locals of that place, varied ages, faces and clothes. Never leave a crowd undescribed.
+- Keep the cast and places consistent across the clip.
 - Respect the producer notes.
 """
 
@@ -86,7 +88,7 @@ def brief(package: SongPackage, analysis: SongAnalysis, shots: list[Shot], notes
     slots = [{"id": s.id, "section": s.section_id, "start": round(s.start, 2), "end": round(s.end, 2),
               "moving": s.motion == "video", "sung": s.lyrics} for s in shots]
     song = {"title": package.title, "artist": package.artist, "genre": package.genre, "style": package.prompt,
-            "language": package.language, "bpm": round(analysis.bpm, 1), "key": package.keyscale,
+            "language": package.language, "people": people_hint(package), "bpm": round(analysis.bpm, 1), "key": package.keyscale,
             "duration": round(analysis.duration, 1)}
     data = {"song": song, "producer_notes": notes or "", "sections": sections, "slots": slots}
     if fixed:
@@ -126,7 +128,7 @@ async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis:
                     continue
                 if not (concept or look):
                     concept, look = parsed.concept.strip(), clean_prompt(parsed.look)
-                    cast = [{**c.model_dump(), "look": clean_prompt(c.look)} for c in parsed.cast][:3]
+                    cast = [{**c.model_dump(), "look": clean_prompt(c.look)} for c in parsed.cast][:5]
                 for written in parsed.shots:
                     if written.id in ids and clean_prompt(written.prompt):
                         by_id.setdefault(written.id, written)
@@ -144,7 +146,7 @@ async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis:
             missing.append(shot.id)
     _fill_missing(shots, missing, by_id)
     status = "ok" if statuses and all(s == "ok" for s in statuses) else ("; ".join(dict.fromkeys(statuses)) or "skipped")
-    return {"concept": concept, "look": look, "cast": cast,
+    return {"concept": concept, "look": look, "cast": cast, "people": people_hint(package),
             "source": "llm" if by_id else "fallback", "status": status[:300], "model": model, "missing": missing}
 
 
@@ -184,6 +186,29 @@ def clean_prompt(text: str) -> str:
     return text.strip(" ,;:")
 
 
+# Who lives in the song, by its language: image models default to one face type for "villagers" or "friends".
+_PEOPLE = {
+    "bg": "Bulgarian and Balkan locals, weathered European faces, varied ages 25-75, different builds, moustaches and beards, "
+          "flat caps, wool sweaters, sheepskin vests, mixed clothing colours",
+    "ru": "Russian locals, Eastern European faces, varied ages and builds, mixed clothing",
+    "uk": "Ukrainian locals, Eastern European faces, varied ages and builds, mixed clothing",
+    "sr": "Serbian and Balkan locals, varied ages and builds, mixed clothing",
+    "mk": "Macedonian and Balkan locals, varied ages and builds, mixed clothing",
+    "ro": "Romanian locals, varied ages and builds, mixed clothing",
+    "el": "Greek locals, Mediterranean faces, varied ages and builds, mixed clothing",
+    "tr": "Turkish locals, varied ages and builds, mixed clothing",
+    "de": "German locals, varied ages and builds, mixed clothing",
+    "es": "Spanish locals, varied ages and builds, mixed clothing",
+    "it": "Italian locals, varied ages and builds, mixed clothing",
+    "fr": "French locals, varied ages and builds, mixed clothing",
+}
+
+
+def people_hint(package: SongPackage) -> str:
+    lang = (package.language or "").lower()[:2]
+    return _PEOPLE.get(lang, "people of varied ages, builds, faces and clothes")
+
+
 def _fallback_look(package: SongPackage) -> str:
     style = package.prompt or package.genre or "cinematic"
     return f"cinematic music video still, {style}, consistent palette, shallow depth of field"
@@ -205,6 +230,8 @@ def full_prompt(shot: Shot, script: dict[str, Any]) -> str:
         parts.append("; ".join(people))
     if script.get("look"):
         parts.append(script["look"])
+    if script.get("people"):
+        parts.append(f"any other people: {script['people']}")
     parts.append("no text or lettering anywhere")
     return ". ".join(p.rstrip(". ") for p in parts if p)
 
