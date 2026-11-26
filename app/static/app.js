@@ -1648,7 +1648,7 @@ async function saveMontage() {
 }
 
 function ensureMontageScript() {
-  // Never invent a project or a script: a silent sample once wrote into "night-shift-12" by surprise.
+  // Never invent a project or a script: a silent sample once wrote into a demo project by surprise.
   if (!$("mt_name").value.trim()) {
     throw new Error("Първо отвори проект: от „Проекти“ (Отвори в Монтаж), от „Сценарий“ (Отвори в Монтаж) или от списъка „Записани проекти“ отгоре. За нов проект напиши име.");
   }
