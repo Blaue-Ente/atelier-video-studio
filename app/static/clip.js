@@ -15,7 +15,28 @@ const MV_KIND = { intro: "интро", verse: "куплет", prechorus: "пре
 const mvEsc = (value) => escapeHtml(value == null ? "" : String(value));
 const mvTime = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
+async function loadLipsyncModels() {
+  const select = $("mv_lipsync");
+  if (select.dataset.loaded) return;
+  try {
+    const data = await api("/api/lipsync/models?refresh=true");
+    for (const m of data.models) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.disabled = !m.available;
+      opt.textContent = `${m.name} · 5 s ≈ $${m.example_5s_usd} · ${m.quality}${m.available ? "" : " — " + m.why_not}`;
+      select.append(opt);
+    }
+    select.dataset.loaded = "1";
+    $("mv_lipsync_hint").textContent = `Подредени от най-евтиния. Видеокарта: ${data.gpu_gb || "?"} GB. ` +
+      "Пеещите кадри са близък план на един герой, който пее реда от отделения глас.";
+  } catch (err) {
+    $("mv_lipsync_hint").textContent = err.message;
+  }
+}
+
 async function loadClips() {
+  loadLipsyncModels();
   try {
     const data = await api("/api/musicvideo");
     mv.list = data.clips || [];
@@ -128,6 +149,8 @@ $("mv-form").addEventListener("submit", async (event) => {
         lyrics_on_screen: $("mv_lyrics").checked,
         budget_usd: budget === "" ? null : Number(budget),
         notes: $("mv_notes").value,
+        lipsync_model: $("mv_lipsync").value,
+        lipsync_max: Number($("mv_lipsync_max").value || 6),
       }),
     });
     $("mv_status").textContent = "Готово. Провери оценката и потвърди.";

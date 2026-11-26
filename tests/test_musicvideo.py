@@ -448,3 +448,101 @@ async def test_repeated_prompts_become_detail_inserts(analysis, tmp_path):
     assert shots[0].prompt == same
     assert len({s.prompt for s in shots}) == min(len(shots), 1 + 6)
     assert all(a.prompt != b.prompt for a, b in zip(shots, shots[1:]))
+
+
+# ---------------------------------------------------------------- lip-sync
+
+def test_lipsync_billing_rules():
+    from app.musicvideo.lipsync import LipsyncModel
+
+    kling = LipsyncModel("k", "K", "fal", "video", "per_5_seconds", 0.014)
+    assert kling.cost(3.0) == pytest.approx(0.07) and kling.cost(6.0) == pytest.approx(0.14)
+    h3 = LipsyncModel("h", "H", "fal", "image", "per_second", 0.05, min_audio=5.0)
+    assert h3.cost(2.3) == pytest.approx(0.25)  # pays at least the 5 s it needs
+    assert LipsyncModel("l", "L", "fal", "video", "flat", 0.20).cost(30) == pytest.approx(0.20)
+
+
+def test_catalog_cheapest_first_and_local_needs_a_big_gpu(runtime):
+    from app.musicvideo.lipsync import catalog, refresh_prices
+
+    refresh_prices(runtime.paths, fetch=lambda: {"items": [
+        {"id": "fal-ai/kling-video/lipsync/audio-to-video", "pricingInfoOverride": "priced **$0.02** per input second"}]})
+    models = catalog(runtime.paths, gpu_gb=4.0)
+    available = [m for m in models if m["available"]]
+    assert available[0]["id"] == "fal-ai/kling-video/lipsync/audio-to-video"
+    assert available[0]["price"] == 0.02 and available[0]["example_5s_usd"] == pytest.approx(0.10)
+    local = {m["id"]: m for m in models}["local/musetalk-1.5"]
+    assert not local["available"] and "8 GB" in local["why_not"]
+    assert models.index(local) > models.index(available[-1])
+    assert not catalog(runtime.paths, gpu_gb=4.0, has_fal_key=False)[0]["available"]
+
+
+def test_singing_lines_get_one_close_up_lasting_the_line(analysis):
+    from app.musicvideo.lipsync import mark_singing
+
+    shots = mark_singing(plan_shots(analysis, "mixed"), analysis, max_count=2)
+    singing = [s for s in shots if s.sing]
+    assert len(singing) == 2 and all(s.kind == "chorus" for s in singing)
+    lines = {l.text: l for s in analysis.sections for l in s.lines}
+    for shot in singing:
+        line = lines[shot.lyrics[0]]
+        assert shot.start <= line.start + 0.5 and shot.end >= min(line.end, shot.start + 8.0) - 0.5
+        assert shot.motion == "still"
+    assert [s.id for s in shots] == [f"sh{i:03d}" for i in range(1, len(shots) + 1)]
+    for a, b in zip(shots, shots[1:]):
+        assert a.end == pytest.approx(b.start)  # merging keeps the cut list gapless
+
+
+def test_singing_prompt_is_a_single_close_up():
+    shot = Shot(id="sh001", section_id="a", kind="chorus", start=0, end=3, bar_start=0, bar_end=1, energy=1,
+                prompt="Mito raises a glass", subject=["mito", "tosho"], sing=True)
+    script = {"look": "warm", "people": "Balkan locals",
+              "cast": [{"id": "mito", "look": "30s, green sweater"}, {"id": "tosho", "look": "70s, red accordion"}]}
+    prompt = full_prompt(shot, script)
+    assert prompt.startswith("close-up portrait of one person singing")
+    assert "green sweater" in prompt and "red accordion" not in prompt
+
+
+class FakeLipsync:
+    def __init__(self):
+        self.calls = []
+
+    async def run(self, model, picture, audio, dest):
+        self.calls.append((model.id, picture.name, audio.name))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"lipsynced")
+        return dest
+
+
+async def test_lipsync_is_estimated_then_run_on_the_singing_shots(runtime, monkeypatch, song_dir):
+    service, rendered = _service(runtime, monkeypatch)
+    vocals = song_dir / "vocals.wav"
+    shutil.copy(song_dir / "master.wav", vocals)
+    meta = json.loads((song_dir / "song.json").read_text(encoding="utf-8"))
+    meta["files"]["vocals"] = "vocals.wav"
+    (song_dir / "song.json").write_text(json.dumps(meta), encoding="utf-8")
+    runtime.secrets.set("fal", "test-key-not-real")
+    fake = FakeLipsync()
+    service.lipsync_runner = fake
+    service.recogniser = lambda path, language: []  # no Whisper on a click track
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS,
+                                    "lipsync_model": "fal-ai/kling-video/lipsync/audio-to-video", "lipsync_max": 2})
+    singing = [s for s in created["shots"] if s["sing"]]
+    assert 1 <= len(singing) <= 2  # a close-up that already covers the next line takes it too
+    lip = next(b for b in created["estimate"]["breakdown"] if b["item"] == "lip-sync")
+    expected = sum(0.07 * -(-(s["end"] - s["start"]) // 5) for s in singing)  # billed per started 5 s
+    assert lip["count"] == len(singing) and lip["usd"] == pytest.approx(expected)
+    assert fake.calls == []  # nothing before confirm
+    done = await service.confirm(created["project"], wait=True)
+    assert done["status"] == "done", done["error"]
+    assert len(fake.calls) == len(singing) and all(c[0] == "fal-ai/kling-video/lipsync/audio-to-video" for c in fake.calls)
+    assert all(c[1] == "face.mp4" and c[2] == "voice.wav" for c in fake.calls)
+    sung_ids = {s["id"] for s in done["shots"] if s["sing"]}
+    assert {sid for sid, (path, is_video) in rendered["sources"].items() if is_video} == sung_ids
+    assert all(rendered["sources"][sid][0].name == "lipsync.mp4" for sid in sung_ids)
+
+
+async def test_local_lipsync_model_is_refused_until_installed(runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    with pytest.raises(ValidationFailed):
+        await service.create({"song_dir": str(song_dir), "mode": "stills", **OPTS, "lipsync_model": "local/musetalk-1.5"})

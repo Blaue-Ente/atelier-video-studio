@@ -13,6 +13,7 @@ from app.db import utcnow
 from app.errors import AtelierError, ProviderError, ValidationFailed
 from app.llm import is_ollama_model
 from app.musicvideo.analysis import SongAnalysis, analyse, whisper_recogniser
+from app.musicvideo.lipsync import FalLipsync, get_model as get_lipsync_model, mark_singing, prepare_inputs
 from app.musicvideo.package import load_package
 from app.musicvideo.render import render_clip, sync_report
 from app.musicvideo.script import full_prompt, motion_prompt, write_script
@@ -50,6 +51,7 @@ class MusicVideoService:
         self.root.mkdir(parents=True, exist_ok=True)
         self._tasks: dict[str, asyncio.Task] = {}
         self.recogniser = None  # set by tests; None = faster-whisper when a vocal stem exists
+        self.lipsync_runner = None  # set by tests; None = fal.ai
 
     # ------------------------------------------------------------ storage
     def _file(self, name: str) -> Path:
@@ -124,7 +126,9 @@ class MusicVideoService:
         return {"mode": mode, "aspect": aspect, "local_only": local, "lyrics_on_screen": bool(raw.get("lyrics_on_screen")),
                 "budget_usd": budget, "notes": str(raw.get("notes") or "")[:2000], "hd": bool(raw.get("hd")),
                 "image_provider": image[0], "image_model": image[1], "video_provider": video[0],
-                "video_model": video[1], "writer_model": writer or "", "listen_to_mix": bool(raw.get("listen_to_mix"))}
+                "video_model": video[1], "writer_model": writer or "", "listen_to_mix": bool(raw.get("listen_to_mix")),
+                "lipsync_model": str(raw.get("lipsync_model") or "").strip(),
+                "lipsync_max": max(0, min(20, int(raw.get("lipsync_max") or 6)))}
 
     async def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         song_dir = payload.get("song_dir")
@@ -141,6 +145,17 @@ class MusicVideoService:
             warnings.append("Безплатният режим няма видео модел: всички кадри са неподвижни.")
             mode = "stills"
         shots = plan_shots(analysis, mode)
+        if options["lipsync_model"]:
+            model = get_lipsync_model(self.rt.paths, options["lipsync_model"])
+            if model.provider == "local":
+                raise ValidationFailed(f"{model.name} още не е инсталиран на този компютър.")
+            if options["local_only"]:
+                warnings.append("Безплатният режим не ползва облачен синхрон на устните; пеещите кадри са изключени.")
+                options["lipsync_model"] = ""
+            elif not (package.vocals or analysis.lyric_source != "estimate"):
+                warnings.append("Няма отделен глас: синхронът на устните ще следва целия микс и може да е неточен.")
+        if options["lipsync_model"]:
+            shots = mark_singing(shots, analysis, options["lipsync_max"])
         name = str(payload.get("name") or "") or _slug(package.title)
         data = {
             "name": name, "title": package.title, "created_at": utcnow(), "status": "needs_confirm",
@@ -182,8 +197,13 @@ class MusicVideoService:
         if still_cost is None or per_second is None:
             data["shots"] = [s.to_dict() for s in shots]
             return {"known": False, "amount_usd": None, "reason": "A model has no known price.", "breakdown": []}
+        singing = [s for s in shots if s.sing]
+        lip_cost = 0.0
+        if singing and options.get("lipsync_model"):
+            model = get_lipsync_model(self.rt.paths, options["lipsync_model"])
+            lip_cost = sum(model.cost(s.duration) for s in singing)
         total, downgraded = fit_budget(shots, still_cost=still_cost, video_cost_per_second=per_second,
-                                       fixed_cost=writer, budget=options["budget_usd"])
+                                       fixed_cost=writer + lip_cost, budget=options["budget_usd"])
         data["shots"] = [s.to_dict() for s in shots]
         moving = [s for s in shots if s.motion == "video"]
         breakdown = [
@@ -194,6 +214,9 @@ class MusicVideoService:
              "unit_usd_per_second": round(per_second, 4), "usd": round(per_second * sum(s.video_seconds for s in moving), 4),
              "model": options["video_model"] if moving else None},
         ]
+        if singing:
+            breakdown.append({"item": "lip-sync", "count": len(singing), "seconds": round(sum(s.duration for s in singing), 1),
+                              "usd": round(lip_cost, 4), "model": options["lipsync_model"]})
         over = options["budget_usd"] is not None and total > options["budget_usd"] + 1e-9
         estimate = {"known": True, "amount_usd": round(total, 4), "breakdown": breakdown, "downgraded_to_stills": downgraded,
                     "budget_usd": options["budget_usd"], "fits_budget": not over}
@@ -244,6 +267,38 @@ class MusicVideoService:
         finally:
             self.save(data)
             self._tasks.pop(name, None)
+
+    async def _lipsync(self, data: dict[str, Any], shots: list[Shot], package) -> None:
+        """Singing close-ups: each sing shot's picture moved to its line of the vocal stem."""
+        options = data["options"]
+        singing = [s for s in shots if s.sing and not (s.lipsync_path and Path(s.lipsync_path).is_file())]
+        if not singing or not options.get("lipsync_model"):
+            return
+        model = get_lipsync_model(self.rt.paths, options["lipsync_model"])
+        runner = self.lipsync_runner or FalLipsync(self.rt.secrets.get("fal") or "")
+        voice = package.vocals or package.audio
+        for index, shot in enumerate(singing):
+            cost = model.cost(shot.duration)
+            left = self._budget_left(data)
+            if left is not None and cost > left + 1e-9:
+                shot.error = "бюджетът свърши; кадърът остава без синхрон на устните"
+                continue
+            self._progress(data, 80, f"синхрон на устните {index + 1}/{len(singing)}")
+            picture, is_video = ((Path(shot.video_path), True) if shot.video_path
+                                 else (Path(self.rt.gallery.get(shot.asset_id).path), False))
+            work = self.root / data["name"] / "lipsync" / shot.id
+            try:
+                face, audio = await asyncio.to_thread(
+                    prepare_inputs, self.rt.ffmpeg.binary, model, picture=picture, picture_is_video=is_video,
+                    voice=Path(voice), start=shot.start, seconds=shot.duration, aspect=options["aspect"], work=work)
+                result = await runner.run(model, face, audio, work / "lipsync.mp4")
+            except Exception as exc:  # the shot falls back to its picture
+                shot.error = f"синхрон на устните: {getattr(exc, 'message', None) or exc}"[:300]
+                continue
+            shot.lipsync_path = str(result)
+            data["spent_usd"] = round(float(data.get("spent_usd") or 0) + cost, 5)
+            data["shots"] = [s.to_dict() for s in shots]
+            self.save(data)
 
     def _budget_left(self, data: dict[str, Any]) -> float | None:
         budget = data["options"].get("budget_usd")
@@ -338,10 +393,14 @@ class MusicVideoService:
             data["shots"] = [s.to_dict() for s in shots]
             self.save(data)
 
+        await self._lipsync(data, shots, package)
+
         # Render.
         sources: dict[str, tuple[Path, bool]] = {}
         for shot in shots:
-            if shot.motion == "video" and shot.video_path:
+            if shot.lipsync_path and Path(shot.lipsync_path).is_file():
+                sources[shot.id] = (Path(shot.lipsync_path), True)
+            elif shot.motion == "video" and shot.video_path:
                 sources[shot.id] = (Path(shot.video_path), True)
             else:
                 sources[shot.id] = (Path(gallery.get(shot.asset_id).path), False)

@@ -113,6 +113,12 @@
             <label><span>Бюджет, $ (празно = без таван)</span><input id="mv_budget" type="number" min="0" step="0.05" value="1.05" /></label>
             <label class="check"><input id="mv_local" type="checkbox" /> <span>Безплатно: локален сценарист и локални кадри</span></label>
             <label class="check"><input id="mv_lyrics" type="checkbox" /> <span>Текстът на екрана</span></label>
+            <label>
+              <span>Пеещ герой (синхрон на устните)</span>
+              <select id="mv_lipsync"><option value="">Без — само картини</option></select>
+            </label>
+            <label><span>Пеещи кадри (най-много)</span><input id="mv_lipsync_max" type="number" min="1" max="20" value="6" /></label>
+            <p class="hint" id="mv_lipsync_hint"></p>
             <label><span>Бележки към сценариста</span><textarea id="mv_notes" rows="3" placeholder="Напр. черно-бяло, без лица отблизо…"></textarea></label>
             <button type="submit" id="mv_create">Слушай и оцени</button>
             <p class="hint" id="mv_status"></p>

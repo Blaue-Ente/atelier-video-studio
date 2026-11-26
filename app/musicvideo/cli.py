@@ -24,6 +24,9 @@ def add_musicvideo_parser(sub: Any) -> None:
     create.add_argument("--image-model", default=None)
     create.add_argument("--video-model", default=None)
     create.add_argument("--hd", action="store_true", help="1080p instead of 720p")
+    create.add_argument("--lipsync", dest="lipsync_model", default=None,
+                        help="Lip-sync model id for singing close-ups (see: musicvideo lipsync-models)")
+    create.add_argument("--lipsync-max", type=int, default=None, help="How many sung lines get a singing close-up")
     create.add_argument("--name", default=None)
     create.add_argument("--confirm", action="store_true", help="Spend and render now, wait until done")
     create.add_argument("--json", action="store_true", dest="as_json")
@@ -35,6 +38,10 @@ def add_musicvideo_parser(sub: Any) -> None:
     status = cmds.add_parser("status", help="Show a clip project")
     status.add_argument("name")
     status.add_argument("--json", action="store_true", dest="as_json")
+
+    lips = cmds.add_parser("lipsync-models", help="Lip-sync models, cheapest first (--refresh reloads fal prices)")
+    lips.add_argument("--refresh", action="store_true")
+    lips.add_argument("--json", action="store_true", dest="as_json")
 
     lst = cmds.add_parser("list", help="List clip projects")
     lst.add_argument("--json", action="store_true", dest="as_json")
@@ -78,7 +85,8 @@ async def run_musicvideo_command(rt: Any, args: Any) -> int:
         if args.mv_command == "create":
             payload = {k: getattr(args, k) for k in ("song_dir", "mode", "aspect", "lyrics_on_screen", "local_only",
                                                        "budget_usd", "notes", "writer_model", "image_model",
-                                                       "video_model", "hd", "name") if getattr(args, k) not in (None, "")}
+                                                       "video_model", "hd", "name", "lipsync_model", "lipsync_max")
+                       if getattr(args, k) not in (None, "")}
             data = await service.create(payload)
             if args.confirm:
                 data = await service.confirm(data["project"], wait=True)
@@ -90,6 +98,21 @@ async def run_musicvideo_command(rt: Any, args: Any) -> int:
             return 1 if data.get("status") == "failed" else 0
         if args.mv_command == "status":
             _print(service.public(service.load(args.name)), args.as_json)
+            return 0
+        if args.mv_command == "lipsync-models":
+            from app.musicvideo.lipsync import catalog, gpu_memory_gb, refresh_prices
+
+            if args.refresh:
+                refresh_prices(rt.paths)
+            gpu = gpu_memory_gb()
+            models = catalog(rt.paths, gpu_gb=gpu, has_fal_key=bool(rt.secrets.get("fal")))
+            if args.as_json:
+                print(json.dumps({"gpu_gb": gpu, "models": models}, ensure_ascii=False, indent=2))
+                return 0
+            print(f"видеокарта: {gpu or '?'} GB")
+            for m in models:
+                state = "ok " if m["available"] else "-- "
+                print(f"{state} {m['id']:45} 5 s ≈ ${m['example_5s_usd']:<6} {m['quality']:12} {m['why_not'] or m['note']}")
             return 0
         if args.mv_command == "list":
             clips = service.list()
