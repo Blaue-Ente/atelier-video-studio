@@ -46,6 +46,7 @@ function showTab(name) {
   if (name === "projects") loadProjects();
   if (name === "series" && typeof loadSeries === "function") loadSeries();
   if (name === "clip" && typeof loadClips === "function") loadClips();
+  if (name === "home" && typeof renderHome === "function") loadOverview().then(renderHome);
 }
 
 /* ---------- Projects: one folder per project, hero chosen and confirmed per project ---------- */
