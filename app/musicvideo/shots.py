@@ -38,6 +38,7 @@ class Shot:
     clip_seconds: int | None = None  # set to a length the video model accepts
     sing: bool = False  # a close-up face that sings this shot's line (lip-sync)
     lipsync_path: str | None = None
+    still_motion: str = ""  # "parallax" when this still gets the 2.5D move
 
     @property
     def duration(self) -> float:

@@ -980,6 +980,15 @@ def create_app(
         current.publisher.open(folder)
         return {"ok": True, "folder": str(folder)}
 
+    @app.get("/api/musicvideo/{name}/audio")
+    async def musicvideo_audio(request: Request, name: str) -> FileResponse:
+        data = _rt(request).musicvideo.load(name)
+        path = Path(str((data.get("song") or {}).get("audio") or ""))
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="The song file is missing.")
+        media = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".flac": "audio/flac"}.get(path.suffix.lower(), "audio/mpeg")
+        return FileResponse(path, media_type=media)
+
     @app.get("/api/musicvideo/{name}/video")
     async def musicvideo_video(request: Request, name: str) -> FileResponse:
         data = _rt(request).musicvideo.load(name)

@@ -128,8 +128,11 @@ class MusicVideoService:
         if not brief:
             out["script"] = data.get("script")
             out["shots"] = data.get("shots")
-            out["sections"] = (data.get("analysis") or {}).get("sections")
+            analysis = data.get("analysis") or {}
+            out["sections"] = analysis.get("sections")
             out["song"] = data.get("song")
+            out["timeline"] = {k: analysis.get(k) for k in ("duration", "bpm", "beats_per_bar", "bar_seconds", "bars",
+                                                            "bar_energy", "lyric_source")}
         return out
 
     # ------------------------------------------------------------ create + estimate
@@ -204,6 +207,11 @@ class MusicVideoService:
                 warnings.append("Няма отделен глас: синхронът на устните ще следва целия микс и може да е неточен.")
         if options["lipsync_model"]:
             shots = mark_singing(shots, analysis, options["lipsync_max"])
+        if options["still_motion"] == "parallax":
+            planned = choose_parallax(shots, share=options["parallax_share"],
+                                      skip={s.id for s in shots if s.sing or s.motion == "video"})
+            for shot in shots:
+                shot.still_motion = "parallax" if shot.id in planned else ""
         name = str(payload.get("name") or "") or _slug(package.title)
         data = {
             "name": name, "title": package.title, "created_at": utcnow(), "status": "needs_confirm",
@@ -364,6 +372,8 @@ class MusicVideoService:
                   if (s.lipsync_path and Path(s.lipsync_path).is_file()) or (s.motion == "video" and s.video_path)}
         chosen = choose_parallax(shots, share=float(options.get("parallax_share") or PARALLAX_SHARE), skip=moving)
         still = [(i, s) for i, s in enumerate(shots) if s.id in chosen]
+        for shot in shots:
+            shot.still_motion = "parallax" if shot.id in chosen else ""
         folder = self.root / data["name"] / "parallax"
         folder.mkdir(parents=True, exist_ok=True)
         for n, (index, shot) in enumerate(still):
