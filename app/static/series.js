@@ -293,15 +293,28 @@ async function srPut(path, body) {
   }
 }
 
+async function recreateInMontage(body, label) {
+  if (!confirm(`Да създам ли „${label}“ наново в Монтаж от сценария?\n\nСегашният проект се изтрива: сториборд, кадри, глас и монтаж. Това не може да се върне.`)) return null;
+  const url = `/api/series/${encodeURIComponent(sr.current)}/export`;
+  try {
+    const res = await api(url, { method: "POST", body: JSON.stringify({ ...body, overwrite: true }) });
+    return res.project;
+  } catch (err) {
+    alert(err.message);
+    return null;
+  }
+}
+
 async function exportToMontage(body) {
   const url = `/api/series/${encodeURIComponent(sr.current)}/export`;
   try {
     const res = await api(url, { method: "POST", body: JSON.stringify(body) });
     return res.project;
   } catch (err) {
-    if (err.status === 409 && confirm(`${err.message}\n\nДа го презапиша ли? Сторибордът и кадрите на стария проект ще се загубят.`)) {
-      const res = await api(url, { method: "POST", body: JSON.stringify({ ...body, overwrite: true }) });
-      return res.project;
+    if (err.status === 409) {
+      // The episode is already in Montage: open that project, never replace it silently.
+      const name = body.target === "pilot" ? `${sr.current}-pilot` : `${sr.current}-e${String(body.number).padStart(2, "0")}`;
+      return name;
     }
     if (err.status !== 409) alert(err.message);
     return null;
@@ -552,7 +565,7 @@ function renderPilot(body) {
            <div class="inline sr-actions">
              <button type="button" class="ghost" data-act="save">Запази текста</button>
              <button type="button" class="ghost" data-act="gen" ${running ? "disabled" : ""}>Генерирай отново</button>
-             <button type="button" class="primary" data-act="export">Пилот към Монтаж</button>
+             <button type="button" class="primary" data-act="export">${d.pilot?.project ? "Отвори пилота в Монтаж" : "Пилот към Монтаж"}</button>
            </div>
            <div class="sr-review">
              <button type="button" class="primary" data-act="approve">Одобри</button>
@@ -567,7 +580,7 @@ function renderPilot(body) {
     if (await srPut("/pilot", { script: $("sr-pilot").value })) renderSeriesDetail();
   });
   body.querySelector('[data-act="export"]')?.addEventListener("click", async () => {
-    const project = await exportToMontage({ target: "pilot" });
+    const project = d.pilot?.project || (await exportToMontage({ target: "pilot" }));
     if (project) openProject(project);
   });
   const review = async (approved) => {
@@ -620,7 +633,9 @@ function renderEpisodes(body) {
             <div class="inline">
               ${e.written ? `<button type="button" class="ghost" data-act="open">${open ? "Скрий" : "Отвори"}</button>` : ""}
               <button type="button" class="ghost" data-act="regen" ${running ? "disabled" : ""}>${e.written ? "Генерирай отново" : "Напиши"}</button>
-              ${e.written ? `<button type="button" class="ghost" data-act="export">Създай проект</button>` : ""}
+              ${e.written && e.project ? `<button type="button" class="primary" data-act="open-project">Отвори в Монтаж</button>
+                <button type="button" class="ghost" data-act="recreate" title="Изтрива сегашния проект">Създай наново</button>` : ""}
+              ${e.written && !e.project ? `<button type="button" class="ghost" data-act="export">Създай проект в Монтаж</button>` : ""}
             </div>
           </div>
           ${
@@ -651,6 +666,11 @@ function renderEpisodes(body) {
       const project = await exportToMontage({ target: "episode", number: n });
       if (project) openProject(project);
     });
+    row.querySelector('[data-act="open-project"]')?.addEventListener("click", () => openProject(episode.project));
+    row.querySelector('[data-act="recreate"]')?.addEventListener("click", async () => {
+      const project = await recreateInMontage({ target: "episode", number: n }, `e${String(n).padStart(2, "0")} · ${episode.title}`);
+      if (project) openProject(project);
+    });
   });
 }
 
@@ -663,15 +683,18 @@ function renderMontageStep(body) {
       written.length
         ? `<div class="sr-episodes">${written
             .map(
-              (e) => `<div class="queue-head sr-episode"><span>e${String(e.number).padStart(2, "0")} · ${srEsc(e.title)}</span>
-                <button type="button" class="ghost" data-n="${e.number}">Създай проект и отвори</button></div>`
+              (e) => `<div class="queue-head sr-episode"><span>e${String(e.number).padStart(2, "0")} · ${srEsc(e.title)}
+                ${e.project ? `<small class="meta">вече е в Монтаж</small>` : ""}</span>
+                <button type="button" class="${e.project ? "primary" : "ghost"}" data-n="${e.number}">${e.project ? "Отвори в Монтаж" : "Създай проект и отвори"}</button></div>`
             )
             .join("")}</div>`
         : `<p class="hint">Още няма написани епизоди.</p>`
     }`;
   body.querySelectorAll("button[data-n]").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      const project = await exportToMontage({ target: "episode", number: Number(btn.dataset.n) });
+      const episode = d.episodes.find((e) => e.number === Number(btn.dataset.n));
+      const project = episode && episode.project ? episode.project
+        : await exportToMontage({ target: "episode", number: Number(btn.dataset.n) });
       if (project) openProject(project);
     })
   );

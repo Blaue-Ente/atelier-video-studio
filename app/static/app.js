@@ -1399,6 +1399,10 @@ function renderMontageHero(hero) {
 function applyProject(project, hero) {
   if (!project) return;
   state.montage.project = project;
+  const savedSelect = $("mt_saved");
+  if ([...savedSelect.options].some((o) => o.value === project.name)) savedSelect.value = project.name;
+  $("mt-current").textContent = `Отворен проект: ${project.name}`;
+  $("mt-current").classList.add("is-open");
   if (hero !== undefined) renderMontageHero(hero);
   $("mt_name").value = project.name || "";
   $("mt_script").value = project.script || "";
@@ -1643,21 +1647,15 @@ async function saveMontage() {
   return project.project;
 }
 
-const SAMPLE_SCRIPT = `# Night Shift — episode 12
-
-Character: EJ Bailey
-
-## Alley
-Rain needles the brick. EJ Bailey waits under the awning.
-
-## Dispatch
-The radio clicks. A job uptown, cash only.`;
-
 function ensureMontageScript() {
-  if ($("mt_script").value.trim()) return $("mt_script").value;
-  $("mt_script").value = SAMPLE_SCRIPT;
-  if (!$("mt_name").value.trim()) $("mt_name").value = "night-shift-12";
-  return SAMPLE_SCRIPT;
+  // Never invent a project or a script: a silent sample once wrote into a demo project by surprise.
+  if (!$("mt_name").value.trim()) {
+    throw new Error("Първо отвори проект: от „Проекти“ (Отвори в Монтаж), от „Сценарий“ (Отвори в Монтаж) или от списъка „Записани проекти“ отгоре. За нов проект напиши име.");
+  }
+  if (!$("mt_script").value.trim()) {
+    throw new Error("Проектът няма сценарий. Постави текст в полето за сценарий или отвори епизод от „Сценарий“.");
+  }
+  return $("mt_script").value;
 }
 
 async function splitMontage() {

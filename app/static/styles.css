@@ -463,3 +463,7 @@ kbd { font: 0.75rem ui-sans-serif, system-ui, sans-serif; padding: 0.05rem 0.4re
 }
 
 .mv-bill .danger { margin-top: 0.6rem; color: var(--danger); border-color: rgba(224, 112, 88, 0.45); }
+
+.mt-current { margin: 0.8rem 0; padding: 0.6rem 0.8rem; border-radius: 8px; border: 1px dashed var(--danger);
+  color: var(--paper); font: 0.9rem ui-sans-serif, system-ui, sans-serif; }
+.mt-current.is-open { border: 1px solid rgba(226, 177, 92, 0.45); background: rgba(226, 177, 92, 0.07); }
