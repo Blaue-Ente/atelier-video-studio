@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Клип** (music video mode, `docs/musicvideo.md`): a MeloForge song folder in, a clip out. Atelier listens to the song (beat grid, bars on the kick, energy, sections, lyric times via Whisper on the vocal stem aligned to the known lyrics), cuts on bar lines, lets the writer script every shot from the song as data, and renders with the song as the only sound and no drift. Modes A stills / B mixed (video in the choruses) / C all video; a budget turns the least important clips back into stills; nothing paid before confirmation. API `/api/musicvideo`, CLI `python -m app musicvideo`.
+- The local writer tier defaults to `ollama:qwen2.5:7b` (`gemma4:12b` is no longer installed).
+
 - New **Сценарий** tab (writers room): a whole series from one idea. It writes the bible, then the season outline, then a 60-second pilot for style approval, then the episodes scene by scene, and sends each to Montage as a ready project.
 - Two modes: **serial** (three-act season arc, cliffhangers) and **episodic** (standalone episodes, characters never change).
 - Seven writing formats as editable YAML (`config/writing_formats/`, overrides in `data/writing_formats/`).

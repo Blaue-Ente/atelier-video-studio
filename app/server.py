@@ -908,6 +908,33 @@ def create_app(
     async def packaging_project(request: Request, name: str) -> dict[str, Any]:
         return _rt(request).montage.packaging(name)
 
+    # ---- music video (MeloForge calls these from its backend) ----
+    @app.get("/api/musicvideo")
+    async def musicvideo_list(request: Request) -> dict[str, Any]:
+        return {"clips": _rt(request).musicvideo.list()}
+
+    @app.post("/api/musicvideo")
+    async def musicvideo_create(request: Request) -> dict[str, Any]:
+        return await _rt(request).musicvideo.create(await _json_or_empty(request))
+
+    @app.get("/api/musicvideo/{name}")
+    async def musicvideo_get(request: Request, name: str) -> dict[str, Any]:
+        service = _rt(request).musicvideo
+        return service.public(service.load(name))
+
+    @app.post("/api/musicvideo/{name}/confirm")
+    async def musicvideo_confirm(request: Request, name: str) -> dict[str, Any]:
+        result = await _rt(request).musicvideo.confirm(name)
+        return {**result, "job_id": name}
+
+    @app.get("/api/musicvideo/{name}/video")
+    async def musicvideo_video(request: Request, name: str) -> FileResponse:
+        data = _rt(request).musicvideo.load(name)
+        path = Path(str((data.get("outputs") or {}).get("video") or ""))
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="The clip is not rendered yet.")
+        return FileResponse(path, media_type="video/mp4", filename=path.name)
+
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")

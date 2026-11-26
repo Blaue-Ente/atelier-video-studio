@@ -1,0 +1,360 @@
+"""Music-video projects: song package in, estimate, confirm, then writer -> stills -> clips -> render."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from app.db import utcnow
+from app.errors import AtelierError, ProviderError, ValidationFailed
+from app.llm import is_ollama_model
+from app.musicvideo.analysis import SongAnalysis, analyse, whisper_recogniser
+from app.musicvideo.package import load_package
+from app.musicvideo.render import render_clip, sync_report
+from app.musicvideo.script import full_prompt, motion_prompt, write_script
+from app.musicvideo.shots import MODES, Shot, fit_budget, fit_clip_seconds, plan_shots
+from app.providers.fal import DEFAULT_I2V_MODEL
+from app.storyboard import NEGATIVE_STILL
+
+CLOUD_IMAGE = ("openrouter", "black-forest-labs/flux-3-image-klein")
+CLOUD_VIDEO = ("fal", DEFAULT_I2V_MODEL)
+WRITER_RESERVE_USD = 0.10  # a cloud writer call; the real bill is usually below this
+ASPECTS = {"16x9": "16:9", "9x16": "9:16", "16:9": "16:9", "9:16": "9:16"}
+
+
+def _slug(text: str) -> str:
+    base = re.sub(r"[^\w-]+", "-", (text or "clip").lower(), flags=re.UNICODE).strip("-")[:40] or "clip"
+    return f"{base}-{time.strftime('%Y%m%d-%H%M%S')}"
+
+
+MODE_LABEL = {"stills": "кадри", "mixed": "смесен", "video": "видео"}
+
+
+def clip_file_name(data: dict[str, Any]) -> str:
+    """Title, mode, aspect and the project's own stamp: two clips of one song never overwrite each other."""
+    options = data["options"]
+    mode = MODE_LABEL.get(options.get("mode_used") or options.get("mode"), "клип")
+    stamp = data["name"].rsplit("-", 2)[-2:] if re.search(r"-\d{8}-\d{6}$", data["name"]) else [data["name"][-20:]]
+    name = f"{data['title']} - клип {mode} {options['aspect'].replace(':', 'x')} {'-'.join(stamp)}.mp4"
+    return re.sub(r'[<>:"/\\|?*]+', "", name).strip()
+
+
+class MusicVideoService:
+    def __init__(self, runtime: Any) -> None:
+        self.rt = runtime
+        self.root = runtime.paths.data_dir / "musicvideo"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._tasks: dict[str, asyncio.Task] = {}
+        self.recogniser = None  # set by tests; None = faster-whisper when a vocal stem exists
+
+    # ------------------------------------------------------------ storage
+    def _file(self, name: str) -> Path:
+        if not re.fullmatch(r"[\w-]{1,80}", name or "", flags=re.UNICODE):
+            raise ValidationFailed("Invalid clip project name.")
+        return self.root / name / "project.json"
+
+    def load(self, name: str) -> dict[str, Any]:
+        path = self._file(name)
+        if not path.is_file():
+            raise AtelierError(f"Clip project '{name}' not found.", code="not_found", status_code=404)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("status") == "running" and name not in self._tasks:
+            data["status"], data["stage"] = "interrupted", "спря преди края; потвърди отново, за да продължи"
+        return data
+
+    def save(self, data: dict[str, Any]) -> dict[str, Any]:
+        path = self._file(data["name"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data["updated_at"] = utcnow()
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+        return data
+
+    def list(self) -> list[dict[str, Any]]:
+        out = []
+        for path in sorted(self.root.glob("*/project.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            try:
+                data = self.load(path.parent.name)
+            except Exception:
+                continue
+            out.append(self.public(data, brief=True))
+        return out
+
+    def public(self, data: dict[str, Any], *, brief: bool = False) -> dict[str, Any]:
+        keys = ["name", "title", "status", "stage", "pct", "options", "estimate", "spent_usd", "outputs",
+                "sync_report", "error", "created_at", "updated_at", "warnings"]
+        out = {k: data.get(k) for k in keys}
+        out["project"] = data["name"]
+        if not brief:
+            out["script"] = data.get("script")
+            out["shots"] = data.get("shots")
+            out["sections"] = (data.get("analysis") or {}).get("sections")
+            out["song"] = data.get("song")
+        return out
+
+    # ------------------------------------------------------------ create + estimate
+    def _options(self, raw: dict[str, Any]) -> dict[str, Any]:
+        mode = str(raw.get("mode") or "mixed")
+        if mode not in MODES:
+            raise ValidationFailed(f"mode must be one of {', '.join(MODES)}")
+        aspect = ASPECTS.get(str(raw.get("aspect") or "16x9"))
+        if not aspect:
+            raise ValidationFailed("aspect must be 16x9 or 9x16")
+        local = bool(raw.get("local_only"))
+        settings = self.rt.settings.current
+        if local:
+            image = (raw.get("image_provider") or settings.default_image_provider or "comfyui",
+                     raw.get("image_model") or settings.default_image_model)
+        else:
+            image = (raw.get("image_provider") or CLOUD_IMAGE[0], raw.get("image_model") or CLOUD_IMAGE[1])
+        video = (raw.get("video_provider") or CLOUD_VIDEO[0], raw.get("video_model") or CLOUD_VIDEO[1])
+        writer = str(raw.get("writer_model") or "").strip()
+        if not writer:
+            tiers = settings.writer_tiers or {}
+            writer = tiers.get("local") if local else tiers.get(settings.writer_default_tier or "good")
+        budget = raw.get("budget_usd")
+        budget = float(budget) if budget not in (None, "") else None
+        if budget is not None and budget < 0:
+            raise ValidationFailed("budget_usd cannot be negative")
+        return {"mode": mode, "aspect": aspect, "local_only": local, "lyrics_on_screen": bool(raw.get("lyrics_on_screen")),
+                "budget_usd": budget, "notes": str(raw.get("notes") or "")[:2000], "hd": bool(raw.get("hd")),
+                "image_provider": image[0], "image_model": image[1], "video_provider": video[0],
+                "video_model": video[1], "writer_model": writer or "", "listen_to_mix": bool(raw.get("listen_to_mix"))}
+
+    async def create(self, payload: dict[str, Any]) -> dict[str, Any]:
+        song_dir = payload.get("song_dir")
+        if not song_dir:
+            raise ValidationFailed("song_dir is required (the folder MeloForge exported).")
+        options = self._options(payload)
+        package = load_package(song_dir)
+        recogniser = self.recogniser or (whisper_recogniser() if (package.vocals or options["listen_to_mix"]) else None)
+        analysis = await asyncio.to_thread(analyse, package, ffmpeg_binary=self.rt.ffmpeg.binary,
+                                           recogniser=recogniser, listen_to_mix=options["listen_to_mix"])
+        warnings = list(analysis.warnings)
+        mode = options["mode"]
+        if options["local_only"] and mode != "stills":
+            warnings.append("Безплатният режим няма видео модел: всички кадри са неподвижни.")
+            mode = "stills"
+        shots = plan_shots(analysis, mode)
+        name = str(payload.get("name") or "") or _slug(package.title)
+        data = {
+            "name": name, "title": package.title, "created_at": utcnow(), "status": "needs_confirm",
+            "stage": "чака потвърждение", "pct": 0, "options": {**options, "mode_used": mode},
+            "song": package.to_dict(), "analysis": analysis.to_dict(), "shots": [s.to_dict() for s in shots],
+            "script": None, "spent_usd": 0.0, "outputs": {}, "sync_report": None, "error": None, "warnings": warnings,
+        }
+        data["estimate"] = await self._estimate(data, shots)
+        self.save(data)
+        return self.public(data)
+
+    async def _unit_costs(self, options: dict[str, Any]) -> tuple[float | None, float | None]:
+        image_payload = {"provider": options["image_provider"], "model": options["image_model"], "prompt": "x", "n": 1,
+                         "aspect_ratio": options["aspect"]}
+        _req, _model, still = await self.rt.image_service.prepare(image_payload)
+        still_cost = still.amount_usd if still.known else None
+        per_second = 0.0
+        if options.get("mode_used", options["mode"]) != "stills":
+            video_payload = {"provider": options["video_provider"], "model": options["video_model"], "prompt": "x",
+                             "duration": 5, "aspect_ratio": options["aspect"]}
+            _vreq, _vmodel, video = await self.rt.service.prepare_request(video_payload)
+            per_second = (video.amount_usd / 5.0) if video.known and video.amount_usd is not None else None
+        return still_cost, per_second
+
+    async def _supported_durations(self, options: dict[str, Any]) -> list[int]:
+        try:
+            provider = self.rt.registry.get(options["video_provider"])
+            model = await provider.get_model(options["video_model"])
+        except Exception:
+            return []
+        return list(getattr(model, "supported_durations", None) or [])
+
+    async def _estimate(self, data: dict[str, Any], shots: list[Shot]) -> dict[str, Any]:
+        options = data["options"]
+        if options.get("mode_used", options["mode"]) != "stills":
+            fit_clip_seconds(shots, await self._supported_durations(options))
+        still_cost, per_second = await self._unit_costs(options)
+        writer = 0.0 if (not options["writer_model"] or is_ollama_model(options["writer_model"])) else WRITER_RESERVE_USD
+        if still_cost is None or per_second is None:
+            data["shots"] = [s.to_dict() for s in shots]
+            return {"known": False, "amount_usd": None, "reason": "A model has no known price.", "breakdown": []}
+        total, downgraded = fit_budget(shots, still_cost=still_cost, video_cost_per_second=per_second,
+                                       fixed_cost=writer, budget=options["budget_usd"])
+        data["shots"] = [s.to_dict() for s in shots]
+        moving = [s for s in shots if s.motion == "video"]
+        breakdown = [
+            {"item": "writer", "model": options["writer_model"], "usd": round(writer, 4)},
+            {"item": "stills", "count": len(shots), "unit_usd": round(still_cost, 5), "usd": round(still_cost * len(shots), 4),
+             "model": options["image_model"]},
+            {"item": "video clips", "count": len(moving), "seconds": sum(s.video_seconds for s in moving),
+             "unit_usd_per_second": round(per_second, 4), "usd": round(per_second * sum(s.video_seconds for s in moving), 4),
+             "model": options["video_model"] if moving else None},
+        ]
+        over = options["budget_usd"] is not None and total > options["budget_usd"] + 1e-9
+        estimate = {"known": True, "amount_usd": round(total, 4), "breakdown": breakdown, "downgraded_to_stills": downgraded,
+                    "budget_usd": options["budget_usd"], "fits_budget": not over}
+        if over:
+            estimate["reason"] = "Even with every shot as a still the clip costs more than the budget."
+        return estimate
+
+    # ------------------------------------------------------------ run
+    async def confirm(self, name: str, *, wait: bool = False) -> dict[str, Any]:
+        data = self.load(name)
+        if name in self._tasks and not self._tasks[name].done():
+            return self.public(data)
+        if data.get("status") == "done":
+            return self.public(data)
+        estimate = data.get("estimate") or {}
+        if estimate.get("known") is False:
+            raise ValidationFailed("The estimate is unknown; pick models with known prices first.")
+        if estimate.get("fits_budget") is False:
+            raise ValidationFailed(estimate.get("reason") or "The clip does not fit the budget.")
+        data["status"], data["stage"], data["error"] = "running", "започвам", None
+        self.save(data)
+        task = asyncio.create_task(self._run(name), name=f"musicvideo-{name}")
+        self._tasks[name] = task
+        if wait:
+            await task
+        return self.public(self.load(name))
+
+    def _progress(self, data: dict[str, Any], pct: int, stage: str) -> None:
+        data["pct"], data["stage"] = int(pct), stage
+        self.save(data)
+
+    async def _run(self, name: str) -> None:
+        data = self.load(name)
+        try:
+            await self._run_steps(data)
+            data["status"], data["stage"], data["pct"] = "done", "готово", 100
+        except Exception as exc:
+            data["status"], data["stage"] = "failed", "грешка"
+            data["error"] = getattr(exc, "message", None) or f"{type(exc).__name__}: {exc}"
+        finally:
+            self.save(data)
+            self._tasks.pop(name, None)
+
+    def _budget_left(self, data: dict[str, Any]) -> float | None:
+        budget = data["options"].get("budget_usd")
+        return None if budget is None else budget - float(data.get("spent_usd") or 0)
+
+    async def _run_steps(self, data: dict[str, Any]) -> None:
+        options = data["options"]
+        package = load_package(data["song"]["folder"])
+        analysis = SongAnalysis.from_dict(data["analysis"])
+        shots = [Shot.from_dict(s) for s in data["shots"]]
+        images, jobs, gallery = self.rt.image_service, self.rt.service, self.rt.gallery
+
+        if not data.get("script"):
+            self._progress(data, 3, "сценаристът пише клипа")
+            script = await write_script(self.rt.montage.llm, options["writer_model"], package, analysis, shots, options["notes"])
+            data["script"] = script
+            data["shots"] = [s.to_dict() for s in shots]
+            self.save(data)
+        script = data["script"]
+
+        # Stills first: cheap, and every moving shot starts from its still.
+        for index, shot in enumerate(shots):
+            if shot.asset_id:
+                continue
+            self._progress(data, 8 + int(40 * index / len(shots)), f"кадър {index + 1}/{len(shots)}")
+            payload = {"provider": options["image_provider"], "model": options["image_model"],
+                       "prompt": full_prompt(shot, script), "negative_prompt": f"{NEGATIVE_STILL}, captions, subtitles, signage, writing",
+                       "negative_prompt_optional": True, "n": 1, "aspect_ratio": options["aspect"],
+                       "project": f"clip-{data['name']}"}
+            _req, _model, cost = await images.prepare(payload)
+            left = self._budget_left(data)
+            if left is not None and cost.amount_usd and cost.amount_usd > left + 1e-9:
+                shot.error = "бюджетът свърши; ползва предишната картина"
+                shot.asset_id = shots[index - 1].asset_id if index else None
+                continue
+            result = None
+            for attempt in range(2):
+                try:
+                    result = await images.generate(payload)
+                    break
+                except ProviderError as exc:
+                    shot.error = (getattr(exc, "message", None) or str(exc))[:300]
+                    payload["prompt"] = f"{shot.camera or 'medium'} shot, {script.get('look') or ''}, atmospheric scene, no people"
+            if result and result.get("assets"):
+                shot.asset_id = result["assets"][0]["id"]
+                shot.error = None
+                data["spent_usd"] = round(float(data.get("spent_usd") or 0) + float(result.get("actual_cost") or cost.amount_usd or 0), 5)
+            elif index:
+                shot.asset_id = shots[index - 1].asset_id  # a refused picture reuses its neighbour
+            data["shots"] = [s.to_dict() for s in shots]
+            self.save(data)
+        if not any(s.asset_id for s in shots):
+            raise ValidationFailed("No still could be generated.")
+        for index, shot in enumerate(shots):  # the first shot may still lack a picture
+            if not shot.asset_id:
+                shot.asset_id = next(s.asset_id for s in shots if s.asset_id)
+
+        # Moving shots: submit all, then wait.
+        moving = [s for s in shots if s.motion == "video" and not s.video_path]
+        for index, shot in enumerate(moving):
+            if shot.video_job_id:
+                continue
+            payload = {"provider": options["video_provider"], "model": options["video_model"],
+                       "prompt": motion_prompt(shot, script), "duration": shot.video_seconds,
+                       "aspect_ratio": options["aspect"], "first_frame_asset_id": shot.asset_id,
+                       "project": f"clip-{data['name']}"}
+            _req, _model, cost = await jobs.prepare_request(payload)
+            left = self._budget_left(data)
+            if left is not None and (cost.amount_usd or 0) > left + 1e-9:
+                shot.motion, shot.error = "still", "бюджетът свърши; остава неподвижен кадър"
+                continue
+            self._progress(data, 50 + int(10 * index / max(1, len(moving))), f"изпращам видео {index + 1}/{len(moving)}")
+            try:
+                job = await jobs.submit(payload)
+            except ProviderError as exc:
+                shot.motion, shot.error = "still", (getattr(exc, "message", None) or str(exc))[:300]
+                continue
+            shot.video_job_id = job.id
+            data["spent_usd"] = round(float(data.get("spent_usd") or 0) + float(cost.amount_usd or 0), 5)
+            data["shots"] = [s.to_dict() for s in shots]
+            self.save(data)
+        waiting = [s for s in shots if s.video_job_id and not s.video_path]
+        for index, shot in enumerate(waiting):
+            self._progress(data, 60 + int(20 * index / max(1, len(waiting))), f"чакам видео {index + 1}/{len(waiting)}")
+            job = await self.rt.worker.wait_for(shot.video_job_id)
+            if job and job.status == "completed" and job.output_path and Path(job.output_path).is_file():
+                shot.video_path = job.output_path
+                if job.actual_cost is not None and job.estimated_cost is not None:
+                    data["spent_usd"] = round(float(data["spent_usd"]) - float(job.estimated_cost) + float(job.actual_cost), 5)
+            else:
+                shot.motion, shot.error = "still", f"clip {getattr(job, 'status', 'missing')}: {getattr(job, 'error_message', '')}"[:300]
+            data["shots"] = [s.to_dict() for s in shots]
+            self.save(data)
+
+        # Render.
+        sources: dict[str, tuple[Path, bool]] = {}
+        for shot in shots:
+            if shot.motion == "video" and shot.video_path:
+                sources[shot.id] = (Path(shot.video_path), True)
+            else:
+                sources[shot.id] = (Path(gallery.get(shot.asset_id).path), False)
+        folder = self.root / data["name"]
+        out_dir = Path(self.rt.settings.current.output_dir or (self.rt.paths.output_dir)) / "musicvideo"
+        dest = out_dir / clip_file_name(data)
+        self._progress(data, 82, "монтаж")
+        result = await asyncio.to_thread(
+            render_clip, self.rt.ffmpeg, shots=shots, sources=sources, audio=package.audio, analysis=analysis,
+            work_dir=folder / "work", dest=dest, aspect=options["aspect"], hd=options["hd"],
+            lyrics_on_screen=options["lyrics_on_screen"],
+            progress=lambda pct, stage: self._progress(data, 82 + int(pct * 0.17), stage),
+        )
+        data["outputs"] = {"video": result["path"], "render": result}
+        data["sync_report"] = sync_report(shots, analysis)
+        data["shots"] = [s.to_dict() for s in shots]
+        try:
+            self.rt.gallery.ingest_path(Path(result["path"]), kind="video", mime="video/mp4",
+                                        title=f"Клип: {data['title']}", prompt=script.get("concept") or "",
+                                        model="musicvideo", provider="local", tags=["musicvideo"], source="musicvideo")
+        except Exception:
+            pass
+        for leftover in (folder / "work").glob("seg_*.mp4"):
+            leftover.unlink(missing_ok=True)

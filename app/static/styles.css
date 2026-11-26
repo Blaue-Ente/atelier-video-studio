@@ -306,3 +306,5 @@ select:disabled { opacity: 0.55; }
 .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.82rem; }
 button[disabled] { opacity: 0.45; cursor: not-allowed; }
 @media (max-width: 720px) { .sr-review { grid-template-columns: 1fr; } }
+.mv-table { width: 100%; border-collapse: collapse; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.82rem; }
+.mv-table td, .mv-table th { border-top: 1px solid var(--line, #333); padding: 0.3rem 0.4rem; vertical-align: top; text-align: left; }
