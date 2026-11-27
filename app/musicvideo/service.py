@@ -27,6 +27,18 @@ WRITER_RESERVE_USD = 0.10  # a cloud writer call; the real bill is usually below
 ASPECTS = {"16x9": "16:9", "9x16": "9:16", "16:9": "16:9", "9:16": "9:16"}
 
 
+def eta_seconds(data: dict[str, Any], now: float | None = None) -> int | None:
+    """Time left, from this run's own pace (percent per second since it started). None until it can tell."""
+    if data.get("status") != "running" or not data.get("run_started_at"):
+        return None
+    pct = float(data.get("pct") or 0)
+    done = pct - float(data.get("run_started_pct") or 0)
+    elapsed = (now or time.time()) - float(data["run_started_at"])
+    if done < 3 or elapsed < 10:
+        return None
+    return int(max(0.0, (100.0 - pct) * elapsed / done))
+
+
 def _slug(text: str) -> str:
     base = re.sub(r"[^\w-]+", "-", (text or "clip").lower(), flags=re.UNICODE).strip("-")[:40] or "clip"
     return f"{base}-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -143,6 +155,7 @@ class MusicVideoService:
                 "sync_report", "error", "created_at", "updated_at", "warnings", "needs_render"]
         out = {k: data.get(k) for k in keys}
         out["project"] = data["name"]
+        out["eta_seconds"] = eta_seconds(data)
         if not brief:
             out["script"] = data.get("script")
             out["shots"] = data.get("shots")
@@ -319,6 +332,8 @@ class MusicVideoService:
         if estimate.get("fits_budget") is False:
             raise ValidationFailed(estimate.get("reason") or "The clip does not fit the budget.")
         data["status"], data["stage"], data["error"] = "running", "започвам", None
+        data["run_started_at"] = time.time()
+        data["run_started_pct"] = int(data.get("pct") or 0)
         self.save(data)
         task = asyncio.create_task(self._run(name), name=f"musicvideo-{name}")
         self._tasks[name] = task
@@ -452,7 +467,7 @@ class MusicVideoService:
                 "note": "Само този кадър се прави наново; после монтажът се обновява сам, безплатно."}
 
     async def redo_shot(self, name: str, shot_id: str, *, note: str = "", confirm: bool = False,
-                        wait: bool = False) -> dict[str, Any]:
+                        wait: bool = False, prompt: str | None = None) -> dict[str, Any]:
         estimate = await self.redo_estimate(name, shot_id)
         if not confirm:
             return {**estimate, "confirm_required": True}
@@ -463,6 +478,8 @@ class MusicVideoService:
             if item["id"] == shot_id:
                 item.update({"asset_id": None, "alternatives": [], "video_path": None, "video_job_id": None,
                              "lipsync_path": None, "error": None, "note": str(note or "")[:300]})
+                if prompt is not None and prompt.strip():
+                    item["prompt"] = prompt.strip()[:1200]  # the user's own description replaces the writer's
         budget = data["options"].get("budget_usd")
         if budget is not None:  # this one shot is paid on top of the clip's own budget
             data["options"]["budget_usd"] = round(float(data.get("spent_usd") or 0) + estimate["amount_usd"] + 1e-6, 5)

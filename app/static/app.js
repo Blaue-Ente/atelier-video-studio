@@ -617,7 +617,8 @@ function renderJobs() {
         <div class="status ${job.status}">${job.kind || "video"} · ${job.status}</div>
         <h3>${escapeHtml(job.prompt || "(no prompt)")}</h3>
         <div class="meta">${escapeHtml(job.provider)} / ${escapeHtml(job.model)} · ${formatCost(job)} · ${escapeHtml(job.created_at)}</div>
-        ${job.extra && job.extra.stage ? `<p class="progress-line">${escapeHtml(String(job.extra.progress || 0))}% · ${escapeHtml(job.extra.stage)}</p>` : ""}
+        ${job.extra && job.extra.stage ? `<p class="progress-line">${escapeHtml(String(job.extra.progress || 0))}% · ${escapeHtml(job.extra.stage)}${["queued", "in_progress", "pending", "running"].includes(job.status) ? escapeHtml(etaText(job.id, job.extra.progress)) : ""}</p>
+          ${["queued", "in_progress", "pending", "running"].includes(job.status) ? `<div class="mv-progress"><span style="width:${Number(job.extra.progress || 0)}%"></span></div>` : ""}` : ""}
         ${job.error_message ? `<p class="error">${escapeHtml(job.error_message)}</p>` : ""}
         ${job.filename ? `<p class="meta">${escapeHtml(job.filename)}</p>` : ""}
       </div>
@@ -639,6 +640,26 @@ function renderJobs() {
     }
     list.appendChild(card);
   }
+}
+
+const etaSeen = {};
+
+function etaText(key, pct) {
+  // Time left from this job's own pace since we first saw it; nothing until the pace is clear.
+  const now = Date.now();
+  const p = Number(pct || 0);
+  if (!etaSeen[key] || p < etaSeen[key].pct) etaSeen[key] = { t: now, pct: p };
+  const done = p - etaSeen[key].pct;
+  const secs = (now - etaSeen[key].t) / 1000;
+  if (done < 3 || secs < 10 || p >= 100) return "";
+  return `, остават ~${formatLeft(((100 - p) * secs) / done)}`;
+}
+
+function formatLeft(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.round(s / 60)} мин`;
+  return `${Math.floor(s / 3600)} ч ${Math.round((s % 3600) / 60)} мин`;
 }
 
 function actionButton(label, onClick) {

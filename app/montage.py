@@ -556,6 +556,25 @@ class MontageService:
         self.store.save(project)
         return {"path": str(dest), "plan": plan.to_dict(), "project": project.to_dict()}
 
+    def busy(self, name: str) -> bool:
+        """True while a render or narration job of this project is queued or running."""
+        for job in self.db.active_jobs():
+            if (job.kind or "") in {"render", "narrate"}:
+                try:
+                    if json.loads(job.params_json or "{}").get("project") == name:
+                        return True
+                except json.JSONDecodeError:
+                    continue
+        return False
+
+    def delete_project(self, name: str) -> None:
+        from app.errors import AtelierError
+
+        if self.busy(name):
+            raise AtelierError("Проектът се монтира или озвучава в момента. Изчакай да свърши, преди да го изтриеш.",
+                               code="busy", status_code=409)
+        self.store.delete(name)
+
     def enqueue(self, name: str, *, kind: str, extra: dict[str, Any] | None = None) -> JobRecord:
         project = self.store.load(name)
         job_id = uuid.uuid4().hex[:12]

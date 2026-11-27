@@ -239,7 +239,9 @@ function srProgressHtml(p, { finishedWhileEditing = false } = {}) {
     return `<p class="warn">${srEsc(p.message || "Готово")}. Новите части се показват след <button type="button" class="ghost" data-act="refresh">Опресни</button> (незапазеният текст ще се изгуби).</p>`;
   }
   if (p.state === "running") {
-    return `<div class="sr-progress"><div class="sr-bar"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 8}%"></i></div><span>${srEsc(p.message || "Пиша…")}</span></div>`;
+    const pct = p.total ? Math.round((100 * p.done) / p.total) : 0;
+    const left = p.total && p.done ? etaText(`series-${sr.current}-${p.stage || ""}`, pct) : "";
+    return `<div class="sr-progress"><div class="sr-bar"><i style="width:${p.total ? pct : 8}%"></i></div><span>${srEsc(p.message || "Пиша…")}${p.total ? ` (${p.done} от ${p.total}${srEsc(left)})` : ""}</span></div>`;
   }
   if (p.state === "error") {
     return `<p class="error">Спря с грешка: ${srEsc(p.message)} Готовите части са запазени. Ако моделът е слаб, смени го от „Настройки“. <button type="button" class="ghost" data-act="resume">Продължи</button></p>`;
