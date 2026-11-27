@@ -788,7 +788,7 @@ def create_app(
 
     @app.delete("/api/projects/{name}")
     async def delete_project(request: Request, name: str) -> dict[str, Any]:
-        _rt(request).montage.store.delete(name)
+        _rt(request).montage.delete_project(name)
         return {"ok": True}
 
     @app.post("/api/projects/{name}/split")
@@ -995,8 +995,10 @@ def create_app(
     @app.post("/api/musicvideo/{name}/shots/{shot_id}/redo")
     async def musicvideo_redo(request: Request, name: str, shot_id: str) -> dict[str, Any]:
         payload = await _json_or_empty(request)
+        prompt = payload.get("prompt")
         return await _rt(request).musicvideo.redo_shot(name, shot_id, note=str(payload.get("note") or ""),
-                                                       confirm=bool(payload.get("confirm")))
+                                                       confirm=bool(payload.get("confirm")),
+                                                       prompt=str(prompt) if prompt is not None else None)
 
     @app.post("/api/musicvideo/{name}/shots/{shot_id}/pick")
     async def musicvideo_pick(request: Request, name: str, shot_id: str) -> dict[str, Any]:

@@ -26,6 +26,9 @@ OLLAMA_PREFIX = "ollama:"
 DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
 
 
+OLLAMA_KEEP_ALIVE = "20s"
+
+
 def ollama_base_url() -> str:
     return (os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_HOST).strip().rstrip("/")
 
@@ -253,6 +256,8 @@ class JsonLLM:
             "stream": False,
             "format": "json",
             "options": options,
+            # Back-to-back calls reuse the loaded model; 20 s after the last one the graphics card is free again.
+            "keep_alive": OLLAMA_KEEP_ALIVE,
         }
         response = await self._ollama_post(payload)
         detail = _ollama_error(response)

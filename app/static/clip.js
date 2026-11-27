@@ -103,7 +103,7 @@ function renderClip() {
     <div class="mv-heading">
       <h3 class="mv-title">${mvEsc(d.title)}</h3>
       <p class="mv-facts">${facts.map(mvEsc).join(", ")}</p>
-      <p class="mv-state mv-state-${mvEsc(d.status)}">${mvEsc(MV_STATUS[d.status] || d.status)}${d.status === "running" ? `: ${mvEsc(d.stage || "")}, ${d.pct || 0}%` : ""}</p>
+      <p class="mv-state mv-state-${mvEsc(d.status)}">${mvEsc(MV_STATUS[d.status] || d.status)}${d.status === "running" ? `: ${mvEsc(d.stage || "")}, ${d.pct || 0}%${d.eta_seconds != null ? `, остават ~${mvEsc(formatLeft(d.eta_seconds))}` : ""}` : ""}</p>
       ${d.status === "running" ? `<div class="mv-progress" role="progressbar" aria-valuenow="${d.pct || 0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${d.pct || 0}%"></span></div>` : ""}
     </div>
     <aside class="mv-bill" aria-label="Цена">
@@ -194,7 +194,10 @@ function inspectShot(d, index) {
       <h4>Кадър ${index + 1} от ${shots.length}</h4>
       <p class="mv-facts">${mvTime(s.start)}–${mvTime(s.end)} (${(s.end - s.start).toFixed(1)} s), ${mvEsc(MV_KIND[part ? part.kind : s.kind] || s.kind)}, ${mvEsc(MV_MOTION[kind])}</p>
       ${(s.lyrics || []).length ? `<blockquote>${s.lyrics.map(mvEsc).join("<br>")}</blockquote>` : ""}
-      <p>${mvEsc(s.prompt || "Сценаристът ще напише картината след потвърждение.")}</p>
+      ${s.prompt && ["done", "failed", "interrupted"].includes(d.status)
+        ? `<label class="inspect-edit"><span>Описание на картината (можеш да го промениш)</span>
+             <textarea id="shot_prompt" rows="4">${mvEsc(s.prompt)}</textarea></label>`
+        : `<p>${mvEsc(s.prompt || "Сценаристът ще напише картината след потвърждение.")}</p>`}
       ${s.error ? `<p class="error">${mvEsc(s.error)}</p>` : ""}
       ${(s.alternatives || []).length > 1 ? `
         <p class="hint">Избери едната от двете картини (клавиши 1 и 2). Монтажът се обновява безплатно.</p>
@@ -212,6 +215,11 @@ function inspectShot(d, index) {
   bindInspector(d, index);
 }
 
+function promptValue() {
+  const box = $("shot_prompt");
+  return box ? box.value : null;
+}
+
 function bindInspector(d, index) {
   const s = (d.shots || [])[index];
   document.querySelectorAll("[data-alt]").forEach((btn) => btn.addEventListener("click", () => pickAlt(d, s, btn.dataset.alt)));
@@ -224,13 +232,13 @@ function bindInspector(d, index) {
     try {
       if (!estimate) {
         estimate = await api(`/api/musicvideo/${encodeURIComponent(d.project)}/shots/${encodeURIComponent(s.id)}/redo`,
-          { method: "POST", body: JSON.stringify({ note }) });
+          { method: "POST", body: JSON.stringify({ note, prompt: promptValue() }) });
         redo.textContent = `Направи за $${Number(estimate.amount_usd).toFixed(2)}`;
         redo.className = "primary";
         $("redo_hint").textContent = estimate.note;
       } else {
         await api(`/api/musicvideo/${encodeURIComponent(d.project)}/shots/${encodeURIComponent(s.id)}/redo`,
-          { method: "POST", body: JSON.stringify({ note, confirm: true }) });
+          { method: "POST", body: JSON.stringify({ note, confirm: true, prompt: promptValue() }) });
         $("redo_hint").textContent = "Новата картина се прави. Масата ще се обнови, когато е готово.";
         mv.deskKey = null;
         await openClip(d.project);

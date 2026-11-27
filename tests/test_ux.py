@@ -99,3 +99,35 @@ async def test_deleting_a_clip_keeps_the_publish_folder_and_shared_videos(runtim
     assert not folder.exists() and video in body["removed"]
     assert publish.is_dir() and body["kept_publish_folder"] == str(publish)
     assert client.get(f"/api/musicvideo/{name}").status_code == 404
+
+
+def test_eta_comes_from_the_runs_own_pace():
+    from app.musicvideo.service import eta_seconds
+
+    data = {"status": "running", "run_started_at": 1000.0, "run_started_pct": 0, "pct": 25}
+    assert eta_seconds(data, now=1100.0) == 300  # 25 % in 100 s -> 75 % in 300 s
+    assert eta_seconds({**data, "pct": 2}, now=1100.0) is None  # too early to tell
+    assert eta_seconds({**data, "status": "done"}, now=1100.0) is None
+
+
+async def test_redo_can_replace_the_description_by_hand(runtime, monkeypatch, song_dir, fake_image_provider):  # noqa: F811
+    service, done, _ = await _done_clip(runtime, monkeypatch, song_dir)
+    target = next(s for s in done["shots"] if not s["pick"])
+    mine = "a lone accordion on an empty wooden chair, morning light"
+    await service.redo_shot(done["project"], target["id"], prompt=mine, confirm=True, wait=True)
+    after = next(s for s in service.load(done["project"])["shots"] if s["id"] == target["id"])
+    assert after["prompt"] == mine
+    assert fake_image_provider.submitted[-1].prompt.startswith(mine)
+
+
+def test_project_cannot_be_deleted_while_it_renders(runtime, client):
+    runtime.montage.save_project({"name": "busy-one", "script": "# T\n\n## A\n\nHi."})
+    runtime.montage.enqueue("busy-one", kind="render")
+    assert client.delete("/api/projects/busy-one").status_code == 409
+    assert runtime.montage.store.path_for("busy-one").is_file()
+
+
+def test_local_models_are_let_go_soon_after_use():
+    from app.llm import OLLAMA_KEEP_ALIVE
+
+    assert OLLAMA_KEEP_ALIVE == "20s"
