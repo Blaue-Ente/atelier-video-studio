@@ -285,6 +285,30 @@ python -m app join --file intro.mp4 --file photo.jpg --asset <gallery-id> --aspe
 
 Each piece is re-encoded to the same size (clips keep their whole frame on a black background), 30 fps and stereo 48 kHz; photos stay `--image-seconds` (default 4) with a slow zoom; `--no-audio` drops the clips' own sound. The result lands in the gallery.
 
+## Animated cards and overlays (HyperFrames)
+
+[HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0) renders an HTML/GSAP composition to video, frame by frame in headless Chrome, so the result is identical on every render. Atelier uses it for short animated titles, log cards and transparent overlays. It needs **Node.js 22+**. Atelier finds the HyperFrames skill launcher in `.agents/skills/hyperframes/` in any folder above it (or `$ATELIER_HYPERFRAMES_CLI`), and otherwise falls back to `npx hyperframes@0.10.2`.
+
+Rendering is slow: about 25–30 s of wall time per second of 1080p video. Use it for cards and overlays, not whole episodes.
+
+| Template | What it makes |
+|---|---|
+| `log-card` | A terminal log types line by line over a still with a slow push-in, scanlines and grain. |
+| `title-card` | Kicker, big title, accent rule and subtitle, over a still or a dark ground. |
+| `lower-third` | Name and role bar, rendered as a **transparent WebM** to lay over a clip. |
+
+```bash
+python -m app hf-templates
+python -m app hf-card --template log-card --image axiom.png --focus 51,16 \
+  --set "header=AXIOM v1.0 // HOUSEHOLD UNIT" --set "tag=LOG 0113" --lines-file log.txt
+python -m app hf-card --template title-card --image ASSET_ID --set "title=Proposal 113" --duration 5
+python -m app hf-card --template lower-third --set name=WREN --set "role=domestic model v7" --out wren.webm
+python -m app hf-overlay --video clip.mp4 --overlay wren.webm --at 1.5 --out clip_named.mp4
+python -m app hf-render path/to/any-hyperframes-project --variables '{"title":"Hi"}'
+```
+
+Each card is written as an editable HyperFrames project under `data/hyperframes/<time>-<template>/`. Use `--no-render` to only write it, edit `index.html` (or open it in HyperFrames Studio with `npx hyperframes preview`), then `hf-render` it. Finished MP4 cards go into the gallery tagged `hyperframes`, so they can be used as Montage shots. `--aspect 9:16` makes vertical cards for Shorts and Reels.
+
 ## CLI (assistant bot)
 
 ```bash
