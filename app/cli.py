@@ -196,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     from app.musicvideo.cli import add_musicvideo_parser
 
     add_musicvideo_parser(sub)
+    _add_hyperframes_parsers(sub)
 
     args = parser.parse_args(argv)
     if not args.command:
@@ -203,7 +204,135 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "serve":
         return _serve(args)
+    if args.command.startswith("hf-"):
+        return _hyperframes_cmd(args)
     return asyncio.run(_async_cmd(args))
+
+
+def _add_hyperframes_parsers(sub: Any) -> None:
+    sub.add_parser("hf-templates", help="List the HyperFrames card/overlay templates")
+
+    card = sub.add_parser("hf-card", help="Render an animated card or overlay from a HyperFrames template")
+    card.add_argument("--template", required=True, help="log-card, title-card or lower-third (see hf-templates)")
+    card.add_argument("--set", action="append", default=[], metavar="FIELD=VALUE",
+                      help="Template field (repeatable). In 'lines' use \\n between lines")
+    card.add_argument("--lines-file", default=None, help="log-card: read the lines from a text file")
+    card.add_argument("--image", default=None, help="Background still: local file or gallery asset id")
+    card.add_argument("--duration", type=float, default=None)
+    card.add_argument("--aspect", default="16:9", choices=["16:9", "9:16", "1:1"])
+    card.add_argument("--accent", default="#ffb347", help="Accent colour (hex)")
+    card.add_argument("--focus", default="50,30", help="Push-in centre on the still, in percent: x,y")
+    card.add_argument("--quality", default="looks", choices=["draft", "looks", "delivery"])
+    card.add_argument("--out", default=None, help="Output file (default: the project's renders folder)")
+    card.add_argument("--no-render", action="store_true", help="Only write the project (edit it, then hf-render)")
+    card.add_argument("--no-gallery", action="store_true", help="Do not import the result into the gallery")
+    card.add_argument("--json", action="store_true", dest="as_json")
+
+    hfr = sub.add_parser("hf-render", help="Render any HyperFrames project folder to MP4")
+    hfr.add_argument("project")
+    hfr.add_argument("--out", default=None)
+    hfr.add_argument("--variables", default=None, help="JSON object of composition variables")
+    hfr.add_argument("--transparent", action="store_true", help="WebM with alpha (for overlays)")
+    hfr.add_argument("--quality", default="looks", choices=["draft", "looks", "delivery"])
+    hfr.add_argument("--json", action="store_true", dest="as_json")
+
+    hfo = sub.add_parser("hf-overlay", help="Lay a transparent HyperFrames WebM over a clip")
+    hfo.add_argument("--video", required=True, help="Base clip: local file or gallery asset id")
+    hfo.add_argument("--overlay", required=True, help="Transparent .webm (hf-card --template lower-third)")
+    hfo.add_argument("--at", type=float, default=0.0, help="Second at which the overlay starts")
+    hfo.add_argument("--out", required=True)
+    hfo.add_argument("--no-gallery", action="store_true")
+    hfo.add_argument("--json", action="store_true", dest="as_json")
+
+
+def _hyperframes_cmd(args: argparse.Namespace) -> int:
+    from app.errors import AtelierError, ValidationFailed
+    from app.hyperframes import TEMPLATES, HyperFrames
+    from app.paths import Paths
+
+    if args.command == "hf-templates":
+        for t in TEMPLATES.values():
+            alpha = " (transparent)" if t.transparent else ""
+            print(f"{t.name}{alpha}: {t.description}")
+            for key, label in t.fields.items():
+                print(f"    {key:9} {label}")
+        return 0
+
+    paths = Paths.from_env()
+    hf = HyperFrames(paths)
+    rt = None
+
+    def runtime():
+        nonlocal rt
+        if rt is None:
+            rt = build_runtime()
+        return rt
+
+    def resolve_media(value: str) -> Path:
+        p = Path(value).expanduser()
+        if p.is_file():
+            return p
+        return Path(runtime().gallery.get(value).path)
+
+    def to_gallery(path: Path, kind_title: str, tags: list[str]) -> str | None:
+        asset = runtime().gallery.ingest_path(path, kind="video", title=kind_title, tags=tags, source="generated",
+                                              provider="hyperframes", model="hyperframes")
+        return asset.id
+
+    try:
+        ok, how = hf.available()
+        if not ok:
+            raise AtelierError(how)
+        result: dict[str, Any] = {}
+        if args.command == "hf-card":
+            values: dict[str, Any] = {}
+            for item in args.set:
+                if "=" not in item:
+                    raise ValidationFailed(f"--set expects FIELD=VALUE, got '{item}'")
+                key, value = item.split("=", 1)
+                values[key.strip()] = value.replace("\\n", "\n")
+            if args.lines_file:
+                values["lines"] = Path(args.lines_file).expanduser().read_text(encoding="utf-8")
+            try:
+                fx, fy = (float(v) for v in args.focus.split(","))
+            except ValueError as exc:
+                raise ValidationFailed("--focus expects two numbers: x,y") from exc
+            image = resolve_media(args.image) if args.image else None
+            project = hf.build_project(args.template, values, image=image, duration=args.duration,
+                                       aspect=args.aspect, accent=args.accent, focus=(fx, fy))
+            result["project"] = str(project)
+            if not args.no_render:
+                transparent = TEMPLATES[args.template].transparent
+                out = Path(args.out).expanduser() if args.out else project / "renders" / (
+                    f"{args.template}.webm" if transparent else f"{args.template}.mp4")
+                if not args.as_json:
+                    print(f"project   {project}\nrendering … (≈25–30 s per second of video)", flush=True)
+                hf.render(project, out, transparent=transparent, quality=args.quality)
+                result["file"] = str(out)
+                if not args.no_gallery and not transparent:
+                    result["asset"] = to_gallery(out, f"{args.template}", ["hyperframes", args.template])
+        elif args.command == "hf-render":
+            out = Path(args.out).expanduser() if args.out else Path(args.project) / "renders" / (
+                "render.webm" if args.transparent else "render.mp4")
+            variables = json.loads(args.variables) if args.variables else None
+            hf.render(Path(args.project), out, transparent=args.transparent, quality=args.quality,
+                      variables=variables)
+            result["file"] = str(out)
+        elif args.command == "hf-overlay":
+            out = hf.overlay(resolve_media(args.video), Path(args.overlay).expanduser(),
+                             Path(args.out).expanduser(), at=args.at)
+            result["file"] = str(out)
+            if not args.no_gallery:
+                result["asset"] = to_gallery(out, out.stem, ["hyperframes", "overlay"])
+        if args.as_json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            for k, v in result.items():
+                print(f"{k:9} {v}")
+        return 0
+    except (AtelierError, json.JSONDecodeError, OSError) as exc:
+        print(f"error: {getattr(exc, 'message', exc)}", file=sys.stderr)
+        return 1
 
 
 def _publish_cmd(rt: Any, args: argparse.Namespace) -> int:

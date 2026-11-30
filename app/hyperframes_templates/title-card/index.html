@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={{WIDTH}}, height={{HEIGHT}}" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root { --ground: #0b0f10; --accent: {{ACCENT}}; --ink: #f4efe6; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: {{WIDTH}}px; height: {{HEIGHT}}px; overflow: hidden; background: var(--ground); }
+      #root { position: relative; width: 100%; height: 100%; overflow: hidden; }
+      #plate-move { position: absolute; inset: 0; transform-origin: {{FOCUS_X}}% {{FOCUS_Y}}%; }
+      #plate-img { position: absolute; left: 0; top: 0; width: {{WIDTH}}px; height: {{HEIGHT}}px; object-fit: cover; }
+      #plate-shade { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 60%, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.72) 100%); }
+      #words {
+        position: absolute; left: 10%; right: 10%; top: 50%; transform: translateY(-50%);
+        text-align: center; color: var(--ink); font-family: "Oswald";
+      }
+      #kicker { font-family: "IBM Plex Mono"; font-size: 32px; letter-spacing: 0.3em; color: var(--accent); opacity: 0; }
+      #title { font-size: 132px; line-height: 1.02; letter-spacing: 0.02em; text-transform: uppercase; margin: 22px 0; opacity: 0; }
+      #rule { width: 0; height: 4px; margin: 0 auto; background: var(--accent); }
+      #subtitle { font-family: "IBM Plex Mono"; font-size: 34px; margin-top: 26px; opacity: 0; color: #d9d2c4; }
+      #fx { position: absolute; inset: 0; pointer-events: none;
+        background: repeating-linear-gradient(0deg, rgba(0,0,0,0.12) 0 1px, transparent 1px 3px); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="{{DURATION}}" data-width="{{WIDTH}}" data-height="{{HEIGHT}}">
+      <div id="plate" style="z-index:1" class="clip" data-start="0" data-duration="{{DURATION}}" data-track-index="0" data-track-kind="graphics">
+        <div id="plate-move">{{PLATE_IMG}}</div>
+        <div id="plate-shade"></div>
+      </div>
+      <div id="card" style="z-index:2" class="clip" data-start="0" data-duration="{{DURATION}}" data-track-index="1" data-track-kind="graphics">
+        <div id="words">
+          <div id="kicker">{{KICKER}}</div>
+          <div id="title">{{TITLE}}</div>
+          <div id="rule"></div>
+          <div id="subtitle">{{SUBTITLE}}</div>
+        </div>
+      </div>
+      <div id="overlay" style="z-index:3" data-layout-allow-occlusion class="clip" data-start="0" data-duration="{{DURATION}}" data-track-index="2" data-track-kind="graphics">
+        <div id="fx" data-layout-allow-occlusion></div>
+      </div>
+    </div>
+    <script>
+      const DUR = {{DURATION}};
+      const tl = gsap.timeline({ paused: true });
+      if (document.querySelector("#plate-img")) {
+        tl.fromTo("#plate-move", { scale: 1.08 }, { scale: 1.2, duration: DUR, ease: "none" }, 0);
+      }
+      tl.fromTo("#kicker", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 0.3);
+      tl.fromTo("#title", { opacity: 0, filter: "blur(10px)", scale: 1.04 }, { opacity: 1, filter: "blur(0px)", scale: 1, duration: 0.7, ease: "power4.out" }, 0.6);
+      tl.fromTo("#rule", { width: 0 }, { width: "18%", duration: 0.6, ease: "power2.inOut" }, 1.1);
+      tl.fromTo("#subtitle", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 1.5);
+      tl.to("#words", { opacity: 0, duration: 0.4, ease: "power2.in" }, Math.max(2.5, DUR - 0.45));
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>
