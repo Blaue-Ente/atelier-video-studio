@@ -67,7 +67,7 @@ async def test_modal_ltx_submit_poll_download_with_key(tmp_path, monkeypatch):
     assert dest.read_bytes() == b"mp4-bytes"
     model = (await provider.list_models())[0]
     estimate = provider.estimate_cost(model, GenerateRequest(provider="modal-ltx", model=model.id, prompt="x", duration=5))
-    assert estimate.known and round(estimate.amount_usd, 4) == 0.1
+    assert estimate.known and round(estimate.amount_usd, 4) == 0.225  # GPU time incl. load and idle
 
 
 @pytest.mark.asyncio
@@ -101,3 +101,41 @@ async def test_worker_retries_a_download_that_lags_behind_completed(tmp_path, mo
         await rt.worker._poll_one("job-lag")
         states.append(rt.db.get_job("job-lag").status)
     assert states == ["in_progress", "in_progress", "completed"]
+
+
+@pytest.mark.asyncio
+async def test_modal_ltx_submit_stops_at_the_monthly_modal_limit(tmp_path, monkeypatch):
+    from app import modal_budget
+    from app.errors import SpendCapExceeded
+
+    monkeypatch.setenv("MODAL_VIDEO_BASE_URL", BASE)
+    monkeypatch.setenv("MODAL_VIDEO_API_KEY", "v-123")
+    rt = _rt(tmp_path, monkeypatch)
+    calls = []
+    provider = GenericHttpProvider(_spec(), rt.secrets, rt.paths.cache_dir,
+                                   transport=httpx.MockTransport(lambda r: calls.append(r) or httpx.Response(500)))
+    rt.registry.register(provider)
+    modal_budget.set_outside_spend(29.95)
+    with pytest.raises(SpendCapExceeded):
+        await rt.service.submit({"provider": "modal-ltx", "model": "ltx-2.5-distilled-fp8", "prompt": "sea", "duration": 5,
+                                 "aspect_ratio": "16:9"})
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_own_endpoint_call_stops_at_the_monthly_modal_limit(monkeypatch):
+    from app import modal_budget
+    from app.errors import ProviderError
+    from app.llm import JsonLLM, StoryboardLLM
+
+    class _Key:
+        def get(self, _provider):
+            return "k-1234567"
+
+    monkeypatch.setenv("CUSTOM_LLM_BASE_URL", "https://ws--bggpt27b-server.us-east.modal.direct/v1")
+    modal_budget.set_outside_spend(30)
+    calls = []
+    llm = JsonLLM(_Key(), transport=httpx.MockTransport(lambda r: calls.append(r) or httpx.Response(500)))
+    with pytest.raises(ProviderError) as error:
+        await llm.complete(model="custom:llm", system="s", user="u", schema=StoryboardLLM, retries=0)
+    assert error.value.status_code == 402 and calls == []

@@ -270,6 +270,13 @@ class JsonLLM:
             "response_format": {"type": "json_object"},
         }
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        from app import modal_budget
+
+        server = modal_budget.server_for(base)
+        try:
+            entry = modal_budget.start(server, 60, app="atelier", ref="llm") if server else None
+        except modal_budget.BudgetExceeded as exc:
+            raise ProviderError(str(exc), status_code=402, kind="budget") from exc
         try:
             async with httpx.AsyncClient(transport=self._transport, timeout=httpx.Timeout(CUSTOM_TIMEOUT, connect=30.0)) as client:
                 response = await client.post(f"{base}/chat/completions", headers=headers, json=payload)
@@ -279,6 +286,8 @@ class JsonLLM:
             ) from exc
         except httpx.HTTPError as exc:
             raise ProviderError("The own endpoint is not reachable.", status_code=502, kind="provider") from exc
+        finally:
+            modal_budget.finish(entry)
         if response.status_code >= 400:
             raise ProviderError(
                 f"Own endpoint JSON call failed (HTTP {response.status_code}).",

@@ -378,7 +378,10 @@ def _save_state(path: Path, catalog: dict[str, Any], hw: dict[str, Any], results
 
 
 def run_onboarding(argv: list[str] | None, *, root: Path, catalog_path: Path, state_path: Path,
-                   env_file: Path, title: str) -> int:
+                   env_file: Path, title: str,
+                   after_env: Callable[[dict[str, str]], None] | None = None) -> int:
+    """`after_env` runs after settings were written, e.g. to drop older values saved by the app's
+    own settings screen that would otherwise keep overriding the new .env values."""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
@@ -440,6 +443,8 @@ def run_onboarding(argv: list[str] | None, *, root: Path, catalog_path: Path, st
     if env:
         apply_env(env_file, env)
         print(f"\nНастройки записани в {env_file}: {', '.join(env)}")
+        if after_env:
+            after_env(env)
     _save_state(state_path, catalog, hw, results)
     failed = [k for k, v in results.items() if v != "ok"]
     print("\nГотово." if not failed else f"\nГотово, но не се инсталираха: {', '.join(failed)}. Пусни отново, за да опиташ пак.")

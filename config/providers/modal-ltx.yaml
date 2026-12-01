@@ -76,7 +76,9 @@ models:
     supported_aspect_ratios: ["16:9", "9:16", "1:1"]
     supported_frame_images: [first_frame]
     default_resolution: 704P
+    # GPU time incl. ~90 s load and 180 s idle until scale-down at $1.95/h: ~$0.21 for 5 s,
+    # ~$0.28 for 10 s. The shared monthly Modal limit (MODAL_MONTHLY_BUDGET_USD, default $30) applies.
     pricing_skus:
-      per-second-704p: "0.02"
+      per-second-704p: "0.045"
     generate_audio: false
     seed: true

@@ -116,6 +116,7 @@ class JobWorker:
                 error_message="Job exceeded the local timeout while waiting on the provider.",
                 completed_at=utcnow(),
             )
+            _close_budget(job.extra_json)
             return
         provider = self.registry.get(job.provider)
         try:
@@ -186,6 +187,8 @@ class JobWorker:
         elif result.status in TERMINAL_STATUSES:
             fields["completed_at"] = utcnow()
         self.db.update_job(job_id, **fields)
+        if fields.get("status") in TERMINAL_STATUSES:
+            _close_budget(fields.get("extra_json") or job.extra_json)
 
 
     async def _run_local(self, job) -> None:
@@ -200,6 +203,21 @@ class JobWorker:
 
 
 DOWNLOAD_ATTEMPTS = 6
+
+
+def _close_budget(extra_json: str | None) -> None:
+    """A job on a Modal GPU stopped using it: close its entry in the shared monthly ledger."""
+    try:
+        entry = json.loads(extra_json or "{}").get("modal_budget_entry")
+    except ValueError:
+        return
+    if entry:
+        from app import modal_budget
+
+        try:
+            modal_budget.finish(entry)
+        except (OSError, TimeoutError):
+            log.warning("Modal budget ledger could not be updated")
 
 
 def _job_timed_out(created_at: str, timeout_seconds: float) -> bool:

@@ -339,7 +339,8 @@ async function loadProviders() {
   for (const provider of state.providers) {
     const opt = document.createElement("option");
     opt.value = provider.id;
-    opt.textContent = provider.unverified ? `${provider.display_name} (unverified template)` : provider.display_name;
+    const label = provider.unverified ? `${provider.display_name} (unverified template)` : provider.display_name;
+    opt.textContent = provider.has_key === false ? `${label} — не е настроен (ключ или адрес в .env)` : label;
     $("provider").appendChild(opt);
   }
   $("img_provider").innerHTML = "";
@@ -1218,6 +1219,7 @@ async function loadSettings() {
   for (const tier of WRITER_TIERS) $(`writer_tier_${tier}`).value = (s.writer_tiers || {})[tier] || "";
   $("writer_default_tier").value = s.writer_default_tier || "good";
   $("writer_plan_boost").checked = s.writer_plan_boost !== false;
+  updatePlanBoostHint();
   loadTierStatus();
   applyAssistVisibility();
   $("output_dir").value = s.output_dir || "";
@@ -1802,9 +1804,24 @@ async function runHook() {
   });
   state.montage.hooks = data.variants || [];
   $("mt_apply_hook").disabled = !state.montage.hooks.length;
-  $("mt-hooks").innerHTML = (state.montage.hooks || []).map((v, i) =>
+  const fallbackNote = data.source === "fallback"
+    ? `<p class="hint">AI моделът ${escapeHtml(data.model || "")} не отговори${data.reason ? ` (${escapeHtml(data.reason)})` : ""}; показани са шаблонни варианти.</p>`
+    : "";
+  $("mt-hooks").innerHTML = fallbackNote + (state.montage.hooks || []).map((v, i) =>
     `<article class="hook-card"><label class="check"><input type="radio" name="hook-pick" value="${i}" ${i === 0 ? "checked" : ""}/> <strong>${escapeHtml(v.kind)}</strong> score ${v.score}/${v.max} · ${v.seconds}s</label><p>${escapeHtml(v.text || "")}</p><p class="hint">${escapeHtml(v.pivot || "")}</p></article>`
   ).join("");
+}
+
+function updatePlanBoostHint() {
+  const hint = $("plan-boost-hint");
+  if (!hint) return;
+  const boost = { basic: "good", good: "frontier" };
+  const tier = $("writer_default_tier").value;
+  const target = boost[tier];
+  const model = target ? $(`writer_tier_${target}`).value.trim() : "";
+  hint.textContent = !$("writer_plan_boost").checked || !target
+    ? "Всички стъпки ползват модела на избраното ниво."
+    : `При ниво „${tier}“ библията и планът се пишат с ${model || target} (ниво „${target}“); останалото с ${$(`writer_tier_${tier}`).value.trim() || tier}.`;
 }
 
 async function applyHook() {
@@ -1984,3 +2001,8 @@ wireMontage();
   }
   setInterval(loadJobs, 2500);
 })();
+
+for (const id of ["writer_default_tier", "writer_plan_boost", "writer_tier_basic", "writer_tier_good", "writer_tier_frontier"]) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener(el.tagName === "INPUT" && el.type !== "checkbox" ? "input" : "change", updatePlanBoostHint);
+}

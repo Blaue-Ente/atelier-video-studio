@@ -110,8 +110,8 @@ async def propose_hooks(
             schema=HookLLM,
             retries=1,
         )
-    except Exception:
-        parsed, _status = None, "error"
+    except Exception as exc:  # noqa: BLE001 - any failure falls back to template hooks, with the reason
+        parsed, _status = None, (str(exc) or type(exc).__name__)[:160]
     source = "llm"
     raw = []
     if parsed and parsed.variants:
@@ -137,7 +137,8 @@ async def propose_hooks(
     extra["thumbnail"] = thumbnail
     extra["hook_source"] = source
     project.extra = extra
-    return {"variants": variants, "source": source, "model": used}
+    reason = _status if source == "fallback" and _status not in ("ok", "plain text") else None
+    return {"variants": variants, "source": source, "model": used, "reason": reason}
 
 
 def apply_hook(project: MontageProject, index: int = 0) -> MontageProject:
