@@ -203,6 +203,13 @@ def create_app(
             "daily_cap_usd": settings.daily_spend_cap_usd,
         }
 
+    @app.get("/api/modal/budget")
+    async def modal_budget_status() -> dict[str, Any]:
+        """This month's Modal GPU spending, shared with MeloForge, against the monthly limit."""
+        from app import modal_budget
+
+        return modal_budget.status()
+
     @app.get("/api/settings")
     async def get_settings(request: Request) -> dict[str, Any]:
         current = _rt(request)

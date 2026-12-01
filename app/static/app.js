@@ -2006,3 +2006,17 @@ for (const id of ["writer_default_tier", "writer_plan_boost", "writer_tier_basic
   const el = document.getElementById(id);
   if (el) el.addEventListener(el.tagName === "INPUT" && el.type !== "checkbox" ? "input" : "change", updatePlanBoostHint);
 }
+
+// Modal monthly limit (shared with MeloForge): spent / limit in the top bar.
+async function refreshModalMeter() {
+  const chip = document.getElementById("modal_meter");
+  if (!chip) return;
+  try {
+    const data = await (await fetch("/api/modal/budget")).json();
+    chip.innerHTML = "Modal <b>$" + Number(data.spent_usd).toFixed(2) + "</b> / $" + Number(data.limit_usd).toFixed(0);
+    chip.classList.toggle("over", data.remaining_usd < data.limit_usd * 0.1);
+    chip.hidden = false;
+  } catch (error) { /* the chip stays hidden */ }
+}
+refreshModalMeter();
+setInterval(refreshModalMeter, 60000);
