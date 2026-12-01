@@ -113,7 +113,10 @@
             "kind": "ollama",
             "model": "qwen3:14b"
           },
-          "why": "силен сценарист, изцяло на видеокартата"
+          "why": "силен сценарист, изцяло на видеокартата",
+          "env": {
+            "ATELIER_LOCAL_LLM": "ollama:qwen3:14b"
+          }
         },
         {
           "id": "qwen3-8b",
@@ -131,7 +134,10 @@
             "kind": "ollama",
             "model": "qwen3:8b"
           },
-          "why": "добър баланс за 8 GB видеопамет"
+          "why": "добър баланс за 8 GB видеопамет",
+          "env": {
+            "ATELIER_LOCAL_LLM": "ollama:qwen3:8b"
+          }
         },
         {
           "id": "qwen3-4b",
@@ -149,7 +155,10 @@
             "kind": "ollama",
             "model": "qwen3:4b"
           },
-          "why": "събира се в 4 GB видеопамет"
+          "why": "събира се в 4 GB видеопамет",
+          "env": {
+            "ATELIER_LOCAL_LLM": "ollama:qwen3:4b"
+          }
         },
         {
           "id": "qwen3-1.7b",
@@ -166,7 +175,10 @@
             "kind": "ollama",
             "model": "qwen3:1.7b"
           },
-          "why": "без видеокарта, само за кратки задачи"
+          "why": "без видеокарта, само за кратки задачи",
+          "env": {
+            "ATELIER_LOCAL_LLM": "ollama:qwen3:1.7b"
+          }
         }
       ]
     },

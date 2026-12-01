@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from app.beats import Beat, flatten_beats
+from app.errors import ValidationFailed
 from app.llm import DEFAULT_VISION_MODEL, JsonLLM, MatchLLM
 from app.projects import MontageProject
 from app.schemas import CostEstimate
@@ -78,6 +79,11 @@ async def review_project(
     lint = lint_beats(project)
     if lint_only:
         return {"lint": lint, "reviews": [], "lint_only": True}
+    used = (model or project.vision_model or DEFAULT_VISION_MODEL).strip()
+    if used.startswith("custom:"):
+        raise ValidationFailed(
+            "The own endpoint (custom:) is a text-only model and cannot look at images. Pick a vision model for the review."
+        )
     estimate = review_estimate(project)
     if not confirm:
         return {
@@ -86,7 +92,6 @@ async def review_project(
             "confirm_required": True,
             "note": "Vision match is a paid call. Review the estimate, then confirm.",
         }
-    used = (model or project.vision_model or DEFAULT_VISION_MODEL).strip()
     reviews = []
     for beat in flatten_beats(project.scenes):
         if not beat.asset_id:
@@ -96,6 +101,10 @@ async def review_project(
             image_url = gallery.data_url(gallery.get(beat.asset_id))
         except Exception:
             image_url = None
+        if not image_url:
+            reviews.append({"beat_id": beat.id, "match": None, "identity_ok": None, "has_text": None,
+                            "note": "image unavailable; not reviewed"})
+            continue
         user = (
             f"BEAT {beat.id}\nLINE: {beat.text}\nKEY: {beat.key_visual}\n"
             f"SUBJECT: {', '.join(beat.subject)}\nPROMPT: {beat.prompt}"
