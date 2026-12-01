@@ -16,6 +16,7 @@ ENV_KEY_ALIASES: dict[str, str | tuple[str, ...]] = {
     "fal": ("FAL_KEY", "FAL_API_KEY"),
     "replicate": "REPLICATE_API_TOKEN",
     "elevenlabs": "ELEVENLABS_API_KEY",
+    "modal-ltx": "MODAL_VIDEO_API_KEY",
 }
 
 

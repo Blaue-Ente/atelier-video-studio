@@ -138,6 +138,18 @@ class JobWorker:
             "poll_count": job.poll_count + 1,
             "extra_json": json.dumps(extra),
         }
+        queue_limit = getattr(provider, "queue_timeout_seconds", None)
+        if (
+            queue_limit
+            and result.status in ("pending", "queued")
+            and _job_timed_out(job.created_at, float(queue_limit))
+        ):
+            fields["status"] = "failed"
+            fields["completed_at"] = utcnow()
+            fields["error_message"] = (
+                f"No GPU slot was free for {round(float(queue_limit) / 60)} minutes; Atelier stopped waiting. "
+                "The job may still be queued at the provider: cancel it in its dashboard if unwanted."
+            )
         if result.error:
             fields["error_message"] = result.error
         if result.cost_usd is not None:
