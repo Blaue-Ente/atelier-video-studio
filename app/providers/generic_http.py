@@ -44,7 +44,11 @@ class GenericHttpProvider:
         self.secrets = secrets
         self.cache_dir = cache_dir
         self._transport = transport
-        self.base_url = str(spec.get("base_url") or "").rstrip("/")
+        # "${ENV_NAME}" in base_url keeps a private endpoint address out of the YAML file.
+        self.base_url = _expand_env(str(spec.get("base_url") or "")).rstrip("/")
+        self._needs_base_url = "$" in str(spec.get("base_url") or "")
+        # Give up on a job still waiting for a GPU slot after this many seconds (None = never).
+        self.queue_timeout_seconds = spec.get("queue_timeout_seconds")
         self.auth = spec.get("auth") or {}
         self.submit_spec = spec.get("submit") or {}
         self.poll_spec = spec.get("poll") or {}
@@ -54,6 +58,8 @@ class GenericHttpProvider:
         self.manual_models = [_model_from_spec(self.id, item) for item in spec.get("models") or []]
 
     def has_key(self) -> bool:
+        if self._needs_base_url and not self.base_url:
+            return False
         if self.auth.get("optional"):
             return True
         return bool(self._api_key())
@@ -175,9 +181,16 @@ class GenericHttpProvider:
             return request
         return dataclasses.replace(request, resolution=default)
 
+    def _aspect_size(self, request: GenerateRequest) -> dict[str, Any]:
+        """`submit.aspect_sizes` maps an aspect ratio to [width, height] for APIs that want pixels."""
+        sizes = self.submit_spec.get("aspect_sizes") or {}
+        pick = sizes.get(str(request.aspect_ratio or "")) or sizes.get("default")
+        return {"width_px": pick[0], "height_px": pick[1]} if pick else {}
+
     async def submit(self, request: GenerateRequest) -> SubmitResult:
         request = self._with_defaults(request)
-        ctx = request_context(request, {"model_endpoint": self._model_endpoint(request.model) or ""})
+        ctx = request_context(request, {"model_endpoint": self._model_endpoint(request.model) or "",
+                                        **_frame_parts(request), **self._aspect_size(request)})
         method = (self.submit_spec.get("method") or "POST").upper()
         path = interpolate(self.submit_spec.get("path") or "/videos", ctx)
         body = omit_empty(interpolate(self.submit_spec.get("json_body") or {}, ctx))
@@ -309,6 +322,23 @@ def is_image_spec(spec: dict[str, Any]) -> bool:
     kind = str(spec.get("kind") or "").lower()
     modality = str(spec.get("modality") or "").lower()
     return kind in {"generic_http_image", "image"} or modality == "image"
+
+
+def _expand_env(value: str) -> str:
+    import os
+
+    expanded = os.path.expandvars(value)
+    return "" if "$" in expanded else expanded
+
+
+def _frame_parts(request: Any) -> dict[str, Any]:
+    """First frame split for APIs that take raw base64 or a plain URL instead of a data URL."""
+    frame = str(getattr(request, "first_frame", None) or "")
+    if frame.startswith("data:") and ";base64," in frame:
+        return {"first_frame_base64": frame.split(";base64,", 1)[1], "first_frame_http": None}
+    if frame.startswith(("http://", "https://")):
+        return {"first_frame_base64": None, "first_frame_http": frame}
+    return {"first_frame_base64": None, "first_frame_http": None}
 
 
 def load_generic_specs(

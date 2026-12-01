@@ -5,11 +5,19 @@ import re
 from typing import Any, Callable, Awaitable
 
 import httpx
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.errors import MissingApiKey, ProviderError, ValidationFailed
 from app.secrets import SecretStore
 
 PolishFn = Callable[[str, str], Awaitable[dict[str, Any]]]
+
+
+class PolishLLM(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    title: str = ""
+    description: str = ""
+    scenes: list[dict] = Field(default_factory=list)
 
 SYSTEM = """You are a YouTube episode editor for a 10–12 minute 16:9 show.
 Split the script into scenes (paragraphs / shot changes). For each scene return:
@@ -31,9 +39,21 @@ class PolishHelper:
             raise ValidationFailed("Nothing to polish — paste a script first.")
         model_id = (model or "").strip()
         if not model_id:
-            raise ValidationFailed("Pick an OpenRouter text model for AI polish.")
+            raise ValidationFailed("Pick a text model for AI polish (OpenRouter id, ollama:… or custom:…).")
         if self.polish_fn:
             return _normalize(await self.polish_fn(body, model_id))
+        from app.llm import is_custom_model, is_ollama_model
+
+        if is_ollama_model(model_id) or is_custom_model(model_id):
+            # Same routing as every other JSON call: the script must not go to OpenRouter.
+            from app.llm import JsonLLM
+
+            parsed, status = await JsonLLM(self.secrets, transport=self._transport).complete(
+                model=model_id, system=SYSTEM, user=body, schema=PolishLLM, temperature=0.4, retries=1
+            )
+            if parsed is None:
+                raise ValidationFailed(f"The polish model did not return usable JSON ({status[:120]}).")
+            return _normalize(parsed.model_dump())
         key = self.secrets.get("openrouter")
         if not key:
             raise MissingApiKey("openrouter")

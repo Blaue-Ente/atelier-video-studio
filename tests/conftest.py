@@ -32,6 +32,13 @@ def _publish_into_tmp(tmp_path, monkeypatch):
     monkeypatch.setenv("ATELIER_PUBLISH_DIR", str(tmp_path / "publish"))
 
 
+@pytest.fixture(autouse=True)
+def _isolated_modal_budget(tmp_path, monkeypatch):
+    """The Modal spending ledger shared with MeloForge is real data: tests use their own."""
+    monkeypatch.setenv("MODAL_BUDGET_LEDGER", str(tmp_path / "modal-ledger.json"))
+    monkeypatch.delenv("MODAL_MONTHLY_BUDGET_USD", raising=False)
+
+
 class FakeProvider:
     id = "fake"
     display_name = "Fake"

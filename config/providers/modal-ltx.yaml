@@ -1,0 +1,84 @@
+# LTX-2.5 Distilled FP8 on a private Modal GPU (own deployment "ltx-video").
+# The web API runs on CPU; only a queued job wakes the L40S (min_containers=0).
+#
+# Submit: POST /v1/video/generate {prompt, width, height, duration_seconds, fps, ...} -> {job_id}
+# Poll:   GET  /v1/video/jobs/{job_id} -> status queued|running|completed|failed, video_url
+# File:   GET  video_url (relative, behind the same Bearer key)
+#
+# Set in .env: MODAL_VIDEO_BASE_URL=https://<workspace>--ltx-video-api.<region>.modal.run
+# and the key as MODAL_VIDEO_API_KEY (or the "modal-ltx" secret).
+# The account runs one L40S at a time: do not start Modal music and video together.
+
+id: modal-ltx
+kind: generic_http
+display_name: Modal LTX-2.5 (own GPU)
+unverified: true
+warnings:
+  - "Billed per GPU second on your Modal account. Cold start: 1-5 min, plus waiting for a free L40S."
+  - "The price per second of video is an estimate of GPU time; check the Modal usage page."
+base_url: ${MODAL_VIDEO_BASE_URL}
+timeout_seconds: 120
+queue_timeout_seconds: 300
+auth:
+  env_key: MODAL_VIDEO_API_KEY
+  header: Authorization
+  value_template: "Bearer {{api_key}}"
+submit:
+  method: POST
+  path: /v1/video/generate
+  aspect_sizes:
+    "16:9": [1280, 704]
+    "9:16": [704, 1280]
+    "1:1": [704, 704]
+    default: [1280, 704]
+  json_body:
+    prompt: $prompt
+    negative_prompt: $negative_prompt
+    image_base64: $first_frame_base64
+    image_url: $first_frame_http
+    width: $width_px
+    height: $height_px
+    duration_seconds: $duration
+    fps: 24
+    seed: $seed
+    num_inference_steps: 8
+  response:
+    job_id: job_id
+    status: status
+    status_map:
+      queued: pending
+      running: in_progress
+poll:
+  method: GET
+  path: /v1/video/jobs/{{job_id}}
+  prefer_polling_url: false
+  response:
+    status: status
+    error: error
+    result_url: video_url
+    status_map:
+      queued: pending
+      running: in_progress
+      completed: completed
+      failed: failed
+download:
+  send_auth: true
+cancel:
+  enabled: false
+list_models:
+  mode: manual
+models:
+  - id: ltx-2.5-distilled-fp8
+    name: LTX-2.5 Distilled FP8 (text or first frame -> video)
+    description: "Own Modal L40S. 1-10 s, 24 fps, 1280x704 / 704x1280 / 704x704, optional first frame."
+    supported_durations: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    supported_resolutions: [704P]
+    supported_aspect_ratios: ["16:9", "9:16", "1:1"]
+    supported_frame_images: [first_frame]
+    default_resolution: 704P
+    # GPU time incl. ~90 s load and 180 s idle until scale-down at $1.95/h: ~$0.21 for 5 s,
+    # ~$0.28 for 10 s. The shared monthly Modal limit (MODAL_MONTHLY_BUDGET_USD, default $30) applies.
+    pricing_skus:
+      per-second-704p: "0.045"
+    generate_audio: false
+    seed: true

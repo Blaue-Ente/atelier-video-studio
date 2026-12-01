@@ -128,6 +128,17 @@ class JobService:
         if not provider.has_key():
             raise MissingApiKey(request.provider)
         job_id = uuid.uuid4().hex[:12]
+        # Own Modal GPU (e.g. modal-ltx): the shared monthly Modal limit applies before submitting.
+        from app import modal_budget
+
+        budget_entry = None
+        server = modal_budget.server_for(getattr(provider, "base_url", "") or "")
+        if server:
+            seconds = 90 + 25 * float(request.duration or 5)
+            try:
+                budget_entry = modal_budget.start(server, seconds, app="atelier", ref=job_id)
+            except modal_budget.BudgetExceeded as exc:
+                raise SpendCapExceeded(str(exc)) from exc
         media = self._persist_media(job_id, request)
         params = request.to_public_dict()
         params.update(media)
@@ -145,6 +156,7 @@ class JobService:
                 {
                     "estimate": estimate.to_dict(),
                     "model_name": model.name,
+                    "modal_budget_entry": budget_entry,
                 }
             ),
         )
@@ -158,6 +170,7 @@ class JobService:
                 error_message=str(exc),
                 completed_at=utcnow(),
             )
+            modal_budget.finish(budget_entry)
             raise
         extra = json.loads(job.extra_json)
         extra["submit"] = {k: v for k, v in result.raw.items() if k != "urls"}
