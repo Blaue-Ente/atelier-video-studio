@@ -168,11 +168,26 @@ def is_present(item: dict[str, Any], hw: dict[str, Any], ctx: dict[str, str]) ->
             return False
     if "path" in check and not Path(_expand(check["path"], ctx)).exists():
         return False
+    if "env" in check and not env_value(check["env"], ctx):
+        return False
     if "python_module" in check:
         code = f"import importlib.util,sys; sys.exit(0 if importlib.util.find_spec('{check['python_module']}') else 1)"
         if subprocess.run([sys.executable, "-c", code], capture_output=True).returncode != 0:
             return False
     return bool(check)
+
+
+def env_value(key: str, ctx: dict[str, str]) -> str:
+    """A setting from the environment or the app's .env file (empty when unset)."""
+    if os.environ.get(key, "").strip():
+        return os.environ[key].strip()
+    env_file = Path(ctx.get("env_file", ""))
+    if ctx.get("env_file") and env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip() == key:
+                return value.strip()
+    return ""
 
 
 def make_plan(catalog: dict[str, Any], hw: dict[str, Any], ctx: dict[str, str],
@@ -258,6 +273,21 @@ def _install(item: dict[str, Any], ctx: dict[str, str], log: Callable[[str], Non
     if kind == "manual":
         log(f"    Ръчно: {how['text']}  {how.get('url', '')}")
         return False
+    if kind == "secret":
+        # Opt-in cloud service: ask for its key without echoing it; Enter skips it.
+        if not sys.stdin or not sys.stdin.isatty():
+            log(f"    Пропуснато: {how['text']}")
+            return False
+        import getpass
+
+        log(f"    {how['text']}")
+        value = getpass.getpass("    Ключ (Enter = пропусни): ").strip()
+        if not value:
+            log("    Пропуснато.")
+            return False
+        apply_env(Path(ctx["env_file"]), {how["env"]: value})
+        log(f"    Ключът е записан в {ctx['env_file']} ({how['env']}).")
+        return True
     if kind == "winget":
         if not shutil.which("winget"):
             log("    winget липсва; инсталирай ръчно: " + how.get("url", item["name"]))
@@ -368,6 +398,7 @@ def run_onboarding(argv: list[str] | None, *, root: Path, catalog_path: Path, st
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     hw = probe(root)
     ctx = context(root, catalog, Path(args.tools_dir) if args.tools_dir else None)
+    ctx["env_file"] = str(env_file)
     only = set(args.only.split(",")) if args.only else None
     plan = make_plan(catalog, hw, ctx, only)
 

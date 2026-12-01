@@ -19,7 +19,7 @@ docs_url: https://docs.novita.ai/api-reference/model-apis-minimax-h3
 unverified: false
 warnings:
   - "MiniMax H3 is billed per generated second after the task succeeds. Failed jobs are not billed."
-  - "Official per-second prices are on Novita's pricing page; Atelier cannot estimate USD without those SKUs."
+  - "Per-second prices are conservative placeholders (Novita publishes none via API). Set the real ones in data/manual_models.json."
 base_url: https://api.novita.ai
 timeout_seconds: 120
 auth:
@@ -34,6 +34,18 @@ submit:
     content:
       - type: text
         text: $prompt
+      # Image-to-video (docs section 2.2): the first frame may be a public URL or a
+      # base64 data URI; with an image Novita takes the ratio from the picture.
+      - $when: first_frame
+        type: image_url
+        image_url:
+          url: $first_frame
+        role: first_frame
+      - $when: last_frame
+        type: image_url
+        image_url:
+          url: $last_frame
+        role: last_frame
     resolution: $resolution
     duration: $duration
     ratio: $aspect_ratio
@@ -60,20 +72,35 @@ cancel:
   enabled: false
 list_models:
   mode: manual
+# pricing_skus: Novita publishes no per-second price via API or docs. These are
+# CONSERVATIVE PLACEHOLDERS (above third-party listings of ~$0.07–0.08/s at 768P)
+# so budget fitting errs on the safe side. Override with the real numbers from
+# the Novita dashboard in data/manual_models.json ({"novita": [{"id": ..., "pricing_skus": {...}}]}).
+# The first frame is free (H3: first 5 input images, H3 Max: first 2).
 models:
   - id: MiniMax-H3-Max
-    name: MiniMax H3 Max text-to-video
-    description: "Cheapest hosted Novita T2V currently available. 480P or 768P, duration 5–15s. Docs: https://docs.novita.ai/api-reference/model-apis-minimax-h3"
+    name: MiniMax H3 Max (text or first frame → video)
+    description: "Cheapest hosted Novita video. 480P or 768P, duration 5–15s, optional first-frame image. Docs: https://docs.novita.ai/api-reference/model-apis-minimax-h3"
     supported_durations: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     supported_resolutions: [480P, 768P]
     supported_aspect_ratios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]
+    supported_frame_images: [first_frame, last_frame]
+    default_resolution: 768P
+    pricing_skus:
+      per-second-480p: "0.06"
+      per-second-768p: "0.10"
     generate_audio: false
     seed: false
   - id: MiniMax-H3
-    name: MiniMax H3 text-to-video
-    description: "768P or 2K, duration 4–15s. Higher quality, higher cost than H3 Max. Docs: https://docs.novita.ai/api-reference/model-apis-minimax-h3"
+    name: MiniMax H3 (text or first frame → video)
+    description: "768P or 2K, duration 4–15s, optional first-frame image. Higher quality, higher cost than H3 Max. Docs: https://docs.novita.ai/api-reference/model-apis-minimax-h3"
     supported_durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     supported_resolutions: [768P, 2K]
     supported_aspect_ratios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]
+    supported_frame_images: [first_frame, last_frame]
+    default_resolution: 768P
+    pricing_skus:
+      per-second-768p: "0.10"
+      per-second-2k: "0.25"
     generate_audio: false
     seed: false

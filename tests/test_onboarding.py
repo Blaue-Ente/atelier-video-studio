@@ -99,3 +99,21 @@ def test_dry_run_installs_nothing(tmp_path, monkeypatch, capsys):
                              state_path=state, env_file=tmp_path / ".env", title="T") == 0
     assert "Qwen3 4B" in capsys.readouterr().out
     assert not state.exists()
+
+
+def test_env_check_reads_env_file_and_secret_skips_without_terminal(tmp_path, monkeypatch):
+    monkeypatch.delenv("CUSTOM_LLM_API_KEY", raising=False)
+    env_file = tmp_path / ".env"
+    c = {"env_file": str(env_file)}
+    item = {"id": "x", "name": "x", "check": {"env": "CUSTOM_LLM_API_KEY"},
+            "install": {"kind": "secret", "env": "CUSTOM_LLM_API_KEY", "text": "key"}}
+    assert ob.is_present(item, {}, c) is False
+    monkeypatch.setattr("sys.stdin", None)
+    assert ob.install(item, c, lambda _m: None) is False
+    env_file.write_text("CUSTOM_LLM_API_KEY=abc\n", encoding="utf-8")
+    assert ob.is_present(item, {}, c) is True
+
+
+def test_cloud_llm_is_offered_on_any_machine(tmp_path):
+    plan = ob.make_plan(catalog(), hw(vram=0, ram=8, vendor="none"), ctx(tmp_path), {"cloud_llm"})
+    assert picked(plan, "cloud_llm") == ["bggpt-27b-modal"]

@@ -36,6 +36,21 @@ def ollama_base_url() -> str:
 def is_ollama_model(model: str) -> bool:
     return (model or "").strip().startswith(OLLAMA_PREFIX)
 
+# Own OpenAI-compatible endpoint (e.g. vLLM on Modal): "custom:<model>", address in
+# CUSTOM_LLM_BASE_URL, key in secrets as "custom-llm" or CUSTOM_LLM_API_KEY.
+CUSTOM_PREFIX = "custom:"
+# A scale-to-zero GPU endpoint needs ~4 minutes to wake up before the first answer.
+CUSTOM_TIMEOUT = 600.0
+
+
+def custom_base_url() -> str:
+    return os.environ.get("CUSTOM_LLM_BASE_URL", "").strip().rstrip("/")
+
+
+def is_custom_model(model: str) -> bool:
+    return (model or "").strip().startswith(CUSTOM_PREFIX)
+
+
 ChatFn = Callable[..., Awaitable[str]]
 
 
@@ -179,6 +194,14 @@ class JsonLLM:
                 images=images,
                 temperature=temperature,
             )
+        if is_custom_model(model):
+            return await self._custom_once(
+                model=model.strip()[len(CUSTOM_PREFIX):],
+                system=system,
+                user=user,
+                images=images,
+                temperature=temperature,
+            )
         key = self.secrets.get("openrouter")
         if not key:
             raise MissingApiKey("openrouter")
@@ -216,6 +239,49 @@ class JsonLLM:
         if response.status_code >= 400:
             raise ProviderError(
                 f"OpenRouter JSON call failed (HTTP {response.status_code}).",
+                status_code=response.status_code,
+                kind="provider",
+            )
+        data = response.json()
+        return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+
+    async def _custom_once(
+        self,
+        *,
+        model: str,
+        system: str,
+        user: str,
+        images: list[str] | None,
+        temperature: float,
+    ) -> str:
+        """Own OpenAI-compatible endpoint with a bearer key. Text only. Never logs Authorization."""
+        base = custom_base_url()
+        if not base:
+            raise ProviderError("CUSTOM_LLM_BASE_URL is not set (own endpoint, e.g. .../v1).", status_code=400, kind="provider")
+        key = self.secrets.get("custom-llm")
+        if not key:
+            raise MissingApiKey("custom-llm")
+        if any(images or []):
+            raise ProviderError("The own endpoint model is text only; pick a vision model for images.", status_code=400, kind="provider")
+        payload = {
+            "model": model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": temperature,
+            "response_format": {"type": "json_object"},
+        }
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        try:
+            async with httpx.AsyncClient(transport=self._transport, timeout=httpx.Timeout(CUSTOM_TIMEOUT, connect=30.0)) as client:
+                response = await client.post(f"{base}/chat/completions", headers=headers, json=payload)
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                f"The own endpoint did not answer within {round(CUSTOM_TIMEOUT / 60)} minutes.", status_code=504, kind="provider"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError("The own endpoint is not reachable.", status_code=502, kind="provider") from exc
+        if response.status_code >= 400:
+            raise ProviderError(
+                f"Own endpoint JSON call failed (HTTP {response.status_code}).",
                 status_code=response.status_code,
                 kind="provider",
             )

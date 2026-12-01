@@ -42,6 +42,12 @@ def interpolate(template: Any, ctx: dict[str, Any]) -> Any:
     if isinstance(template, list):
         return [interpolate(item, ctx) for item in template]
     if isinstance(template, dict):
+        # `$when: first_frame` keeps this object only when that variable is set
+        # (e.g. an image item that must vanish for plain text-to-video).
+        if "$when" in template:
+            if not ctx.get(str(template["$when"])):
+                return None
+            template = {key: value for key, value in template.items() if key != "$when"}
         return {key: interpolate(value, ctx) for key, value in template.items()}
     return template
 

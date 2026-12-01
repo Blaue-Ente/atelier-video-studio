@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -155,16 +156,27 @@ class GenericHttpProvider:
         return None
 
     def estimate_cost(self, model: VideoModel, request: GenerateRequest) -> CostEstimate:
-        return estimate_from_skus(model, request)
+        return estimate_from_skus(model, self._with_defaults(request))
 
-    def _model_endpoint(self, model_id: str) -> str | None:
+    def _model_extra(self, model_id: str, key: str) -> str | None:
         for model in self.manual_models:
-            endpoint = (model.extra or {}).get("endpoint")
-            if model.id == model_id and endpoint:
-                return str(endpoint)
+            value = (model.extra or {}).get(key)
+            if model.id == model_id and value:
+                return str(value)
         return None
 
+    def _model_endpoint(self, model_id: str) -> str | None:
+        return self._model_extra(model_id, "endpoint")
+
+    def _with_defaults(self, request: GenerateRequest) -> GenerateRequest:
+        """Fill the model's `default_resolution` so the request and the price use the same tier."""
+        default = self._model_extra(request.model, "default_resolution")
+        if request.resolution or not default:
+            return request
+        return dataclasses.replace(request, resolution=default)
+
     async def submit(self, request: GenerateRequest) -> SubmitResult:
+        request = self._with_defaults(request)
         ctx = request_context(request, {"model_endpoint": self._model_endpoint(request.model) or ""})
         method = (self.submit_spec.get("method") or "POST").upper()
         path = interpolate(self.submit_spec.get("path") or "/videos", ctx)

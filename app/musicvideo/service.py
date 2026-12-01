@@ -11,7 +11,7 @@ from typing import Any
 
 from app.db import utcnow
 from app.errors import AtelierError, ProviderError, ValidationFailed
-from app.llm import is_ollama_model
+from app.llm import is_custom_model, is_ollama_model
 from app.musicvideo.analysis import SongAnalysis, analyse, whisper_recogniser
 from app.musicvideo.lipsync import FalLipsync, get_model as get_lipsync_model, mark_singing, prepare_inputs
 from app.musicvideo.package import load_package
@@ -23,8 +23,21 @@ from app.storyboard import NEGATIVE_STILL
 
 CLOUD_IMAGE = ("openrouter", "black-forest-labs/flux-3-image-klein")
 CLOUD_VIDEO = ("fal", DEFAULT_I2V_MODEL)
+# Same model family on the other host, used when the chosen video provider refuses a shot.
+BACKUP_VIDEO = {"fal": ("novita", "MiniMax-H3-Max"), "novita": ("fal", DEFAULT_I2V_MODEL)}
 WRITER_RESERVE_USD = 0.10  # a cloud writer call; the real bill is usually below this
 ASPECTS = {"16x9": "16:9", "9x16": "9:16", "16:9": "16:9", "9:16": "9:16"}
+
+
+def _fallback_option(value: Any) -> list[str] | None:
+    """None = automatic backup; [] = no backup; [provider, model] = this backup."""
+    if value in (False, "none", "off"):
+        return []
+    if isinstance(value, (list, tuple)) and len(value) == 2 and all(value):
+        return [str(value[0]), str(value[1])]
+    if isinstance(value, dict) and value.get("provider") and value.get("model"):
+        return [str(value["provider"]), str(value["model"])]
+    return None
 
 
 def eta_seconds(data: dict[str, Any], now: float | None = None) -> int | None:
@@ -193,7 +206,8 @@ class MusicVideoService:
         return {"mode": mode, "aspect": aspect, "local_only": local, "lyrics_on_screen": bool(raw.get("lyrics_on_screen")),
                 "budget_usd": budget, "notes": str(raw.get("notes") or "")[:2000], "hd": bool(raw.get("hd")),
                 "image_provider": image[0], "image_model": image[1], "video_provider": video[0],
-                "video_model": video[1], "writer_model": writer or "", "listen_to_mix": bool(raw.get("listen_to_mix")),
+                "video_model": video[1], "video_fallback": _fallback_option(raw.get("video_fallback")),
+                "writer_model": writer or "", "listen_to_mix": bool(raw.get("listen_to_mix")),
                 "lipsync_model": str(raw.get("lipsync_model") or "").strip(),
                 "lipsync_max": max(0, min(20, int(raw.get("lipsync_max") or 6))),
                 "still_motion": self._still_motion(raw.get("still_motion")),
@@ -271,6 +285,64 @@ class MusicVideoService:
             per_second = (video.amount_usd / 5.0) if video.known and video.amount_usd is not None else None
         return still_cost, per_second
 
+    async def _video_routes(self, options: dict[str, Any]) -> list[tuple[str, str]]:
+        """The chosen video model first, then a backup on the other cloud provider if it has a key."""
+        routes = [(options["video_provider"], options["video_model"])]
+        fallback = options.get("video_fallback")
+        if fallback is None:
+            fallback = BACKUP_VIDEO.get(options["video_provider"])
+        if fallback and tuple(fallback) not in routes:
+            try:
+                if self.rt.registry.get(fallback[0]).has_key():
+                    routes.append((str(fallback[0]), str(fallback[1])))
+            except AtelierError:
+                pass
+        return routes
+
+    async def _submit_shot(self, data: dict[str, Any], shot: Shot, script: Any, jobs: Any, dead: set[str],
+                           *, failure: str = "") -> bool:
+        """Send one moving shot to the first host that takes it: the chosen one, then the backup
+        (fal <-> Novita). Only when all refuse or the budget is gone does it stay a moving still."""
+        options = data["options"]
+        reason = failure or "няма видео доставчик"
+        for provider_id, model_id in await self._video_routes(options):
+            if provider_id in dead:
+                continue
+            payload = {"provider": provider_id, "model": model_id, "prompt": motion_prompt(shot, script),
+                       "duration": await self._route_seconds(provider_id, model_id, shot.video_seconds),
+                       "aspect_ratio": options["aspect"], "first_frame_asset_id": shot.asset_id,
+                       "project": f"clip-{data['name']}"}
+            try:
+                _req, _model, cost = await jobs.prepare_request(payload)
+            except AtelierError as exc:
+                reason = f"{provider_id}: {getattr(exc, 'message', None) or exc}"[:300]
+                continue
+            left = self._budget_left(data)
+            if left is not None and (cost.amount_usd or 0) > left + 1e-9:
+                reason = "бюджетът свърши; остава неподвижен кадър"
+                continue
+            try:
+                job = await jobs.submit(payload)
+            except AtelierError as exc:
+                reason = f"{provider_id}: {getattr(exc, 'message', None) or exc}"[:300]
+                continue
+            shot.video_job_id = job.id
+            if provider_id != options["video_provider"] or failure:
+                shot.error = f"видео от {provider_id} (резерва; {reason})"[:300]
+            data["spent_usd"] = round(float(data.get("spent_usd") or 0) + float(cost.amount_usd or 0), 5)
+            return True
+        shot.motion, shot.error = "still", reason
+        return False
+
+    async def _route_seconds(self, provider_id: str, model_id: str, wanted: int) -> int:
+        """The shortest clip this model offers that still covers the shot (else its longest)."""
+        supported = await self._supported_durations({"video_provider": provider_id, "video_model": model_id})
+        options = sorted(int(d) for d in supported if int(d) > 0)
+        if not options:
+            return wanted
+        longer = [d for d in options if d >= wanted]
+        return longer[0] if longer else options[-1]
+
     async def _supported_durations(self, options: dict[str, Any]) -> list[int]:
         try:
             provider = self.rt.registry.get(options["video_provider"])
@@ -284,7 +356,7 @@ class MusicVideoService:
         if options.get("mode_used", options["mode"]) != "stills":
             fit_clip_seconds(shots, await self._supported_durations(options))
         still_cost, per_second = await self._unit_costs(options)
-        writer = 0.0 if (not options["writer_model"] or is_ollama_model(options["writer_model"])) else WRITER_RESERVE_USD
+        writer = 0.0 if (not options["writer_model"] or is_ollama_model(options["writer_model"]) or is_custom_model(options["writer_model"])) else WRITER_RESERVE_USD
         if still_cost is None or per_second is None:
             data["shots"] = [s.to_dict() for s in shots]
             return {"known": False, "amount_usd": None, "reason": "A model has no known price.", "breakdown": []}
@@ -594,40 +666,37 @@ class MusicVideoService:
             if not shot.asset_id:
                 shot.asset_id = next(s.asset_id for s in shots if s.asset_id)
 
-        # Moving shots: submit all, then wait.
+        # Moving shots: submit all, then wait. Hosts that refused a task are skipped for the rest of the run.
+        dead: set[str] = set()
         moving = [s for s in shots if s.motion == "video" and not s.video_path]
         for index, shot in enumerate(moving):
             if shot.video_job_id:
                 continue
-            payload = {"provider": options["video_provider"], "model": options["video_model"],
-                       "prompt": motion_prompt(shot, script), "duration": shot.video_seconds,
-                       "aspect_ratio": options["aspect"], "first_frame_asset_id": shot.asset_id,
-                       "project": f"clip-{data['name']}"}
-            _req, _model, cost = await jobs.prepare_request(payload)
-            left = self._budget_left(data)
-            if left is not None and (cost.amount_usd or 0) > left + 1e-9:
-                shot.motion, shot.error = "still", "бюджетът свърши; остава неподвижен кадър"
-                continue
             self._progress(data, 50 + int(10 * index / max(1, len(moving))), f"изпращам видео {index + 1}/{len(moving)}")
-            try:
-                job = await jobs.submit(payload)
-            except ProviderError as exc:
-                shot.motion, shot.error = "still", (getattr(exc, "message", None) or str(exc))[:300]
-                continue
-            shot.video_job_id = job.id
-            data["spent_usd"] = round(float(data.get("spent_usd") or 0) + float(cost.amount_usd or 0), 5)
+            await self._submit_shot(data, shot, script, jobs, dead)
             data["shots"] = [s.to_dict() for s in shots]
             self.save(data)
         waiting = [s for s in shots if s.video_job_id and not s.video_path]
         for index, shot in enumerate(waiting):
             self._progress(data, 60 + int(20 * index / max(1, len(waiting))), f"чакам видео {index + 1}/{len(waiting)}")
-            job = await self.rt.worker.wait_for(shot.video_job_id)
-            if job and job.status == "completed" and job.output_path and Path(job.output_path).is_file():
-                shot.video_path = job.output_path
-                if job.actual_cost is not None and job.estimated_cost is not None:
-                    data["spent_usd"] = round(float(data["spent_usd"]) - float(job.estimated_cost) + float(job.actual_cost), 5)
-            else:
-                shot.motion, shot.error = "still", f"clip {getattr(job, 'status', 'missing')}: {getattr(job, 'error_message', '')}"[:300]
+            while shot.video_job_id:
+                job = await self.rt.worker.wait_for(shot.video_job_id)
+                if job and job.status == "completed" and job.output_path and Path(job.output_path).is_file():
+                    shot.video_path = job.output_path
+                    if job.actual_cost is not None and job.estimated_cost is not None:
+                        data["spent_usd"] = round(float(data["spent_usd"]) - float(job.estimated_cost) + float(job.actual_cost), 5)
+                    break
+                failure = f"{getattr(job, 'provider', '?')}: {getattr(job, 'status', 'missing')}: {getattr(job, 'error_message', '')}"[:300]
+                shot.video_job_id = None
+                if job and not job.remote_job_id:
+                    # The host refused before accepting the task (empty balance, bad key...): nothing
+                    # was billed, so give the money back and send the shot to the backup host.
+                    data["spent_usd"] = round(max(0.0, float(data["spent_usd"]) - float(job.estimated_cost or 0)), 5)
+                    dead.add(job.provider)
+                    if await self._submit_shot(data, shot, script, jobs, dead, failure=failure):
+                        self.save(data)
+                        continue
+                shot.motion, shot.error = "still", shot.error or failure
             data["shots"] = [s.to_dict() for s in shots]
             self.save(data)
 
