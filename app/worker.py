@@ -138,6 +138,18 @@ class JobWorker:
             "poll_count": job.poll_count + 1,
             "extra_json": json.dumps(extra),
         }
+        queue_limit = getattr(provider, "queue_timeout_seconds", None)
+        if (
+            queue_limit
+            and result.status in ("pending", "queued")
+            and _job_timed_out(job.created_at, float(queue_limit))
+        ):
+            fields["status"] = "failed"
+            fields["completed_at"] = utcnow()
+            fields["error_message"] = (
+                f"No GPU slot was free for {round(float(queue_limit) / 60)} minutes; Atelier stopped waiting. "
+                "The job may still be queued at the provider: cancel it in its dashboard if unwanted."
+            )
         if result.error:
             fields["error_message"] = result.error
         if result.cost_usd is not None:
@@ -159,9 +171,18 @@ class JobWorker:
                     except Exception:
                         log.warning("Could not copy completed job %s into the gallery", job_id, exc_info=True)
             except Exception as exc:
-                fields["status"] = "failed"
-                fields["error_message"] = f"Video generated but download failed: {exc}"
-                fields["completed_at"] = utcnow()
+                # The file can lag a few seconds behind "completed" (e.g. a Modal volume):
+                # keep the job active and try again on the next polls before giving up.
+                attempts = int(extra.get("download_attempts") or 0) + 1
+                extra["download_attempts"] = attempts
+                fields["extra_json"] = json.dumps(extra)
+                if attempts < DOWNLOAD_ATTEMPTS:
+                    fields["status"] = "in_progress"
+                    log.warning("Download for job %s failed (attempt %s), retrying: %s", job_id, attempts, exc)
+                else:
+                    fields["status"] = "failed"
+                    fields["error_message"] = f"Video generated but download failed: {exc}"
+                    fields["completed_at"] = utcnow()
         elif result.status in TERMINAL_STATUSES:
             fields["completed_at"] = utcnow()
         self.db.update_job(job_id, **fields)
@@ -176,6 +197,9 @@ class JobWorker:
         if not claimed:
             return
         await asyncio.to_thread(self.montage.process_job, claimed)
+
+
+DOWNLOAD_ATTEMPTS = 6
 
 
 def _job_timed_out(created_at: str, timeout_seconds: float) -> bool:

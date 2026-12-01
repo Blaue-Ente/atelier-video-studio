@@ -347,6 +347,32 @@
       ]
     },
     {
+      "id": "cloud_video",
+      "label": "Облачно видео",
+      "pick": "all",
+      "items": [
+        {
+          "id": "ltx-video-modal",
+          "name": "LTX-2.5 видео (Modal L40S, по избор)",
+          "score": 10,
+          "size_gb": 0,
+          "requires": {},
+          "check": {
+            "env": "MODAL_VIDEO_API_KEY"
+          },
+          "install": {
+            "kind": "secret",
+            "env": "MODAL_VIDEO_API_KEY",
+            "text": "LTX-2.5 Distilled FP8 на собствения Modal (ltx-video): стойността на LTX_VIDEO_API_KEY от Modal secret ltx-video-api-key."
+          },
+          "env": {
+            "MODAL_VIDEO_BASE_URL": "https://healthyaicreations--ltx-video-api.us-east.modal.run"
+          },
+          "why": "текст→видео и снимка→видео до 10 s, 1280x704; плаща се само GPU времето. В Atelier избери доставчик modal-ltx"
+        }
+      ]
+    },
+    {
       "id": "voice",
       "label": "Гласове (TTS)",
       "pick": "all",
