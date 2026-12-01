@@ -86,6 +86,9 @@ if (-not (Test-Path ".env") -and (Test-Path ".env.example")) {
     Write-Host "Wrote .env from .env.example — add OPENROUTER_API_KEY before generating."
 }
 
+# First start on this machine: check the hardware and offer the best local tools (once).
+& $venvPython -m app onboard --first-run
+
 $hostName = if ($env:ATELIER_HOST) { $env:ATELIER_HOST } else { "127.0.0.1" }
 $port = if ($env:ATELIER_PORT) { $env:ATELIER_PORT } else { "8765" }
 $extra = @()

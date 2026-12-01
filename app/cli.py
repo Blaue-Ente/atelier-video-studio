@@ -25,6 +25,11 @@ def _utf8_stdio() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["onboard"]:  # first-run setup; stdlib only, so it has its own flags
+        from app.onboarding import main as onboard
+
+        return onboard(raw[1:])
     configure_logging()
     parser = argparse.ArgumentParser(
         prog="python -m app",
@@ -32,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command")
 
+    sub.add_parser("onboard", help="Check this machine and install the best local tools (--dry-run, --yes, --json)")
     serve = sub.add_parser("serve", help="Start the local web UI")
     serve.add_argument("--host", default=os.environ.get("ATELIER_HOST", "127.0.0.1"))
     serve.add_argument("--port", type=int, default=int(os.environ.get("ATELIER_PORT", "8765")))
