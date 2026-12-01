@@ -62,6 +62,16 @@ or:
 ATELIER_HOST=0.0.0.0 ATELIER_PORT=8765 ./start.sh --no-browser
 ```
 
+## First start on a new machine
+
+`start.ps1` / `start.bat` / `start.sh` run `python -m app onboard --first-run` once. It checks the CPU, RAM, GPU and free disk, picks the best local tools from `config/local-tools.json` (Ollama model by video memory, portable ComfyUI + FLUX.2 klein 4B, Wan 2.2 5B only on 8 GB+ / 32 GB RAM, Kokoro, Piper, faster-whisper), shows the plan with download sizes and installs only after a yes. The result is kept in `data/onboarding.json`; run it again any time:
+
+```powershell
+.venv\Scripts\python -m app onboard --dry-run      # plan only
+.venv\Scripts\python -m app onboard                # plan, ask, install
+.venv\Scripts\python -m app onboard --only llm,image --yes
+```
+
 ## Add an OpenRouter key
 
 1. Create a key at <https://openrouter.ai/keys>

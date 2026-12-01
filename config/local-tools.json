@@ -1,0 +1,393 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "system",
+      "label": "Основни програми",
+      "pick": "all",
+      "items": [
+        {
+          "id": "git",
+          "name": "Git",
+          "score": 10,
+          "size_gb": 0.3,
+          "check": {
+            "command": "git"
+          },
+          "install": {
+            "kind": "winget",
+            "id": "Git.Git",
+            "url": "https://git-scm.com"
+          },
+          "requires": {
+            "platforms": [
+              "win32"
+            ]
+          },
+          "why": "за сваляне на локални двигатели"
+        },
+        {
+          "id": "ffmpeg",
+          "name": "FFmpeg",
+          "score": 10,
+          "size_gb": 0.2,
+          "check": {
+            "command": "ffmpeg"
+          },
+          "install": {
+            "kind": "winget",
+            "id": "Gyan.FFmpeg",
+            "url": "https://ffmpeg.org"
+          },
+          "requires": {
+            "platforms": [
+              "win32"
+            ]
+          },
+          "why": "монтаж, звук и рендер"
+        },
+        {
+          "id": "node",
+          "name": "Node.js LTS",
+          "score": 8,
+          "size_gb": 0.1,
+          "check": {
+            "command": "node"
+          },
+          "install": {
+            "kind": "winget",
+            "id": "OpenJS.NodeJS.LTS",
+            "url": "https://nodejs.org"
+          },
+          "requires": {
+            "platforms": [
+              "win32"
+            ]
+          },
+          "why": "за HyperFrames карти и надписи"
+        },
+        {
+          "id": "ollama",
+          "name": "Ollama",
+          "score": 10,
+          "size_gb": 1.0,
+          "check": {
+            "command": "ollama"
+          },
+          "install": {
+            "kind": "winget",
+            "id": "Ollama.Ollama",
+            "url": "https://ollama.com/download"
+          },
+          "requires": {
+            "platforms": [
+              "win32"
+            ]
+          },
+          "env": {
+            "OLLAMA_HOST": "http://127.0.0.1:11434"
+          },
+          "why": "безплатен локален езиков модел"
+        }
+      ]
+    },
+    {
+      "id": "llm",
+      "label": "Езиков модел (LLM)",
+      "pick": "best",
+      "fallback": "Компютърът е твърде слаб за локален модел; сценариите минават през OpenRouter.",
+      "items": [
+        {
+          "id": "qwen3-14b",
+          "name": "Qwen3 14B (Ollama)",
+          "score": 40,
+          "size_gb": 9.3,
+          "requires": {
+            "vram_gb": 12,
+            "ram_gb": 16
+          },
+          "check": {
+            "ollama": "qwen3:14b"
+          },
+          "install": {
+            "kind": "ollama",
+            "model": "qwen3:14b"
+          },
+          "why": "силен сценарист, изцяло на видеокартата"
+        },
+        {
+          "id": "qwen3-8b",
+          "name": "Qwen3 8B (Ollama)",
+          "score": 30,
+          "size_gb": 5.2,
+          "requires": {
+            "vram_gb": 8,
+            "ram_gb": 16
+          },
+          "check": {
+            "ollama": "qwen3:8b"
+          },
+          "install": {
+            "kind": "ollama",
+            "model": "qwen3:8b"
+          },
+          "why": "добър баланс за 8 GB видеопамет"
+        },
+        {
+          "id": "qwen3-4b",
+          "name": "Qwen3 4B (Ollama)",
+          "score": 20,
+          "size_gb": 2.5,
+          "requires": {
+            "vram_gb": 3,
+            "ram_gb": 8
+          },
+          "check": {
+            "ollama": "qwen3:4b"
+          },
+          "install": {
+            "kind": "ollama",
+            "model": "qwen3:4b"
+          },
+          "why": "събира се в 4 GB видеопамет"
+        },
+        {
+          "id": "qwen3-1.7b",
+          "name": "Qwen3 1.7B (Ollama, CPU)",
+          "score": 10,
+          "size_gb": 1.4,
+          "requires": {
+            "ram_gb": 8
+          },
+          "check": {
+            "ollama": "qwen3:1.7b"
+          },
+          "install": {
+            "kind": "ollama",
+            "model": "qwen3:1.7b"
+          },
+          "why": "без видеокарта, само за кратки задачи"
+        }
+      ]
+    },
+    {
+      "id": "image_engine",
+      "label": "Двигател за изображения",
+      "pick": "best",
+      "fallback": "Без NVIDIA видеокарта картините се правят в облака (OpenRouter / Novita).",
+      "items": [
+        {
+          "id": "comfyui",
+          "name": "ComfyUI (portable, NVIDIA)",
+          "size_gb": 6.0,
+          "requires": {
+            "nvidia": true,
+            "vram_gb": 4,
+            "platforms": [
+              "win32"
+            ]
+          },
+          "check": {
+            "path": "{comfyui_dir}/ComfyUI/main.py"
+          },
+          "install": {
+            "kind": "download",
+            "files": [
+              {
+                "url": "https://github.com/comfyanonymous/ComfyUI/releases/latest/download/ComfyUI_windows_portable_nvidia.7z",
+                "dest": "{comfyui_dir}/ComfyUI/main.py",
+                "extract_to": "{root}/data/comfyui"
+              }
+            ]
+          },
+          "env": {
+            "COMFYUI_HOST": "http://127.0.0.1:8188"
+          },
+          "why": "локалният двигател за картини; Atelier го пуска сам при нужда",
+          "score": 10
+        }
+      ]
+    },
+    {
+      "id": "image",
+      "label": "Модел за изображения",
+      "pick": "best",
+      "fallback": "Без NVIDIA видеокарта картините се правят в облака (OpenRouter / Novita).",
+      "items": [
+        {
+          "id": "flux2-klein-4b-full",
+          "name": "FLUX.2 klein 4B (пълен енкодер)",
+          "score": 40,
+          "size_gb": 15.0,
+          "requires": {
+            "nvidia": true,
+            "vram_gb": 10,
+            "ram_gb": 16
+          },
+          "check": {
+            "path": "{comfy_models}/text_encoders/qwen_3_4b.safetensors"
+          },
+          "install": {
+            "kind": "download",
+            "files": [
+              {
+                "url": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/diffusion_models/flux-2-klein-4b.safetensors",
+                "dest": "{comfy_models}/diffusion_models/flux-2-klein-4b.safetensors"
+              },
+              {
+                "url": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+                "dest": "{comfy_models}/text_encoders/qwen_3_4b.safetensors"
+              },
+              {
+                "url": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors",
+                "dest": "{comfy_models}/vae/flux2-vae.safetensors"
+              }
+            ]
+          },
+          "why": "по-точно следва описанията; за 10 GB+ видеопамет"
+        },
+        {
+          "id": "flux2-klein-4b",
+          "name": "FLUX.2 klein 4B (fp4 енкодер)",
+          "score": 30,
+          "size_gb": 11.1,
+          "requires": {
+            "nvidia": true,
+            "vram_gb": 4,
+            "ram_gb": 12
+          },
+          "check": {
+            "path": "{comfy_models}/diffusion_models/flux-2-klein-4b.safetensors"
+          },
+          "install": {
+            "kind": "download",
+            "files": [
+              {
+                "url": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/diffusion_models/flux-2-klein-4b.safetensors",
+                "dest": "{comfy_models}/diffusion_models/flux-2-klein-4b.safetensors"
+              },
+              {
+                "url": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors",
+                "dest": "{comfy_models}/text_encoders/qwen_3_4b_fp4_flux2.safetensors"
+              },
+              {
+                "url": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors",
+                "dest": "{comfy_models}/vae/flux2-vae.safetensors"
+              }
+            ]
+          },
+          "why": "4 стъпки, работи и на 4 GB видеопамет; поддържа референтни картини за постоянни герои"
+        }
+      ]
+    },
+    {
+      "id": "video",
+      "label": "Видео",
+      "pick": "best",
+      "fallback": "Локално видео иска поне 8 GB видеопамет и 32 GB RAM; клиповете се правят в облака (Novita / fal).",
+      "items": [
+        {
+          "id": "wan22-5b",
+          "name": "Wan 2.2 TI2V 5B (ComfyUI)",
+          "score": 30,
+          "size_gb": 16.9,
+          "requires": {
+            "nvidia": true,
+            "vram_gb": 8,
+            "ram_gb": 32
+          },
+          "check": {
+            "path": "{comfy_models}/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
+          },
+          "install": {
+            "kind": "download",
+            "files": [
+              {
+                "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+                "dest": "{comfy_models}/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
+              },
+              {
+                "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+                "dest": "{comfy_models}/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+              },
+              {
+                "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors",
+                "dest": "{comfy_models}/vae/wan2.2_vae.safetensors"
+              }
+            ]
+          },
+          "why": "текст или картина към видео, 720p, локално"
+        }
+      ]
+    },
+    {
+      "id": "voice",
+      "label": "Гласове (TTS)",
+      "pick": "all",
+      "items": [
+        {
+          "id": "kokoro",
+          "name": "Kokoro-82M",
+          "score": 30,
+          "size_gb": 0.6,
+          "check": {
+            "python_module": "kokoro"
+          },
+          "install": {
+            "kind": "pip",
+            "packages": [
+              "kokoro",
+              "soundfile",
+              "espeakng-loader"
+            ]
+          },
+          "why": "естествен английски глас на процесора, безплатен"
+        },
+        {
+          "id": "piper",
+          "name": "Piper",
+          "score": 10,
+          "size_gb": 0.1,
+          "check": {
+            "python_module": "piper"
+          },
+          "install": {
+            "kind": "pip",
+            "packages": [
+              "piper-tts"
+            ]
+          },
+          "why": "резервен глас, много бърз"
+        }
+      ]
+    },
+    {
+      "id": "stt",
+      "label": "Разпознаване на говор",
+      "pick": "best",
+      "items": [
+        {
+          "id": "faster-whisper",
+          "name": "faster-whisper",
+          "score": 20,
+          "size_gb": 0.5,
+          "check": {
+            "python_module": "faster_whisper"
+          },
+          "install": {
+            "kind": "pip",
+            "packages": [
+              "faster-whisper",
+              "yt-dlp"
+            ]
+          },
+          "why": "субтитри, тайминг на думите и анализ на референтни видеа"
+        }
+      ]
+    }
+  ],
+  "paths": {
+    "comfyui_dir": "{root}/data/comfyui/ComfyUI_windows_portable",
+    "comfy_models": "{root}/data/comfyui/ComfyUI_windows_portable/ComfyUI/models"
+  }
+}

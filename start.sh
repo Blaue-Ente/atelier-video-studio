@@ -94,4 +94,7 @@ if [ "${1:-}" = "--no-browser" ]; then
 fi
 
 echo "Starting Atelier at http://${HOST}:${PORT}/"
+# First start on this machine: check the hardware and offer the best local tools (once).
+"${RUNPY[@]}" -m app onboard --first-run || true
+
 exec "${RUNPY[@]}" -m app serve --host "$HOST" --port "$PORT" "${NO_BROWSER[@]}"
