@@ -68,3 +68,36 @@ async def test_modal_ltx_submit_poll_download_with_key(tmp_path, monkeypatch):
     model = (await provider.list_models())[0]
     estimate = provider.estimate_cost(model, GenerateRequest(provider="modal-ltx", model=model.id, prompt="x", duration=5))
     assert estimate.known and round(estimate.amount_usd, 4) == 0.1
+
+
+@pytest.mark.asyncio
+async def test_worker_retries_a_download_that_lags_behind_completed(tmp_path, monkeypatch):
+    from app.db import utcnow
+    from app.schemas import JobRecord, PollResult
+
+    rt = _rt(tmp_path, monkeypatch)
+    tries = []
+
+    class FakeProvider:
+        id = "fake-lag"
+        display_name = "Fake"
+
+        async def poll(self, *, remote_id, polling_url):
+            return PollResult(status="completed", unsigned_urls=["/f.mp4"], content_url="/f.mp4")
+
+        async def download(self, *, remote_id, polling_url, dest, urls=None):
+            tries.append(1)
+            if len(tries) < 3:
+                raise RuntimeError("404 not yet on the volume")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"mp4")
+            return dest
+
+    monkeypatch.setattr(rt.registry, "get", lambda _pid: FakeProvider())
+    rt.db.insert_job(JobRecord(id="job-lag", provider="fake-lag", model="m", prompt="p", status="in_progress",
+                               params_json="{}", remote_job_id="r1", created_at=utcnow()))
+    states = []
+    for _ in range(3):
+        await rt.worker._poll_one("job-lag")
+        states.append(rt.db.get_job("job-lag").status)
+    assert states == ["in_progress", "in_progress", "completed"]
