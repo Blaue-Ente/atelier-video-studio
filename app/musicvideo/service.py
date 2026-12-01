@@ -11,7 +11,7 @@ from typing import Any
 
 from app.db import utcnow
 from app.errors import AtelierError, ProviderError, ValidationFailed
-from app.llm import is_ollama_model
+from app.llm import is_custom_model, is_ollama_model
 from app.musicvideo.analysis import SongAnalysis, analyse, whisper_recogniser
 from app.musicvideo.lipsync import FalLipsync, get_model as get_lipsync_model, mark_singing, prepare_inputs
 from app.musicvideo.package import load_package
@@ -356,7 +356,7 @@ class MusicVideoService:
         if options.get("mode_used", options["mode"]) != "stills":
             fit_clip_seconds(shots, await self._supported_durations(options))
         still_cost, per_second = await self._unit_costs(options)
-        writer = 0.0 if (not options["writer_model"] or is_ollama_model(options["writer_model"])) else WRITER_RESERVE_USD
+        writer = 0.0 if (not options["writer_model"] or is_ollama_model(options["writer_model"]) or is_custom_model(options["writer_model"])) else WRITER_RESERVE_USD
         if still_cost is None or per_second is None:
             data["shots"] = [s.to_dict() for s in shots]
             return {"known": False, "amount_usd": None, "reason": "A model has no known price.", "breakdown": []}

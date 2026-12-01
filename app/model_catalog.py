@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from app.errors import ProviderError
-from app.llm import is_ollama_model
+from app.llm import is_custom_model, is_ollama_model
 from app.paths import Paths
 
 CATALOG_URL = "https://openrouter.ai/api/v1/models"
@@ -92,6 +92,8 @@ class ModelCatalog:
             clean = (model_id or "").strip()
             if is_ollama_model(clean):
                 result[model_id] = {"state": "local"}
+            elif is_custom_model(clean):
+                result[model_id] = {"state": "custom"}
             elif data is None:
                 result[model_id] = {"state": "unknown"}
             elif clean in known:

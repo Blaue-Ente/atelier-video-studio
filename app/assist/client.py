@@ -18,9 +18,10 @@ def require_assist(enabled: bool, model: str) -> None:
     if not enabled:
         raise ValidationFailed("AI помощта е изключена. Включи я от Settings.")
     name = (model or "").strip()
-    if not (name.startswith("ollama:") or "/" in name):
+    if not (name.startswith(("ollama:", "custom:")) or "/" in name):
         raise ValidationFailed(
-            "Помощният модел трябва да започва с „ollama:“ (локален) или да е облачен модел във вида vendor/model."
+            "Помощният модел трябва да започва с „ollama:“ (локален), „custom:“ (собствен endpoint) "
+            "или да е облачен модел във вида vendor/model."
         )
 
 
