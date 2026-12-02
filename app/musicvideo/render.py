@@ -80,6 +80,25 @@ def _ass_time(t: float) -> str:
     return f"{int(h)}:{int(m):02d}:{s:05.2f}"
 
 
+LYRIC_LEAD = 0.25  # a line appears this much before it is sung, so the eye is there in time
+LYRIC_HOLD = 1.2   # longest a line stays after it is sung when the next one is far away
+
+
+def lyric_display_spans(lines: list) -> list[tuple[float, float, str]]:
+    """(show, hide, text) per line: shown LYRIC_LEAD s early, kept until the next line takes over,
+    or LYRIC_HOLD s after it ends across an instrumental gap. Lines never overlap."""
+    ordered = sorted((l for l in lines if l.text.strip()), key=lambda l: l.start)
+    spans = []
+    for index, line in enumerate(ordered):
+        show = max(0.0, line.start - LYRIC_LEAD)
+        hide = line.end + LYRIC_HOLD
+        if index + 1 < len(ordered):
+            hide = min(hide, max(0.0, ordered[index + 1].start - LYRIC_LEAD))
+        if hide - show >= 0.15:
+            spans.append((round(show, 3), round(hide, 3), line.text.strip()))
+    return spans
+
+
 def write_lyrics_ass(analysis: SongAnalysis, dest: Path, width: int, height: int) -> Path | None:
     lines = [l for s in analysis.sections for l in s.lines]
     if not lines:
@@ -98,10 +117,10 @@ def write_lyrics_ass(analysis: SongAnalysis, dest: Path, width: int, height: int
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     events = []
-    for line in lines:
-        text = line.text.replace("{", "(").replace("}", ")")
-        events.append(f"Dialogue: 0,{_ass_time(line.start)},{_ass_time(line.end + 0.25)},Lyric,,0,0,0,,"
-                      f"{{\\fad(180,180)}}{text}")
+    for start, end, text in lyric_display_spans(lines):
+        text = text.replace("{", "(").replace("}", ")")
+        events.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Lyric,,0,0,0,,"
+                      f"{{\\fad(90,120)}}{text}")
     dest.write_text(header + "\n".join(events) + "\n", encoding="utf-8")
     return dest
 

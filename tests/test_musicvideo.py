@@ -285,6 +285,16 @@ def test_lyrics_subtitles_have_every_line(tmp_path, analysis):
     assert text.count("Dialogue:") == 5 and "Градът заспива под дъжда" in text
 
 
+def test_lyric_lines_show_early_and_never_overlap():
+    from app.musicvideo.analysis import LyricLine
+    from app.musicvideo.render import lyric_display_spans
+
+    spans = lyric_display_spans([LyricLine("а", 10.0, 12.0), LyricLine("б", 12.1, 14.0), LyricLine("в", 30.0, 31.0)])
+    assert spans[0] == (9.75, 11.85, "а")   # early, handed over to the next line
+    assert spans[1] == (11.85, 15.2, "б")   # instrumental gap: held only LYRIC_HOLD s
+    assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:]))
+
+
 # ---------------------------------------------------------------- service + API
 
 @pytest.fixture
