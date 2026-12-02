@@ -50,6 +50,27 @@ def add_musicvideo_parser(sub: Any) -> None:
     lst = cmds.add_parser("list", help="List clip projects")
     lst.add_argument("--json", action="store_true", dest="as_json")
 
+    shift = cmds.add_parser("shift", help="Free fix: move the lyrics in time (whole text and/or single lines), then rerender")
+    shift.add_argument("name")
+    shift.add_argument("--all", type=float, default=0.0, help="Seconds for the whole text (- earlier, + later)")
+    shift.add_argument("--line", action="append", default=[], metavar="SECTION:N=SECONDS",
+                       help="Move one line on top of --all (ids: musicvideo status NAME --json, sections)")
+    shift.add_argument("--no-render", action="store_true", help="Only store the fix")
+    shift.add_argument("--json", action="store_true", dest="as_json")
+
+    audio = cmds.add_parser("audio", help="Free fix: put the same song with another voice into the finished clip")
+    audio.add_argument("name")
+    audio.add_argument("--song-dir", required=True, help="The song folder of the new version (same length)")
+    audio.add_argument("--json", action="store_true", dest="as_json")
+
+    pub = cmds.add_parser("publish-video", help="Publish folder for a finished video file made elsewhere (MeloForge)")
+    pub.add_argument("--video", required=True, help="The 16:9 MP4")
+    pub.add_argument("--video-9x16", default=None, help="Its 9:16 version, when there is one")
+    pub.add_argument("--song-dir", required=True)
+    pub.add_argument("--source", choices=["visualizer", "loop"], required=True)
+    pub.add_argument("--lyrics-on-screen", action="store_true")
+    pub.add_argument("--no-social", action="store_true", help="Skip Shorts and TikTok")
+
 
 def _print(data: dict[str, Any], as_json: bool) -> None:
     if as_json:
@@ -117,6 +138,27 @@ async def run_musicvideo_command(rt: Any, args: Any) -> int:
             for m in models:
                 state = "ok " if m["available"] else "-- "
                 print(f"{state} {m['id']:45} 5 s ≈ ${m['example_5s_usd']:<6} {m['quality']:12} {m['why_not'] or m['note']}")
+            return 0
+        if args.mv_command == "shift":
+            lines = {}
+            for item in args.line:
+                key, _, value = item.rpartition("=")
+                if not key:
+                    print(f"error: --line wants SECTION:N=SECONDS, got {item}")
+                    return 2
+                lines[key] = float(value)
+            data = await service.set_lyric_shift(args.name, all_seconds=args.all, lines=lines,
+                                                 rerender=not args.no_render, wait=True)
+            _print(data, args.as_json)
+            return 1 if data.get("status") == "failed" else 0
+        if args.mv_command == "audio":
+            _print(await service.replace_audio(args.name, args.song_dir), args.as_json)
+            return 0
+        if args.mv_command == "publish-video":
+            videos = {"16x9": args.video, **({"9x16": args.video_9x16} if args.video_9x16 else {})}
+            manifest = rt.publisher.publish_video(videos, args.song_dir, source=args.source,
+                                                  lyrics_on_screen=args.lyrics_on_screen, social=not args.no_social)
+            print(manifest["folder"])
             return 0
         if args.mv_command == "list":
             clips = service.list()

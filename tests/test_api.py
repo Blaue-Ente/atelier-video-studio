@@ -201,3 +201,12 @@ def test_project_reports_missing_character(client):
     client.put("/api/projects/missing-hero-test", json=project)
     body = client.get("/api/projects/missing-hero-test").json()
     assert body["missing_characters"] == ["ghost-hero"]
+
+
+def test_publish_folder_is_a_setting(client, tmp_path):
+    target = tmp_path / "Публикуване"
+    res = client.put("/api/settings", json={"publish_dir": str(target)})
+    assert res.status_code == 200
+    assert client.get("/api/settings").json()["settings"]["publish_dir"] == str(target)
+    assert client.put("/api/settings", json={"publish_dir": "relative/folder"}).status_code == 400
+    assert client.put("/api/settings", json={"publish_dir": ""}).json()["settings"]["publish_dir"] == ""

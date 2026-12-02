@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -878,3 +879,147 @@ async def test_a_model_without_5_second_clips_is_priced_and_estimated(runtime, m
     service, _ = _service(runtime, monkeypatch)
     created = await service.create({"song_dir": str(song_dir), "mode": "mixed", "budget_usd": 5, **OPTS})
     assert created["estimate"]["known"]
+
+
+# ---------------------------------------------------------------- fixes: lyric shift
+
+def _shift_analysis() -> SongAnalysis:
+    from app.musicvideo.analysis import LyricLine, Section
+
+    verse = Section(id="v1", tag="Verse 1", kind="verse", start=0.0, end=10.0, lines=[
+        LyricLine("едно две", 0.2, 2.0, 1.0, [{"text": "едно", "start": 0.2, "end": 1.0},
+                                             {"text": "две", "start": 1.1, "end": 2.0}]),
+        LyricLine("три", 3.0, 4.0, 1.0)])
+    outro = Section(id="o1", tag="Outro", kind="outro", start=10.0, end=12.0, lines=[LyricLine("край", 11.0, 11.8, 1.0)])
+    return SongAnalysis(duration=12.0, bpm=120, beats_per_bar=4, beats=[], bars=[0.0], bar_energy=[1.0],
+                        sections=[verse, outro], lyric_source="package")
+
+
+def test_shift_lines_moves_lines_and_words_and_stays_inside_the_song():
+    from app.musicvideo.analysis import shift_lines
+
+    original = _shift_analysis()
+    shifted = shift_lines(original, {"all": 0.5, "lines": {"v1:0": -1.0, "o1:0": 2.0}})
+    first, second = shifted.sections[0].lines
+    assert first.start == 0.0 and first.end == pytest.approx(1.5)  # -0.5 overall: clamped at 0
+    assert [w["start"] for w in first.words] == [0.0, pytest.approx(0.6)]
+    assert second.start == pytest.approx(3.5) and second.end == pytest.approx(4.5)
+    last = shifted.sections[1].lines[0]
+    assert last.start == pytest.approx(12.0) and last.end == pytest.approx(12.0)  # clamped at the song's end
+    assert original.sections[0].lines[0].start == 0.2  # the stored analysis is never changed
+
+
+async def test_lyric_shift_rerenders_shifted_text_and_buys_nothing(runtime, monkeypatch, song_dir, fake_image_provider):
+    service, rendered = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS})
+    done = await service.confirm(created["project"], wait=True)
+    assert done["status"] == "done", done["error"]
+    bought = len(fake_image_provider.submitted)
+    before = [l.start for s in rendered["analysis"].sections for l in s.lines]
+    line_key = f"{done['sections'][1]['id']}:0"
+    again = await service.set_lyric_shift(created["project"], all_seconds=0.4, lines={line_key: -0.2},
+                                          rerender=True, wait=True)
+    assert again["status"] == "done", again["error"]
+    assert len(fake_image_provider.submitted) == bought  # free: no new picture
+    after = [l.start for s in rendered["analysis"].sections for l in s.lines]
+    assert after[0] == pytest.approx(before[0] + 0.4 - 0.2) and after[-1] == pytest.approx(before[-1] + 0.4)
+    assert again["lyric_shift"] == {"all": 0.4, "lines": {line_key: -0.2}}
+
+
+async def test_lyric_shift_refuses_unknown_lines_and_big_jumps(runtime, monkeypatch, song_dir, fake_image_provider):
+    service, _ = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS})
+    with pytest.raises(ValidationFailed):
+        await service.set_lyric_shift(created["project"], all_seconds=0, lines={"nope:9": 1.0})
+    with pytest.raises(ValidationFailed):
+        await service.set_lyric_shift(created["project"], all_seconds=11, lines={})
+
+
+def test_api_lyric_shift_validates_and_stores(client, runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    import asyncio
+
+    created = asyncio.run(service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS}))
+    res = client.post(f"/api/musicvideo/{created['project']}/lyric-shift", json={"all": "x"})
+    assert res.status_code == 422
+    res = client.post(f"/api/musicvideo/{created['project']}/lyric-shift", json={"all": -0.3, "rerender": False})
+    assert res.status_code == 200, res.text
+    assert res.json()["lyric_shift"] == {"all": -0.3, "lines": {}}
+
+
+# ---------------------------------------------------------------- fixes: new audio (voice swap)
+
+def _second_song(src: Path, dest: Path, seconds: float) -> Path:
+    shutil.copytree(src, dest)
+    (dest / "master.wav").unlink()
+    subprocess.run([shutil.which("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i",
+                    f"anullsrc=r=44100:cl=stereo:d={seconds}", str(dest / "master.wav")], check=True)
+    return dest
+
+
+def _peak_db(path: Path) -> float:
+    out = subprocess.run([shutil.which("ffmpeg"), "-v", "info", "-i", str(path), "-map", "0:a:0", "-af", "volumedetect",
+                          "-f", "null", "-"], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace").stderr
+    value = out.split("max_volume:")[1].split("dB")[0].strip()
+    return -200.0 if value == "-inf" else float(value)
+
+
+async def test_new_audio_replaces_only_the_sound_of_a_finished_clip(runtime, monkeypatch, song_dir, fake_image_provider,
+                                                                     tmp_path):
+    service, _ = _service(runtime, monkeypatch)
+    published = []
+    monkeypatch.setattr(runtime.publisher, "publish_clip",
+                        lambda name, **kw: published.append(name) or {"folder": str(tmp_path / "pub")})
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS})
+    with pytest.raises(ValidationFailed):  # not finished yet
+        await service.replace_audio(created["project"], str(song_dir))
+    done = await service.confirm(created["project"], wait=True)
+    video = Path(done["outputs"]["video"])
+    subprocess.run([shutil.which("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=green:s=320x180:r=30:d=30",
+                    "-i", str(song_dir / "master.wav"), "-shortest", "-c:v", "libx264", "-c:a", "aac", str(video)], check=True)
+    assert _peak_db(video) > -30  # the click track is loud
+    bought = len(fake_image_provider.submitted)
+
+    with pytest.raises(ValidationFailed):  # a song of another length does not fit the clip
+        await service.replace_audio(created["project"], str(_second_song(song_dir, tmp_path / "short", 20)))
+    swapped = await service.replace_audio(created["project"], str(_second_song(song_dir, tmp_path / "quiet", 30)))
+    assert _peak_db(video) < -80  # the new (silent) voice is in
+    assert swapped["song"]["folder"] == str((tmp_path / "quiet").resolve())
+    assert swapped["sections"] == done["sections"]  # the analysis (and every picture) is kept
+    assert len(fake_image_provider.submitted) == bought
+    job = swapped["publish_job"]  # the folder is redone in the background: the call returns in seconds
+    for _ in range(100):
+        if runtime.publisher.job(job["id"])["status"] != "running":
+            break
+        await asyncio.sleep(0.05)
+    assert runtime.publisher.job(job["id"])["status"] == "done"
+    assert published == [created["project"], created["project"]]  # after the clip, and again with the new voice
+
+
+def test_api_new_audio_needs_a_song_folder(client, runtime, monkeypatch, song_dir):
+    import asyncio
+
+    service, _ = _service(runtime, monkeypatch)
+    created = asyncio.run(service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS}))
+    assert client.post(f"/api/musicvideo/{created['project']}/audio", json={}).status_code == 422
+    res = client.post(f"/api/musicvideo/{created['project']}/audio", json={"song_dir": str(song_dir)})
+    assert res.status_code == 400 and "готов клип" in res.text
+
+
+def test_cli_fixes_shift_audio_and_publish_video(runtime, monkeypatch, song_dir, capsys):
+    import asyncio
+
+    from app import cli
+
+    monkeypatch.setattr(cli, "build_runtime", lambda **kw: runtime)
+    service, _ = _service(runtime, monkeypatch)
+    created = asyncio.run(service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS}))
+    key = f"{created['sections'][1]['id']}:0"
+    assert cli.main(["musicvideo", "shift", created["project"], "--all", "0.5", "--line", f"{key}=-0.25", "--no-render",
+                     "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["lyric_shift"] == {"all": 0.5, "lines": {key: -0.25}}
+    assert cli.main(["musicvideo", "audio", created["project"], "--song-dir", str(song_dir)]) == 2
+    assert "готов клип" in capsys.readouterr().out
+    assert cli.main(["musicvideo", "publish-video", "--video", str(song_dir / "none.mp4"), "--song-dir", str(song_dir),
+                     "--source", "visualizer"]) == 2

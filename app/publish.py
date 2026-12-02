@@ -26,6 +26,7 @@ TTS_LICENSES = {
     "vibevoice": "VibeVoice: лиценз само за изследвания, НЕ за публикуване",
 }
 FONT = Path("C:/Windows/Fonts/arialbd.ttf")
+VIDEO_SOURCES = {"visualizer": "визуализация", "loop": "сцена в цикъл"}  # finished videos MeloForge sends
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
 
@@ -180,9 +181,10 @@ class Publisher:
         from app.musicvideo.service import MODE_LABEL
 
         options = data["options"]
-        mode = MODE_LABEL.get(options.get("mode_used") or options.get("mode"), "клип")
+        mode = options.get("label") or MODE_LABEL.get(options.get("mode_used") or options.get("mode"), "клип")
         stamp_part = data["name"].rsplit("-", 2)[-2:] if re.search(r"-\d{8}-\d{6}$", data["name"]) else [data["name"][-20:]]
-        return self.root() / "Клипове" / safe_name(data["title"]) / f"Клип {mode} {'-'.join(stamp_part)}"
+        # <root>\<song>\<one folder per clip>: everything made for a song sits together.
+        return self.root() / safe_name(data["title"]) / f"Клип {mode} {'-'.join(stamp_part)}"
 
     # ------------------------------------------------------------ ffmpeg helpers (CPU only)
     def _ff(self, args: list[str], timeout: float = 1800) -> None:
@@ -427,22 +429,80 @@ class Publisher:
         return "\n".join(lines) + "\n"
 
     # ------------------------------------------------------------ music-video clips
-    def publish_clip(self, name: str, *, vertical: bool = True, social: bool = True) -> dict[str, Any]:
+    def publish_clip(self, name: str, *, vertical: bool = True, social: bool = True,
+                     progress: Callable[[int, str], None] | None = None) -> dict[str, Any]:
         service = self.rt.musicvideo
         data = service.load(name)
         video = Path(str((data.get("outputs") or {}).get("video") or ""))
         if data.get("status") != "done" or not video.is_file():
             raise ValidationFailed(f"Клипът „{name}“ още не е готов.")
+        stored = data
+        if data.get("lyric_shift") and data.get("analysis"):  # the user's text timing fix reaches subtitles and Shorts
+            data = {**data, "analysis": service.effective_analysis(data).to_dict()}
+        manifest = self._clip_files(data, video, vertical=vertical, social=social, progress=progress,
+                                    head={"project": name, "kind": "clip"})
+        stored["outputs"] = {**(stored.get("outputs") or {}), "publish_folder": manifest["folder"]}
+        service.save(stored)  # the stored analysis keeps the times as heard; the fix stays in lyric_shift
+        return manifest
+
+    def publish_video(self, videos: dict[str, str], song_dir: str, *, source: str, lyrics_on_screen: bool = False,
+                      video_model: str = "", social: bool = True,
+                      progress: Callable[[int, str], None] | None = None) -> dict[str, Any]:
+        """The same publish folder for a finished video made elsewhere (MeloForge's visualizer or AI-scene loop):
+        the MP4s plus the song package they were made from. The song's parts and lines come from the package's
+        sung timing; without it there are no subtitles (a guess would be wrong on screen)."""
+        import time
+
+        from app.musicvideo.analysis import analyse
+        from app.musicvideo.package import load_package
+
+        if source not in VIDEO_SOURCES:
+            raise ValidationFailed(f"Unknown video source: {source}")
+        wide = Path(str(videos.get("16x9") or ""))
+        tall = Path(str(videos["9x16"])) if videos.get("9x16") else None
+        for path in (wide, tall):
+            if path is not None and (not path.is_file() or path.suffix.lower() != ".mp4"):
+                raise ValidationFailed(f"Видеото не е намерено: {path}")
+        package = load_package(song_dir)
+        if progress:
+            progress(2, "чета песента")
+        try:
+            analysis = analyse(package, ffmpeg_binary=self.rt.ffmpeg.binary).to_dict()
+        except Exception:  # too short or unreadable: publish without parts and lines
+            analysis = {"duration": self.rt.ffmpeg.probe_duration(wide), "sections": [], "lyric_source": "estimate"}
+        if analysis.get("lyric_source") == "estimate":
+            for section in analysis.get("sections") or []:
+                section["lines"] = []
+        data = {"name": f"{safe_name(package.title, 40)}-{time.strftime('%Y%m%d-%H%M%S')}", "title": package.title,
+                "status": "done",
+                "options": {"aspect": "16:9", "mode": source, "label": VIDEO_SOURCES[source],
+                            "lyrics_on_screen": lyrics_on_screen, "video_model": video_model},
+                "song": package.to_dict(), "analysis": analysis, "shots": [], "script": None}
+        return self._clip_files(data, wide, vertical=True, social=social, progress=progress, tall=tall,
+                                head={"project": None, "kind": "video", "source": source})
+
+    def _clip_files(self, data: dict[str, Any], video: Path, *, vertical: bool, social: bool,
+                    progress: Callable[[int, str], None] | None, head: dict[str, Any],
+                    tall: Path | None = None) -> dict[str, Any]:
+        def step(pct: int, stage: str) -> None:
+            if progress:
+                progress(pct, stage)
+
         folder = self.clip_folder(data)
         folder.mkdir(parents=True, exist_ok=True)
         title = data["title"]
         base = safe_name(title)
         files: dict[str, str] = {}
         aspect = data["options"]["aspect"]
+        step(5, "копирам видеото")
         own = folder / f"{base} {aspect.replace(':', 'x')}.mp4"
         shutil.copy2(video, own)
         files["video_" + aspect.replace(":", "x")] = own.name
-        if vertical and aspect == "16:9":
+        if tall is not None:  # a 9:16 made for the screen beats a crop of the 16:9
+            shutil.copy2(tall, folder / f"{base} 9x16.mp4")
+            files["video_9x16"] = f"{base} 9x16.mp4"
+        elif vertical and aspect == "16:9":
+            step(10, "правя 9:16")
             vertical_dest = folder / f"{base} 9x16.mp4"
             self._vertical_from(video, vertical_dest)
             files["video_9x16"] = vertical_dest.name
@@ -458,6 +518,7 @@ class Publisher:
                 image = Path(self.rt.gallery.get(thumb_shot["asset_id"]).path)
             except Exception:
                 image = None
+        step(30, "миниатюра")
         thumb = folder / "миниатюра.jpg"
         self._thumbnail(thumb, title, image=image, video=video, at=float(chorus["start"]) + 1 if chorus else duration * 0.3)
         files["thumbnail"] = thumb.name
@@ -476,27 +537,45 @@ class Publisher:
                 shutil.copy2(src, music_dir / f"{base}{src.suffix}")
                 files["music"] = f"музика/{base}{src.suffix}"
         (folder / "публикуване.txt").write_text(self._clip_text(data, duration), encoding="utf-8")
-        (folder / "източници и лицензи.txt").write_text(self._clip_sources(data), encoding="utf-8")
+        sources = self._video_sources(data) if head["kind"] == "video" else self._clip_sources(data)
+        (folder / "източници и лицензи.txt").write_text(sources, encoding="utf-8")
         files["publish_text"] = "публикуване.txt"
         files["sources"] = "източници и лицензи.txt"
         warnings: list[str] = []
         if social:
-            self._clip_social(data, video, folder, duration, lyric_lines, files, warnings)
-        manifest = {"project": name, "kind": "clip", "title": title, "folder": str(folder), "files": files,
-                    "duration": round(duration, 2)}
+            self._clip_social(data, tall or video, folder, duration, lyric_lines, files, warnings,
+                              portrait=tall is not None or aspect == "9:16", step=step)
+        manifest = {**head, "title": title, "folder": str(folder), "files": files, "duration": round(duration, 2)}
         if warnings:
             manifest["warnings"] = warnings
         (folder / "publish.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-        data["outputs"] = {**(data.get("outputs") or {}), "publish_folder": str(folder)}
-        service.save(data)
+        step(100, "готово")
         return manifest
 
+    def _video_sources(self, data: dict[str, Any]) -> str:
+        options = data.get("options") or {}
+        song = data.get("song") or {}
+        if options.get("mode") == "loop":
+            model = options.get("video_model") or "AI видео модел"
+            video = [f"- Една AI сцена ({model}), повторена в цикъл в MeloForge. Генерирано с AI; важат условията на "
+                     "доставчика/модела."]
+        else:
+            video = ["- Визуализация на звука, направена локално в MeloForge (FFmpeg); без AI картини."]
+        lines = ["ИЗТОЧНИЦИ И ЛИЦЕНЗИ", "", "Песен",
+                 f"- „{data['title']}“, създадена в MeloForge (ACE-Step 1.5). Стил: {song.get('prompt') or song.get('genre') or '-'}",
+                 "- Музиката и гласът са генерирани с AI; проверете условията на ACE-Step и на гласовия модел "
+                 "(Seed-VC при клониран глас) преди търговска употреба.", "", "Видео", *video, "",
+                 "Бележка: при качване отбележи съдържанието като синтетично (AI)."]
+        return "\n".join(lines) + "\n"
+
     def _clip_social(self, data: dict[str, Any], video: Path, folder: Path, duration: float,
-                     lyric_lines: list[tuple[float, float, str]], files: dict[str, str], warnings: list[str]) -> None:
+                     lyric_lines: list[tuple[float, float, str]], files: dict[str, str], warnings: list[str],
+                     *, portrait: bool | None = None, step: Callable[[int, str], None] | None = None) -> None:
         """Shorts\\ (2-3 vertical parts under a minute) and TikTok\\ (the whole song 9:16), both with the song
         text on screen unless the clip already shows it, plus ready texts for each platform."""
         options = data.get("options") or {}
-        portrait = options.get("aspect") == "9:16"
+        if portrait is None:
+            portrait = options.get("aspect") == "9:16"
         burned = bool(options.get("lyrics_on_screen")) or options.get("mode_used") == "lyrics"
         lyrics = None if burned else lyric_lines
         title = data["title"]
@@ -513,6 +592,8 @@ class Publisher:
         if windows:
             shorts_dir.mkdir(exist_ok=True)
         for number, part in enumerate(windows, 1):
+            if step:
+                step(40 + int(40 * (number - 1) / len(windows)), f"Short {number}/{len(windows)}")
             dest = shorts_dir / f"{base} Short {number} - {safe_name(part['label'])}.mp4"
             try:
                 self._vertical_cut(video, dest, start=part["start"], length=part["end"] - part["start"],
@@ -540,6 +621,8 @@ class Publisher:
 
         tiktok_dir = folder / "TikTok"
         tiktok_dir.mkdir(exist_ok=True)
+        if step:
+            step(82, "TikTok")
         length = min(duration, TIKTOK_MAX)
         dest = tiktok_dir / f"{base} TikTok.mp4"
         try:
@@ -601,7 +684,68 @@ class Publisher:
         lines += ["", "Бележка: при качване отбележи съдържанието като синтетично (AI)."]
         return "\n".join(lines) + "\n"
 
+    # ------------------------------------------------------------ background jobs (publishing takes minutes on the CPU)
+    def start_job(self, *, project: str | None = None, videos: dict[str, str] | None = None, song_dir: str = "",
+                  source: str = "", lyrics_on_screen: bool = False, video_model: str = "",
+                  social: bool = True) -> dict[str, Any]:
+        """Start publishing a clip project or a finished video file in the background; poll ``job()``.
+        Only the progress view lives in memory: the folder on disk is the result."""
+        import threading
+        import uuid
+
+        if project:
+            data = self.rt.musicvideo.load(project)
+            if data.get("status") != "done":
+                raise ValidationFailed(f"Клипът „{project}“ още не е готов.")
+        else:
+            if source not in VIDEO_SOURCES:
+                raise ValidationFailed(f"Unknown video source: {source}")
+            for key, path in (videos or {}).items():
+                if key not in ("16x9", "9x16") or not Path(str(path)).is_file():
+                    raise ValidationFailed(f"Видеото не е намерено: {path}")
+            if not (videos or {}).get("16x9"):
+                raise ValidationFailed("Липсва видеото 16:9.")
+        job: dict[str, Any] = {"id": uuid.uuid4().hex[:12], "project": project, "status": "running", "pct": 0,
+                               "stage": "започвам", "folder": None, "error": None, "manifest": None}
+        self._jobs[job["id"]] = job
+
+        def progress(pct: int, stage: str) -> None:
+            job.update(pct=int(pct), stage=stage)
+
+        def run() -> None:
+            try:
+                if project:
+                    manifest = self.publish_clip(project, progress=progress)
+                else:
+                    manifest = self.publish_video(videos or {}, song_dir, source=source, lyrics_on_screen=lyrics_on_screen,
+                                                  video_model=video_model, social=social, progress=progress)
+                job.update(status="done", pct=100, stage="готово", folder=manifest["folder"], manifest=manifest)
+            except Exception as exc:  # reported to the poller, never lost in a thread
+                job.update(status="failed", stage="грешка", error=getattr(exc, "message", None) or f"{type(exc).__name__}: {exc}")
+
+        threading.Thread(target=run, daemon=True, name=f"publish-{job['id']}").start()
+        return dict(job)
+
+    @property
+    def _jobs(self) -> dict[str, dict[str, Any]]:
+        if not hasattr(self, "_job_table"):
+            self._job_table: dict[str, dict[str, Any]] = {}
+        return self._job_table
+
+    def job(self, job_id: str) -> dict[str, Any] | None:
+        job = self._jobs.get(job_id)
+        return dict(job) if job else None
+
     # ------------------------------------------------------------ opening
+    def open_inside(self, folder: str) -> Path:
+        """Open a folder in Explorer, but only one inside the publish root (callers pass paths over HTTP)."""
+        root = self.root().resolve()
+        target = Path(folder).expanduser().resolve()
+        if target != root and root not in target.parents:
+            raise ValidationFailed("Отварят се само папки от папката за публикуване.")
+        self.open(target)
+        return target
+
     def open(self, folder: Path) -> None:
         if not folder.exists():
             raise ValidationFailed(f"Папката още не съществува: {folder}")

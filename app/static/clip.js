@@ -179,8 +179,52 @@ function renderClip() {
       <button type="button" id="mv_open" class="primary">Отвори папката</button>
       <button type="button" id="mv_publish" class="ghost" title="Клипът 16:9 и 9:16, 2–3 Shorts и видео за TikTok, с готови текстове">Подготви отново за публикуване</button>
     </p>
-    ${(d.outputs || {}).publish_folder ? `<p class="hint">${mvEsc(d.outputs.publish_folder)}</p>` : ""}` : "";
+    ${(d.outputs || {}).publish_folder ? `<p class="hint">${mvEsc(d.outputs.publish_folder)}</p>` : ""}
+    ${mvFixes(d)}` : "";
   bindClipActions(d);
+}
+
+// Free fixes of a finished clip: text timing and a new voice. Nothing is generated again.
+function mvFixes(d) {
+  const shift = d.lyric_shift || { all: 0, lines: {} };
+  const rows = (d.sections || []).flatMap((s) => (s.lines || []).map((l, i) => {
+    const key = `${s.id}:${i}`;
+    const value = (shift.lines || {})[key] || 0;
+    return `<li><span class="mv-fix-time">${mvTime(l.start)}</span><span class="mv-fix-line">${mvEsc(l.text)}</span>
+      <input type="number" step="0.1" min="-5" max="5" value="${value}" data-line="${mvEsc(key)}" aria-label="Измести реда в секунди"></li>`;
+  })).join("");
+  return `
+    <details class="mv-fix" ${shift.all || Object.keys(shift.lines || {}).length ? "open" : ""}>
+      <summary>Текстът не съвпада с пеенето</summary>
+      <label>Целият текст <input type="number" id="mv_shift_all" step="0.1" min="-10" max="10" value="${shift.all || 0}"> s
+        <span class="hint">минус: по-рано, плюс: по-късно</span></label>
+      ${rows ? `<details><summary>Само един ред</summary><ol class="mv-fix-lines">${rows}</ol></details>` : ""}
+      <button type="button" id="mv_shift_apply" class="primary">Приложи и обнови монтажа (безплатно)</button>
+      <p class="hint">Картините и видеото остават същите; монтажът се прави наново на процесора.</p>
+    </details>
+    <details class="mv-fix">
+      <summary>Смени гласа</summary>
+      <p class="hint">Същата песен с друг глас (Voice Swap в MeloForge). Сменя се само звукът; картините и текстът остават.
+        Песента трябва да е със същата дължина.</p>
+      <label>Папка на песента <input type="text" id="mv_audio_dir" placeholder="папката със song.json" value="${mvEsc((d.song || {}).folder || "")}"></label>
+      <button type="button" id="mv_audio_apply" class="ghost">Смени звука (безплатно)</button>
+    </details>`;
+}
+
+// Publishing takes minutes (Shorts, TikTok on the CPU): run it as a background job and show its progress.
+async function mvPublishJob(d, button) {
+  const label = button.textContent;
+  button.disabled = true;
+  try {
+    let job = await api("/api/publish/jobs", { method: "POST", body: JSON.stringify({ project: d.project }) });
+    while (job.status === "running") {
+      button.textContent = `Подготвям… ${job.pct || 0}% · ${job.stage || ""}`;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      job = await api(`/api/publish/jobs/${encodeURIComponent(job.id)}`);
+    }
+    if (job.status === "failed") throw new Error(job.error || "Подготовката не стана.");
+    await openClip(d.project);
+  } catch (e) { alert(e.message); button.disabled = false; button.textContent = label; }
 }
 
 const MV_BREAKDOWN = { writer: "Сценарист", stills: "Кадри", "video clips": "Видео кадри", "lip-sync": "Пеещи кадри" };
@@ -402,12 +446,31 @@ function bindClipActions(d) {
   if (open) open.addEventListener("click", () =>
     api(`/api/musicvideo/${encodeURIComponent(d.project)}/open`, { method: "POST" }).catch((e) => alert(e.message)));
   const pub = $("mv_publish");
-  if (pub) pub.addEventListener("click", async () => {
-    pub.disabled = true;
+  if (pub) pub.addEventListener("click", () => mvPublishJob(d, pub));
+  const shiftApply = $("mv_shift_apply");
+  if (shiftApply) shiftApply.addEventListener("click", async () => {
+    const lines = {};
+    document.querySelectorAll("#mv-result [data-line]").forEach((input) => {
+      const value = Number(input.value);
+      if (value) lines[input.dataset.line] = value;
+    });
+    shiftApply.disabled = true;
     try {
-      await api(`/api/musicvideo/${encodeURIComponent(d.project)}/publish`, { method: "POST" });
+      await api(`/api/musicvideo/${encodeURIComponent(d.project)}/lyric-shift`, { method: "POST",
+        body: JSON.stringify({ all: Number($("mv_shift_all").value) || 0, lines, rerender: true }) });
       await openClip(d.project);
-    } catch (e) { alert(e.message); pub.disabled = false; }
+    } catch (e) { alert(e.message); shiftApply.disabled = false; }
+  });
+  const audioApply = $("mv_audio_apply");
+  if (audioApply) audioApply.addEventListener("click", async () => {
+    const folder = $("mv_audio_dir").value.trim();
+    if (!folder) return;
+    audioApply.disabled = true;
+    audioApply.textContent = "Сменям звука…";
+    try {
+      await api(`/api/musicvideo/${encodeURIComponent(d.project)}/audio`, { method: "POST", body: JSON.stringify({ song_dir: folder }) });
+      await openClip(d.project);
+    } catch (e) { alert(e.message); audioApply.disabled = false; audioApply.textContent = "Смени звука (безплатно)"; }
   });
   const btn = $("mv_confirm");
   if (btn) {

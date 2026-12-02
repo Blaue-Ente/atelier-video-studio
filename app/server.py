@@ -228,6 +228,7 @@ def create_app(
         payload = await request.json()
         allowed = {
             "output_dir",
+            "publish_dir",
             "default_provider",
             "default_model",
             "default_image_provider",
@@ -247,6 +248,11 @@ def create_app(
         patch = {k: payload[k] for k in allowed if k in payload}
         from app.settings_store import WRITER_TIERS
 
+        if "publish_dir" in patch:
+            folder = str(patch["publish_dir"] or "").strip()
+            if folder and not Path(folder).expanduser().is_absolute():
+                raise ValidationFailed("Папката за публикуване трябва да е пълен път (с буква на диска).")
+            patch["publish_dir"] = folder
         if "writer_default_tier" in patch and patch["writer_default_tier"] not in WRITER_TIERS:
             raise ValidationFailed("Непознато ниво на сценариста.")
         if "writer_tiers" in patch and not isinstance(patch["writer_tiers"], dict):
@@ -964,6 +970,34 @@ def create_app(
             data = _json.loads(manifest.read_text(encoding="utf-8"))
         return {"folder": str(folder), "exists": folder.is_dir(), "manifest": data}
 
+    # Declared before /api/publish/{name}: "jobs" and "open" are not project names.
+    @app.post("/api/publish/jobs")
+    async def publish_job_start(request: Request) -> dict[str, Any]:
+        """Publish in the background: {"project": name} for a clip, or a finished video file
+        {"videos": {"16x9": path, "9x16": path}, "song_dir": path, "source": "visualizer"|"loop", ...}."""
+        payload = await _json_or_empty(request)
+        videos = payload.get("videos") or {}
+        if not isinstance(videos, dict):
+            raise HTTPException(status_code=422, detail="videos must be an object")
+        return _rt(request).publisher.start_job(
+            project=str(payload["project"]) if payload.get("project") else None,
+            videos={str(k): str(v) for k, v in videos.items()}, song_dir=str(payload.get("song_dir") or ""),
+            source=str(payload.get("source") or ""), lyrics_on_screen=bool(payload.get("lyrics_on_screen")),
+            video_model=str(payload.get("video_model") or ""), social=payload.get("social", True) is not False)
+
+    @app.get("/api/publish/jobs/{job_id}")
+    async def publish_job(request: Request, job_id: str) -> dict[str, Any]:
+        job = _rt(request).publisher.job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Unknown publish job (Atelier was restarted?).")
+        return job
+
+    @app.post("/api/publish/open")
+    async def publish_open_folder(request: Request) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        folder = _rt(request).publisher.open_inside(str(payload.get("folder") or ""))
+        return {"ok": True, "folder": str(folder)}
+
     @app.get("/api/publish/{name}")
     async def publish_info(request: Request, name: str) -> dict[str, Any]:
         return _publish_info(_rt(request).publisher.folder_for(name))
@@ -1015,6 +1049,28 @@ def create_app(
     async def musicvideo_pick(request: Request, name: str, shot_id: str) -> dict[str, Any]:
         payload = await _json_or_empty(request)
         return await _rt(request).musicvideo.pick_picture(name, shot_id, str(payload.get("asset_id") or ""))
+
+    @app.post("/api/musicvideo/{name}/lyric-shift")
+    async def musicvideo_lyric_shift(request: Request, name: str) -> dict[str, Any]:
+        """Free text timing fix: {"all": s, "lines": {"<section>:<n>": s}, "rerender": true}."""
+        payload = await _json_or_empty(request)
+        lines = payload.get("lines") or {}
+        if not isinstance(lines, dict):
+            raise HTTPException(status_code=422, detail="lines must be an object")
+        try:
+            return await _rt(request).musicvideo.set_lyric_shift(
+                name, all_seconds=float(payload.get("all") or 0), lines={str(k): float(v) for k, v in lines.items()},
+                rerender=payload.get("rerender", True) is not False)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Времената трябва да са числа в секунди.") from exc
+
+    @app.post("/api/musicvideo/{name}/audio")
+    async def musicvideo_audio_replace(request: Request, name: str) -> dict[str, Any]:
+        """Free fix: the same song with another voice (a MeloForge voice swap) goes into the finished clip."""
+        payload = await _json_or_empty(request)
+        if not str(payload.get("song_dir") or "").strip():
+            raise HTTPException(status_code=422, detail="song_dir is required (the folder MeloForge exported).")
+        return await _rt(request).musicvideo.replace_audio(name, str(payload["song_dir"]))
 
     @app.post("/api/musicvideo/{name}/rerender")
     async def musicvideo_rerender(request: Request, name: str) -> dict[str, Any]:

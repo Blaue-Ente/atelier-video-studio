@@ -102,10 +102,42 @@ class SongAnalysis:
                            for l in s.get("lines") or []])
             for s in data.get("sections") or []
         ]
-        return cls(duration=float(data["duration"]), bpm=float(data["bpm"]), beats_per_bar=int(data["beats_per_bar"]),
+        return cls(duration=float(data["duration"]), bpm=float(data.get("bpm") or 120),
+                   beats_per_bar=int(data.get("beats_per_bar") or 4),
                    beats=list(data.get("beats") or []), bars=list(data.get("bars") or []),
                    bar_energy=list(data.get("bar_energy") or []), sections=sections,
                    lyric_source=str(data.get("lyric_source") or "estimate"), warnings=list(data.get("warnings") or []))
+
+
+SHIFT_ALL_MAX = 10.0   # seconds the whole text may move
+SHIFT_LINE_MAX = 5.0   # seconds one line may move on top of that
+
+
+def line_key(section: Section, index: int) -> str:
+    """How a fix names one lyric line: its section id and its place in the section."""
+    return f"{section.id}:{index}"
+
+
+def shift_lines(analysis: SongAnalysis, shift: dict[str, Any] | None) -> SongAnalysis:
+    """A copy of the analysis with the user's timing fix applied to line and word times: ``all`` moves every
+    line, ``lines`` moves single lines (by ``line_key``) on top of that. Times stay inside the song."""
+    copy = SongAnalysis.from_dict(analysis.to_dict())
+    if not shift:
+        return copy
+    every = float(shift.get("all") or 0)
+    nudges = {str(k): float(v) for k, v in (shift.get("lines") or {}).items()}
+
+    def move(t: float, by: float) -> float:
+        return min(copy.duration, max(0.0, t + by))
+
+    for section in copy.sections:
+        for index, line in enumerate(section.lines):
+            by = every + nudges.get(line_key(section, index), 0.0)
+            if not by:
+                continue
+            line.start, line.end = move(line.start, by), move(line.end, by)
+            line.words = [{**w, "start": move(float(w["start"]), by), "end": move(float(w["end"]), by)} for w in line.words]
+    return copy
 
 
 # ---------------------------------------------------------------- audio
