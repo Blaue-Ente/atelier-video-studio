@@ -11,6 +11,7 @@
   - `източници и лицензи.txt`.
 
   „Отвори папката“ buttons on projects and clips. Old projects: `python -m app publish --all` (`--clips` for clips). Setting `publish_dir`.
+- **Clip publish folders also hold Shorts and a TikTok video**: `Shorts\` gets 2–3 vertical parts (20–59 s, the chorus first, then a bridge or verse, never overlapping) and `shorts.txt` with a title and description for each; `TikTok\` gets the whole song in 9:16 (at most 10 min) and `tiktok.txt` with a caption and hashtags. Both show the song text on screen unless the clip already does. CPU only; `--no-social` skips them.
 - ffmpeg error messages with Cyrillic paths are decoded as UTF-8 instead of crashing the reader thread.
 - **Клип** (music video mode, `docs/musicvideo.md`): a MeloForge song folder in, a clip out. Atelier listens to the song (beat grid, bars on the kick, energy, sections, lyric times via Whisper on the vocal stem aligned to the known lyrics), cuts on bar lines, lets the writer script every shot from the song as data, and renders with the song as the only sound and no drift. Modes A stills / B mixed (video in the choruses) / C all video; a budget turns the least important clips back into stills; nothing paid before confirmation. API `/api/musicvideo`, CLI `python -m app musicvideo`.
 - The local writer tier defaults to `ollama:qwen2.5:7b` (`gemma4:12b` is no longer installed).
