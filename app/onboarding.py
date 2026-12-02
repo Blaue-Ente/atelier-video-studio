@@ -402,6 +402,10 @@ def run_onboarding(argv: list[str] | None, *, root: Path, catalog_path: Path, st
     hw = probe(root)
     ctx = context(root, catalog, Path(args.tools_dir) if args.tools_dir else None)
     ctx["env_file"] = str(env_file)
+    for key in catalog.get("paths") or {}:  # a folder pinned in the app's .env wins over the default
+        pinned = env_value(key.upper(), ctx)
+        if pinned:
+            ctx[key] = _expand(pinned, ctx)
     only = set(args.only.split(",")) if args.only else None
     plan = make_plan(catalog, hw, ctx, only)
 
