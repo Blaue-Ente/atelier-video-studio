@@ -14,9 +14,11 @@ def add_musicvideo_parser(sub: Any) -> None:
 
     create = cmds.add_parser("create", help="Analyse the song, plan shots and estimate (confirm to spend)")
     create.add_argument("--song-dir", required=True)
-    create.add_argument("--mode", choices=["stills", "mixed", "video"], default="mixed")
+    create.add_argument("--mode", choices=["stills", "mixed", "video", "lyrics"], default="mixed",
+                        help="lyrics = lyrics clip: few reused pictures, words in time with the song (needs Vork)")
     create.add_argument("--aspect", choices=["16x9", "9x16"], default="16x9")
-    create.add_argument("--lyrics", action="store_true", dest="lyrics_on_screen", help="Show the lyrics on screen")
+    create.add_argument("--lyrics", action="store_true", default=None, dest="lyrics_on_screen",
+                        help="Show the lyrics on screen (always on in lyrics mode)")
     create.add_argument("--local", action="store_true", dest="local_only", help="Free: local writer and local stills")
     create.add_argument("--budget", type=float, default=None, dest="budget_usd")
     create.add_argument("--notes", default="", help="Producer notes for the writer")

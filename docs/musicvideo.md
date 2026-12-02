@@ -43,6 +43,26 @@ sound, and the picture never drifts from it.
 
 Nothing paid starts before confirmation. The writer runs after confirmation, too.
 
+## Lyrics clip (`mode: "lyrics"`)
+
+A lyric video: few pictures, many cuts, the words of the song appearing as they are sung. It needs Vork
+(`Tools/vork/vork.exe`, `%LOCALAPPDATA%\Programs\vork` or `VORK_BIN`); without it `create` refuses.
+
+- **Cuts and pictures.** A cut every 1–2 bars (about 2.5 s). Only 8–12 pictures are made, one per "look"; each
+  is reused. All choruses share theirs and replay them in the same order, as do all verses; intro, bridge and
+  outro have their own. The writer picks one silhouette subject per look and one two-colour palette for the clip.
+  Pictures cost only once each (free with `local_only`: ComfyUI FLUX.2 klein).
+- **Pictures.** Flat duotone silhouettes, the subject small at one edge, one seamless open side for the words.
+  After a picture is made Atelier measures which side is really empty and whether it is light or dark; the
+  words go there, dark on light and light on dark.
+- **Words.** Line times come from the package (`lyric_timing`); when a line carries `words` (MeloForge forced
+  alignment), each word fades in at its sung time, else the line's words are spread by length. A line shows
+  0.25 s early and is split at every cut, so each part sits in its own picture's empty side. Punctuation is
+  not drawn (Vork would show it before its word).
+- **Render.** The whole clip is one Vork 2D scene (`<project>/vork/scene.json`): slow push or pull and a small
+  drift per shot. FFmpeg then adds the song, light grain, a grade and a vignette (≤ 6 Mbit/s).
+- Lip-sync, AI video and parallax are off in this mode; `lyrics_on_screen` is on unless set to `false`.
+
 ## API (http://127.0.0.1:8765)
 
 Call it from a backend. Atelier sends no CORS headers.
@@ -61,7 +81,7 @@ stills and clips are kept.
 ## CLI
 
 ```
-python -m app musicvideo create --song-dir <folder> [--mode mixed] [--local] [--budget 1.05] [--lyrics] [--aspect 9x16] [--notes "..."] [--confirm]
+python -m app musicvideo create --song-dir <folder> [--mode stills|mixed|video|lyrics] [--local] [--budget 1.05] [--lyrics] [--aspect 9x16] [--notes "..."] [--confirm]
 python -m app musicvideo confirm <project>
 python -m app musicvideo status <project>
 python -m app musicvideo list

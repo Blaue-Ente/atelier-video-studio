@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -17,7 +19,7 @@ from app.musicvideo.lipsync import FalLipsync, get_model as get_lipsync_model, m
 from app.musicvideo.package import load_package
 from app.musicvideo.render import render_clip, sync_report
 from app.musicvideo.script import full_prompt, motion_prompt, write_script
-from app.musicvideo.shots import MODES, Shot, fit_budget, fit_clip_seconds, plan_shots
+from app.musicvideo.shots import MODES, Shot, fit_budget, fit_clip_seconds, plan_lyric_shots, plan_shots
 from app.providers.fal import DEFAULT_I2V_MODEL
 from app.storyboard import NEGATIVE_STILL
 
@@ -57,7 +59,32 @@ def _slug(text: str) -> str:
     return f"{base}-{time.strftime('%Y%m%d-%H%M%S')}"
 
 
-MODE_LABEL = {"stills": "кадри", "mixed": "смесен", "video": "видео"}
+MODE_LABEL = {"stills": "кадри", "mixed": "смесен", "video": "видео", "lyrics": "текстов"}
+
+
+def process_alive(pid: int) -> bool:
+    """True while process `pid` runs. Never sends it a signal (os.kill(pid, 0) would end it on Windows)."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def clip_file_name(data: dict[str, Any]) -> str:
@@ -128,6 +155,7 @@ class MusicVideoService:
         self.recogniser = None  # set by tests; None = faster-whisper when a vocal stem exists
         self.lipsync_runner = None  # set by tests; None = fal.ai
         self.depth_fn = None  # set by tests; None = Depth Anything V2 Small on the CPU
+        self.vork = None  # set by tests; None = the Vork binary of the kit
 
     # ------------------------------------------------------------ storage
     def _file(self, name: str) -> Path:
@@ -140,7 +168,9 @@ class MusicVideoService:
         if not path.is_file():
             raise AtelierError(f"Clip project '{name}' not found.", code="not_found", status_code=404)
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("status") == "running" and name not in self._tasks:
+        pid = data.get("run_pid")
+        elsewhere = isinstance(pid, int) and pid != os.getpid() and process_alive(pid)  # e.g. a CLI `confirm`
+        if data.get("status") == "running" and name not in self._tasks and not elsewhere:
             data["status"], data["stage"] = "interrupted", "спря преди края; потвърди отново, за да продължи"
         return data
 
@@ -238,10 +268,22 @@ class MusicVideoService:
                                            recogniser=recogniser, listen_to_mix=options["listen_to_mix"])
         warnings = list(analysis.warnings)
         mode = options["mode"]
-        if options["local_only"] and mode != "stills":
+        if options["local_only"] and mode not in ("stills", "lyrics"):
             warnings.append("Безплатният режим няма видео модел: всички кадри са неподвижни.")
             mode = "stills"
-        shots = plan_shots(analysis, mode)
+        if mode == "lyrics":
+            from app.vork_engine import Vork
+
+            ok, why = Vork().available()
+            if not ok:
+                raise ValidationFailed(f"Lyrics clip иска Vork: {why}")
+            if not any(l.words for s in analysis.sections for l in s.lines):
+                warnings.append("Пакетът няма времена на отделните думи; думите се разпределят в реда по дължина.")
+            options.update(lipsync_model="", pick_two=False, still_motion="kenburns",
+                           lyrics_on_screen=payload.get("lyrics_on_screen", True) is not False)  # words are the point
+            shots = plan_lyric_shots(analysis, portrait=options["aspect"] == "9:16")
+        else:
+            shots = plan_shots(analysis, mode)
         if options["lipsync_model"]:
             model = get_lipsync_model(self.rt.paths, options["lipsync_model"])
             if model.provider == "local":
@@ -256,7 +298,7 @@ class MusicVideoService:
         if options["pick_two"]:
             for shot in key_stills(shots):
                 shot.pick = True
-        if options["still_motion"] == "parallax":
+        if options["still_motion"] == "parallax" and mode != "lyrics":
             planned = choose_parallax(shots, share=options["parallax_share"],
                                       skip={s.id for s in shots if s.sing or s.motion == "video"})
             for shot in shots:
@@ -278,7 +320,7 @@ class MusicVideoService:
         _req, _model, still = await self.rt.image_service.prepare(image_payload)
         still_cost = still.amount_usd if still.known else None
         per_second = 0.0
-        if options.get("mode_used", options["mode"]) != "stills":
+        if options.get("mode_used", options["mode"]) not in ("stills", "lyrics"):
             video_payload = {"provider": options["video_provider"], "model": options["video_model"], "prompt": "x",
                              "duration": 5, "aspect_ratio": options["aspect"]}
             _vreq, _vmodel, video = await self.rt.service.prepare_request(video_payload)
@@ -353,13 +395,15 @@ class MusicVideoService:
 
     async def _estimate(self, data: dict[str, Any], shots: list[Shot]) -> dict[str, Any]:
         options = data["options"]
-        if options.get("mode_used", options["mode"]) != "stills":
+        if options.get("mode_used", options["mode"]) not in ("stills", "lyrics"):
             fit_clip_seconds(shots, await self._supported_durations(options))
         still_cost, per_second = await self._unit_costs(options)
         writer = 0.0 if (not options["writer_model"] or is_ollama_model(options["writer_model"]) or is_custom_model(options["writer_model"])) else WRITER_RESERVE_USD
         if still_cost is None or per_second is None:
             data["shots"] = [s.to_dict() for s in shots]
             return {"known": False, "amount_usd": None, "reason": "A model has no known price.", "breakdown": []}
+        if options.get("mode_used") == "lyrics":
+            return self._lyric_estimate(data, shots, still_cost, writer)
         singing = [s for s in shots if s.sing]
         lip_cost = 0.0
         if singing and options.get("lipsync_model"):
@@ -391,6 +435,23 @@ class MusicVideoService:
             estimate["reason"] = "Even with every shot as a still the clip costs more than the budget."
         return estimate
 
+    def _lyric_estimate(self, data: dict[str, Any], shots: list[Shot], still_cost: float, writer: float) -> dict[str, Any]:
+        """A lyrics clip pays only for its few pictures (each reused); motion and words are made locally by Vork."""
+        options = data["options"]
+        looks = len({s.look for s in shots})
+        total = writer + still_cost * looks
+        data["shots"] = [s.to_dict() for s in shots]
+        breakdown = [{"item": "writer", "model": options["writer_model"], "usd": round(writer, 4)},
+                     {"item": "pictures", "count": looks, "unit_usd": round(still_cost, 5), "usd": round(still_cost * looks, 4),
+                      "model": options["image_model"]},
+                     {"item": "motion and words (Vork, local)", "count": len(shots), "usd": 0.0}]
+        over = options["budget_usd"] is not None and total > options["budget_usd"] + 1e-9
+        estimate = {"known": True, "amount_usd": round(total, 4), "breakdown": breakdown, "downgraded_to_stills": [],
+                    "budget_usd": options["budget_usd"], "fits_budget": not over}
+        if over:
+            estimate["reason"] = "The pictures of this lyrics clip cost more than the budget."
+        return estimate
+
     # ------------------------------------------------------------ run
     async def confirm(self, name: str, *, wait: bool = False) -> dict[str, Any]:
         data = self.load(name)
@@ -406,6 +467,7 @@ class MusicVideoService:
         data["status"], data["stage"], data["error"] = "running", "започвам", None
         data["run_started_at"] = time.time()
         data["run_started_pct"] = int(data.get("pct") or 0)
+        data["run_pid"] = os.getpid()
         self.save(data)
         task = asyncio.create_task(self._run(name), name=f"musicvideo-{name}")
         self._tasks[name] = task
@@ -616,6 +678,9 @@ class MusicVideoService:
         analysis = SongAnalysis.from_dict(data["analysis"])
         shots = [Shot.from_dict(s) for s in data["shots"]]
         images, jobs, gallery = self.rt.image_service, self.rt.service, self.rt.gallery
+        if options.get("mode_used") == "lyrics":
+            await self._run_lyrics(data, package, analysis, shots)
+            return
 
         if not data.get("script"):
             self._progress(data, 3, "сценаристът пише клипа")
@@ -735,3 +800,115 @@ class MusicVideoService:
             pass
         for leftover in (folder / "work").glob("seg_*.mp4"):
             leftover.unlink(missing_ok=True)
+
+    # ------------------------------------------------------------ lyrics clip
+    async def _run_lyrics(self, data: dict[str, Any], package: Any, analysis: SongAnalysis, shots: list[Shot]) -> None:
+        """Writer -> one picture per look -> one Vork scene (pictures, slow moves, sung words) -> song, grain, grade."""
+        from app.musicvideo.lyrics_clip import NEGATIVE, build_lyric_scene, finish_command, read_space, write_lyric_looks
+        from app.musicvideo.render import FPS, SIZES, SIZES_HD
+        from app.vork_engine import Vork, find_fonts
+
+        options = data["options"]
+        images, gallery = self.rt.image_service, self.rt.gallery
+        if not data.get("script"):
+            self._progress(data, 3, "сценаристът избира картините")
+            data["script"] = await write_lyric_looks(self.rt.montage.llm, options["writer_model"], package, analysis,
+                                                     shots, options["notes"])
+            data["shots"] = [s.to_dict() for s in shots]
+            self.save(data)
+
+        looks = sorted({s.look for s in shots if s.look is not None})
+        done = {s.look: s.asset_id for s in shots if s.asset_id}
+        for n, look in enumerate(looks):
+            if done.get(look):
+                continue
+            first = next(s for s in shots if s.look == look)
+            self._progress(data, 8 + int(50 * n / max(1, len(looks))), f"картина {n + 1}/{len(looks)}")
+            prompt = first.prompt
+            if first.note:
+                prompt = f"{first.note.strip().rstrip('.')}. {prompt}"
+            payload = {"provider": options["image_provider"], "model": options["image_model"], "prompt": prompt,
+                       "negative_prompt": NEGATIVE, "negative_prompt_optional": True, "n": 1,
+                       "aspect_ratio": options["aspect"], "project": f"clip-{data['name']}"}
+            _req, _model, cost = await images.prepare(payload)
+            left = self._budget_left(data)
+            if left is not None and cost.amount_usd and cost.amount_usd > left + 1e-9:
+                first.error = "бюджетът свърши; ползва друга картина"
+                continue
+            try:
+                result = await images.generate(payload)
+            except ProviderError as exc:
+                first.error = (getattr(exc, "message", None) or str(exc))[:300]
+                continue
+            if result and result.get("assets"):
+                done[look] = result["assets"][0]["id"]
+                data["spent_usd"] = round(float(data.get("spent_usd") or 0)
+                                          + float(result.get("actual_cost") or cost.amount_usd or 0), 5)
+            for shot in shots:
+                if shot.look in done:
+                    shot.asset_id = done[shot.look]
+            data["shots"] = [s.to_dict() for s in shots]
+            self.save(data)
+        if not done:
+            raise ValidationFailed("No picture could be generated.")
+        spare = list(done.values())
+        for k, shot in enumerate(shots):  # a look whose picture failed borrows another one
+            shot.asset_id = done.get(shot.look) or spare[k % len(spare)]
+
+        width, height = (SIZES_HD if options.get("hd") else SIZES).get(options["aspect"], SIZES["16:9"])
+        folder = self.root / data["name"] / "vork"
+        folder.mkdir(parents=True, exist_ok=True)
+        pictures: dict[int, str] = {}
+        by_asset: dict[str, str] = {}
+        for shot in shots:
+            if shot.look is None or shot.look in pictures:
+                continue
+            if shot.asset_id not in by_asset:
+                source = Path(gallery.get(shot.asset_id).path)
+                target = folder / f"look{shot.look}{source.suffix.lower() or '.png'}"
+                target.write_bytes(source.read_bytes())
+                by_asset[shot.asset_id] = target.name
+            pictures[shot.look] = by_asset[shot.asset_id]
+        # The words go where the picture really is empty (the model does not always obey the prompt),
+        # dark on a light background, light on a dark one.
+        inks: dict[int, str] = {}
+        portrait = height > width
+        for look, file in pictures.items():
+            planned = next((s.space for s in shots if s.look == look), "")
+            try:
+                space, inks[look] = read_space(str(folder / file), portrait=portrait, planned=planned)
+            except Exception:  # an unreadable picture keeps its planned side
+                continue
+            for shot in shots:
+                if shot.look == look:
+                    shot.space = space
+        fonts = find_fonts()
+        if fonts is None:
+            raise ValidationFailed("Няма шрифт с кирилица за Vork (ATELIER_CARD_FONT_BOLD).")
+        scene = build_lyric_scene(shots, analysis, pictures, width=width, height=height, fps=FPS, font=str(fonts[1]), inks=inks,
+                                  lyrics=bool(options.get("lyrics_on_screen")))
+        scene_path = folder / "scene.json"
+        scene_path.write_text(json.dumps(scene, ensure_ascii=False, indent=1), encoding="utf-8")
+        self._progress(data, 62, "Vork рисува клипа")
+        vork = self.vork or Vork()
+        raw = await asyncio.to_thread(vork.render, scene_path, folder / "picture.mp4",
+                                      timeout=max(900.0, analysis.duration * 30))
+        out_dir = Path(self.rt.settings.current.output_dir or (self.rt.paths.output_dir)) / "musicvideo"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dest = out_dir / clip_file_name(data)
+        self._progress(data, 92, "звук, зърно и цвят")
+        command = finish_command(self.rt.ffmpeg.binary, str(raw), str(package.audio), str(dest), duration=analysis.duration)
+        proc = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True, encoding="utf-8",
+                                       errors="replace", timeout=max(600, int(analysis.duration * 10)))
+        if proc.returncode != 0 or not dest.is_file():
+            raise AtelierError(f"FFmpeg could not finish the lyrics clip: {(proc.stderr or '')[-400:]}")
+        data["outputs"] = {"video": str(dest), "render": {"path": str(dest), "engine": "vork", "width": width,
+                                                           "height": height, "fps": FPS, "pictures": len(set(pictures.values()))}}
+        data["sync_report"] = sync_report(shots, analysis)
+        data["shots"] = [s.to_dict() for s in shots]
+        try:
+            gallery.ingest_path(dest, kind="video", mime="video/mp4", title=f"Lyrics clip: {data['title']}",
+                                prompt=(data.get("script") or {}).get("concept") or "", model="musicvideo-lyrics",
+                                provider="local", tags=["musicvideo", "lyrics"], source="musicvideo")
+        except Exception:
+            pass

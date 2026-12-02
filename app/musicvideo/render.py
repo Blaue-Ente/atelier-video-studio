@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from app.errors import ValidationFailed
 from app.ffmpeg_util import Ffmpeg
@@ -84,8 +84,8 @@ LYRIC_LEAD = 0.25  # a line appears this much before it is sung, so the eye is t
 LYRIC_HOLD = 1.2   # longest a line stays after it is sung when the next one is far away
 
 
-def lyric_display_spans(lines: list) -> list[tuple[float, float, str]]:
-    """(show, hide, text) per line: shown LYRIC_LEAD s early, kept until the next line takes over,
+def lyric_display_windows(lines: list) -> list[tuple[float, float, Any]]:
+    """(show, hide, line) per line: shown LYRIC_LEAD s early, kept until the next line takes over,
     or LYRIC_HOLD s after it ends across an instrumental gap. Lines never overlap."""
     ordered = sorted((l for l in lines if l.text.strip()), key=lambda l: l.start)
     spans = []
@@ -95,8 +95,12 @@ def lyric_display_spans(lines: list) -> list[tuple[float, float, str]]:
         if index + 1 < len(ordered):
             hide = min(hide, max(0.0, ordered[index + 1].start - LYRIC_LEAD))
         if hide - show >= 0.15:
-            spans.append((round(show, 3), round(hide, 3), line.text.strip()))
+            spans.append((round(show, 3), round(hide, 3), line))
     return spans
+
+
+def lyric_display_spans(lines: list) -> list[tuple[float, float, str]]:
+    return [(show, hide, line.text.strip()) for show, hide, line in lyric_display_windows(lines)]
 
 
 def write_lyrics_ass(analysis: SongAnalysis, dest: Path, width: int, height: int) -> Path | None:

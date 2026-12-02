@@ -450,6 +450,25 @@ def test_package_lyric_timing_is_used_with_full_confidence(tmp_path):
     assert lines["през улици и сенки"].confidence == pytest.approx(1.0)
 
 
+def test_package_word_times_reach_the_lines(tmp_path):
+    words = [{"text": "Градът", "start": 6.0, "end": 6.4}, {"text": "заспива", "start": 6.5, "end": 7.1},
+             {"text": "под", "start": 7.2, "end": 7.4}, {"text": "дъжда", "start": 7.5, "end": 8.0}]
+    (tmp_path / "master.wav").write_bytes(b"RIFF")
+    (tmp_path / "song.json").write_text(json.dumps({
+        "schema": "meloforge.song/1", "lyrics": LYRICS, "files": {"master": "master.wav"},
+        "lyric_timing": [{"start": 6.0, "end": 8.0, "text": "Градът заспива под дъжда", "words": words + [{"text": "x"}]},
+                         {"start": 9.0, "end": 11.0, "text": "светят прозорци в тъмнина"}],
+    }), encoding="utf-8")
+    loaded = load_package(tmp_path)
+    assert loaded.lyric_timing[0]["words"] == words and "words" not in loaded.lyric_timing[1]
+    a = analyse(package(tmp_path, lyric_timing=loaded.lyric_timing), samples=click_track())
+    lines = {l.text: l for s in a.sections for l in s.lines}
+    assert [w["start"] for w in lines["Градът заспива под дъжда"].words] == [6.0, 6.5, 7.2, 7.5]
+    assert lines["светят прозорци в тъмнина"].words == []
+    again = SongAnalysis.from_dict(a.to_dict())  # saved and loaded with the clip project
+    assert {l.text: l for s in again.sections for l in s.lines}["Градът заспива под дъжда"].words == lines["Градът заспива под дъжда"].words
+
+
 async def test_repeated_prompts_become_detail_inserts(analysis, tmp_path):
     shots = plan_shots(analysis, "stills")
     same = "an old man raises a glass in a smoky tavern"
@@ -633,3 +652,186 @@ def test_parallax_goes_to_wide_and_opening_shots_not_quick_chorus_cuts():
     assert not chosen & {"sh005", "sh006", "sh007"}
     assert choose_parallax(shots, share=0) == set()
     assert "sh000" not in choose_parallax(shots, share=0.35, skip={"sh000"})
+
+
+def _song_form() -> SongAnalysis:
+    from app.musicvideo.analysis import Section
+
+    form = [("Intro", "intro", 0, 8), ("Verse 1", "verse", 8, 24), ("Chorus", "chorus", 24, 36),
+            ("Verse 2", "verse", 36, 52), ("Chorus", "chorus", 52, 64), ("Outro", "outro", 64, 72)]
+    sections = [Section(id=f"sec{k + 1:02d}", tag=tag, kind=kind, start=a, end=b, energy=0.5)
+                for k, (tag, kind, a, b) in enumerate(form)]
+    bars = [float(t) for t in range(0, 72, 2)]
+    return SongAnalysis(duration=72.0, bpm=120.0, beats_per_bar=4, beats=[float(t) / 2 for t in range(144)], bars=bars,
+                        bar_energy=[0.5] * len(bars), sections=sections, lyric_source="package")
+
+
+def test_lyric_shots_cut_often_and_repeat_pictures_with_the_song():
+    from app.musicvideo.shots import plan_lyric_shots
+
+    shots = plan_lyric_shots(_song_form())
+    assert shots[0].start == 0 and shots[-1].end == 72 and all(s.motion == "still" for s in shots)
+    assert max(s.duration for s in shots) <= 4.0  # 1-2 bars
+    looks = {s.look for s in shots}
+    assert 8 <= len(looks) <= 12
+    first, second = ([s.look for s in shots if s.section_id == sid] for sid in ("sec03", "sec05"))
+    assert first == second  # the second chorus replays the first one's pictures
+    verse1, verse2 = ([s.look for s in shots if s.section_id == sid] for sid in ("sec02", "sec04"))
+    assert verse1 == verse2 and not set(verse1) & set(first)
+    assert all(s.space in {"left", "right"} for s in shots)
+    assert {s.space for s in plan_lyric_shots(_song_form(), portrait=True)} <= {"top", "bottom"}
+    assert {s.space for s in shots if s.look == shots[0].look} == {shots[0].space}  # one empty side per picture
+
+
+class FakeVork:
+    def __init__(self):
+        self.scenes = []
+
+    def render(self, scene, out, *, timeout=0):
+        self.scenes.append(json.loads(Path(scene).read_text(encoding="utf-8")))
+        subprocess.run([shutil.which("ffmpeg"), "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "color=c=orange:s=320x180:r=30:d=30", str(out)], check=True)
+        return Path(out)
+
+
+async def test_lyrics_clip_pays_for_few_pictures_and_renders_one_vork_scene(runtime, monkeypatch, song_dir,
+                                                                            fake_image_provider):
+    monkeypatch.setattr("app.vork_engine.Vork.available", lambda self: (True, "vork"))
+    service, rendered = _service(runtime, monkeypatch, {"concept": "c", "palette": "teal and gold",
+                                                         "looks": [{"id": 0, "subject": "a lone tree on a hill"}]})
+    service.vork = FakeVork()
+    created = await service.create({"song_dir": str(song_dir), "mode": "lyrics", "budget_usd": 5, **OPTS})
+    looks = {s["look"] for s in created["shots"]}
+    assert created["options"]["mode_used"] == "lyrics" and all(s["motion"] == "still" for s in created["shots"])
+    pictures = next(b for b in created["estimate"]["breakdown"] if b["item"] == "pictures")
+    assert pictures["count"] == len(looks) < len(created["shots"])
+    done = await service.confirm(created["project"], wait=True)
+    assert done["status"] == "done", done["error"]
+    assert len(fake_image_provider.submitted) == len(looks)  # one picture per look, reused by its shots
+    assert not rendered  # the normal montage is not used
+    scene = service.vork.scenes[0]
+    assert len(scene["images"]) == len(looks)
+    assert sum(1 for n in scene["nodes"] if n["type"] == "path" or n.get("children")) == len(done["shots"])
+    assert any(n["type"] == "text" for n in scene["nodes"])
+    assert "teal and gold" in done["shots"][0]["prompt"] and "lone tree" in done["script"]["looks"]["0"]
+    assert Path(done["outputs"]["video"]).stat().st_size > 1000 and done["outputs"]["render"]["engine"] == "vork"
+
+
+async def test_lyrics_clip_needs_vork(runtime, monkeypatch, song_dir):
+    monkeypatch.setattr("app.vork_engine.Vork.available", lambda self: (False, "vork not found"))
+    service, _ = _service(runtime, monkeypatch)
+    with pytest.raises(ValidationFailed):
+        await service.create({"song_dir": str(song_dir), "mode": "lyrics", **OPTS})
+
+
+def test_lyric_scene_shows_each_word_when_it_is_sung():
+    from app.musicvideo.analysis import LyricLine, Section
+    from app.musicvideo.lyrics_clip import build_lyric_scene
+    from app.musicvideo.shots import assign_looks
+
+    words = [{"text": w, "start": t, "end": t + 0.3} for w, t in (("Градът", 1.0), ("заспива", 1.6), ("тихо", 2.4))]
+    section = Section("sec01", "Verse", "verse", 0, 8, [LyricLine("Градът заспива тихо", 1.0, 2.7, 1.0, words)], 0.5)
+    analysis = SongAnalysis(duration=8.0, bpm=120, beats_per_bar=4, beats=[], bars=[0, 2, 4, 6], bar_energy=[0.5] * 4,
+                            sections=[section], lyric_source="package")
+    shots = [Shot("sh001", "sec01", "verse", 0, 4, 0, 2, 0.5), Shot("sh002", "sec01", "verse", 4, 8, 2, 4, 0.5)]
+    assign_looks(shots, analysis)
+    scene = build_lyric_scene(shots, analysis, {s.look: f"look{s.look}.png" for s in shots}, width=1280, height=720,
+                              fps=30, font="font.ttf")
+    plates = [n for n in scene["nodes"] if n["type"] == "node"]
+    assert [p["active"] for p in plates] == [[0.0, 4.0], [4.0, 8.0]]  # every picture exactly its shot
+    assert all(p["children"][0]["fill"]["image"] in scene["images"] for p in plates)
+    text = next(n for n in scene["nodes"] if n["type"] == "text")
+    assert text["active"][0] == 0.75 and text["translation"][0] < 640  # 0.25 s early, on the empty left side
+    tracks = {t["path"][1]: t["keys"] for t in text["animation"][0]["tracks"]}
+    assert set(tracks) == {1, 2}  # the first word is there when the line shows
+    assert tracks[1][1][0] == pytest.approx(1.6 - 0.06 - 0.75)  # in the line's own seconds
+
+
+def test_lyric_scene_drops_punctuation_vork_would_show_too_early():
+    # Vork reveals the letters of word i but always draws punctuation: "Хей, ___ , ___ !" before the words came.
+    from app.musicvideo.analysis import LyricLine, Section
+    from app.musicvideo.lyrics_clip import build_lyric_scene, display_word
+    from app.musicvideo.shots import assign_looks
+
+    assert [display_word(w) for w in ("Хей,", "„ти“", "там!", "—", "don't")] == ["Хей", "ти", "там", "", "don't"]
+    words = [{"text": w, "start": t, "end": t + 0.3} for w, t in (("Хей,", 1.0), ("ти", 1.5), ("—", 1.8), ("там!", 2.0))]
+    section = Section("sec01", "Verse", "verse", 0, 4, [LyricLine("Хей, ти — там!", 1.0, 2.4, 1.0, words)], 0.5)
+    analysis = SongAnalysis(duration=4.0, bpm=120, beats_per_bar=4, beats=[], bars=[0, 2], bar_energy=[0.5] * 2,
+                            sections=[section], lyric_source="package")
+    shots = [Shot("sh001", "sec01", "verse", 0, 4, 0, 2, 0.5)]
+    assign_looks(shots, analysis)
+    scene = build_lyric_scene(shots, analysis, {0: "look0.png"}, width=1280, height=720, fps=30, font="font.ttf")
+    text = next(n for n in scene["nodes"] if n["type"] == "text")
+    assert text["content"] == "Хей ти там"
+    tracks = {t["path"][1]: t["keys"][1][0] for t in text["animation"][0]["tracks"]}
+    assert tracks == {1: pytest.approx(1.5 - 0.06 - 0.75), 2: pytest.approx(2.0 - 0.06 - 0.75)}  # "там" keeps its time
+
+
+def test_lyrics_clip_file_stays_a_sensible_size_and_is_named_for_its_mode():
+    from app.musicvideo.lyrics_clip import finish_command
+    from app.musicvideo.service import clip_file_name
+
+    command = finish_command("ffmpeg", "v.mp4", "a.wav", "out.mp4", duration=10)
+    assert command[command.index("-maxrate") + 1] == "6M"
+    name = clip_file_name({"title": "Песен", "name": "lyrics-test",
+                           "options": {"mode_used": "lyrics", "aspect": "16:9"}})
+    assert name.startswith("Песен - клип текстов 16x9")
+
+
+def test_a_clip_running_in_another_process_is_not_called_interrupted(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from app.musicvideo.service import MusicVideoService, process_alive
+
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        service = MusicVideoService.__new__(MusicVideoService)
+        service.root, service._tasks = tmp_path, {}
+        (tmp_path / "c1").mkdir()
+        project = {"name": "c1", "status": "running", "run_pid": other.pid}
+        (tmp_path / "c1" / "project.json").write_text(json.dumps(project), encoding="utf-8")
+        assert process_alive(other.pid) and service.load("c1")["status"] == "running"
+    finally:
+        other.kill()
+        other.wait()
+    assert not process_alive(other.pid) and service.load("c1")["status"] == "interrupted"
+    assert process_alive(os.getpid())
+
+
+def test_lyric_line_follows_the_empty_side_across_a_cut_and_counts_words_like_vork():
+    from app.musicvideo.analysis import LyricLine, Section
+    from app.musicvideo.lyrics_clip import build_lyric_scene, vork_pieces
+
+    assert vork_pieces("Най-добрия") == ["Най", "добрия"] and vork_pieces("don't") == ["don't"]
+    words = [{"text": w, "start": t, "end": t + 0.3} for w, t in (("Най-добрия", 1.0), ("на", 1.6), ("света", 2.4))]
+    section = Section("sec01", "Verse", "verse", 0, 4, [LyricLine("Най-добрия на света", 1.0, 2.8, 1.0, words)], 0.5)
+    analysis = SongAnalysis(duration=4.0, bpm=120, beats_per_bar=4, beats=[], bars=[0, 2], bar_energy=[0.5] * 2,
+                            sections=[section], lyric_source="package")
+    shots = [Shot("sh001", "sec01", "verse", 0, 2, 0, 1, 0.5, look=0, space="left"),
+             Shot("sh002", "sec01", "verse", 2, 4, 1, 2, 0.5, look=1, space="right")]
+    scene = build_lyric_scene(shots, analysis, {0: "a.png", 1: "b.png"}, width=1280, height=720, fps=30, font="f.ttf",
+                              inks={1: "dark"})
+    first, second = [n for n in scene["nodes"] if n["type"] == "text"]
+    assert first["active"] == [0.75, 2.0] and second["active"][0] == 2.0
+    assert first["translation"][0] < 640 < second["translation"][0]  # each part on its picture's empty side
+    assert first["fill"] == "#fff8ec" and second["fill"] == "#1f1712"  # dark words on the light picture
+    keys = {t["path"][1]: t["keys"][1][0] for t in first["animation"][0]["tracks"]}
+    assert set(keys) == {2, 3}  # "Най" (0) and "добрия" (1) come with the line; "на" is Vork's word 2
+    later = {t["path"][1]: t["keys"][1][0] for t in second["animation"][0]["tracks"]}
+    assert set(later) == {3} and later[3] == pytest.approx(2.4 - 0.06 - 2.0)  # "на" is already sung after the cut
+
+
+def test_read_space_finds_the_empty_half_of_a_picture(tmp_path):
+    from PIL import Image, ImageDraw
+
+    from app.musicvideo.lyrics_clip import read_space
+
+    img = Image.new("RGB", (1280, 720), (235, 225, 200))
+    draw = ImageDraw.Draw(img)
+    for x in range(80, 600, 60):  # busy figures on the left
+        draw.rectangle([x, 250, x + 30, 600], fill=(20, 40, 40))
+    path = tmp_path / "p.png"
+    img.save(path)
+    assert read_space(str(path), portrait=False, planned="left") == ("right", "dark")

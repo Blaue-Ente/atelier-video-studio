@@ -103,7 +103,7 @@ def build_scene(
         render["background"] = "#0b0d10"
         if image:
             nodes.append({"name": "plate", "type": "path", "d": f"M0 0h{width}v{height}h-{width}Z",
-                          "fill": {"image": image, "fit": "cover"}})
+                          "fill": {"image": "plate", "fit": "cover"}})
             tracks.append({"path": ["nodes", "plate", "scale"],
                            "keys": _ease([(0.0, [1.0, 1.0, 1]), (duration, [1.06, 1.06, 1])])})
             nodes.append({"name": "shade", "type": "path", "d": f"M0 0h{width}v{height}h-{width}Z",
@@ -152,8 +152,11 @@ def build_scene(
         tracks.append({"path": ["nodes", "bar", "translation"], "interpolation": "CUBICSPLINE",
                        "keys": _ease([(0.15, [x - 18, y, 0]), (0.85, [x, y, 0])])})
 
-    return {"version": 2, "composition": {"space": "2d", "viewBox": [0, 0, width, height]},
-            "render": render, "nodes": nodes, "animation": [{"tracks": tracks}]}
+    scene = {"version": 2, "composition": {"space": "2d", "viewBox": [0, 0, width, height]},
+             "render": render, "nodes": nodes, "animation": [{"tracks": tracks}]}
+    if image and template == "title-card":
+        scene["images"] = {"plate": {"file": image}}  # a fill names an entry of this table, not a file
+    return scene
 
 
 class Vork:

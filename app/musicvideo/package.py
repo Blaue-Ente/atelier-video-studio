@@ -119,7 +119,14 @@ def _from_schema(folder: Path, meta: dict[str, Any]) -> SongPackage:
     for item in meta.get("lyric_timing") or []:
         if isinstance(item, dict) and _num(item.get("end")) is not None and str(item.get("text") or "").strip():
             start = float(item.get("start") or 0)
-            timing.append({"start": start, "end": float(item["end"]), "text": str(item["text"]).strip()})
+            entry = {"start": start, "end": float(item["end"]), "text": str(item["text"]).strip()}
+            words = [{"text": str(w.get("text") or "").strip(), "start": float(w["start"]), "end": float(w["end"])}
+                     for w in item.get("words") or []
+                     if isinstance(w, dict) and _num(w.get("start")) is not None and _num(w.get("end")) is not None
+                     and str(w.get("text") or "").strip()]
+            if words:
+                entry["words"] = words  # sung time of every word (MeloForge forced alignment)
+            timing.append(entry)
     return SongPackage(
         folder=folder,
         title=str(meta.get("title") or folder.name),
