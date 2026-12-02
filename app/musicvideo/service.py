@@ -769,6 +769,38 @@ class MusicVideoService:
             return await self.rerender(name, wait=wait)
         return self.public(self.load(name))
 
+    async def replace_audio(self, name: str, song_dir: str) -> dict[str, Any]:
+        """Put another version of the song (e.g. a MeloForge voice swap) into the finished clip: only the
+        sound is replaced, the picture is copied as it is and the analysis is kept. The new song must be
+        as long as the clip, or the text and cuts would no longer fit it."""
+        data = self.load(name)
+        video = Path(str((data.get("outputs") or {}).get("video") or ""))
+        if data.get("status") != "done" or not video.is_file():
+            raise ValidationFailed("Звукът се сменя само на готов клип.")
+        package = load_package(song_dir)
+        clip_seconds = float(data["analysis"]["duration"])
+        song_seconds = await asyncio.to_thread(self.rt.ffmpeg.probe_duration, package.audio)
+        if abs(song_seconds - clip_seconds) > max(0.5, clip_seconds * 0.01):
+            raise ValidationFailed(f"Новата песен е {song_seconds:.1f} s, а клипът е {clip_seconds:.1f} s; "
+                                   "сменя се само със същата песен с друг глас.")
+        temp = video.with_name(video.stem + ".new-audio.mp4")
+        await asyncio.to_thread(self.rt.ffmpeg.ffmpeg, [
+            "-i", str(video), "-i", str(package.audio), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", f"{clip_seconds:.3f}", "-movflags", "+faststart",
+            str(temp)], timeout=max(300.0, clip_seconds * 4))
+        temp.replace(video)
+        data["song"] = {**package.to_dict(), "replaced_from": (data.get("song") or {}).get("folder")}
+        self.save(data)
+        publisher = getattr(self.rt, "publisher", None)
+        if publisher:  # the publish folder gets the new voice too
+            try:
+                await asyncio.to_thread(publisher.publish_clip, name)
+            except Exception as exc:
+                data = self.load(name)
+                data["warnings"] = [*(data.get("warnings") or []), f"Папката за публикуване не се обнови: {exc}"]
+                self.save(data)
+        return self.public(self.load(name))
+
     def _budget_left(self, data: dict[str, Any]) -> float | None:
         budget = data["options"].get("budget_usd")
         return None if budget is None else budget - float(data.get("spent_usd") or 0)

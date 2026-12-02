@@ -944,3 +944,56 @@ def test_api_lyric_shift_validates_and_stores(client, runtime, monkeypatch, song
     res = client.post(f"/api/musicvideo/{created['project']}/lyric-shift", json={"all": -0.3, "rerender": False})
     assert res.status_code == 200, res.text
     assert res.json()["lyric_shift"] == {"all": -0.3, "lines": {}}
+
+
+# ---------------------------------------------------------------- fixes: new audio (voice swap)
+
+def _second_song(src: Path, dest: Path, seconds: float) -> Path:
+    shutil.copytree(src, dest)
+    (dest / "master.wav").unlink()
+    subprocess.run([shutil.which("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i",
+                    f"anullsrc=r=44100:cl=stereo:d={seconds}", str(dest / "master.wav")], check=True)
+    return dest
+
+
+def _peak_db(path: Path) -> float:
+    out = subprocess.run([shutil.which("ffmpeg"), "-v", "info", "-i", str(path), "-map", "0:a:0", "-af", "volumedetect",
+                          "-f", "null", "-"], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace").stderr
+    value = out.split("max_volume:")[1].split("dB")[0].strip()
+    return -200.0 if value == "-inf" else float(value)
+
+
+async def test_new_audio_replaces_only_the_sound_of_a_finished_clip(runtime, monkeypatch, song_dir, fake_image_provider,
+                                                                     tmp_path):
+    service, _ = _service(runtime, monkeypatch)
+    published = []
+    monkeypatch.setattr(runtime.publisher, "publish_clip", lambda name: published.append(name))
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS})
+    with pytest.raises(ValidationFailed):  # not finished yet
+        await service.replace_audio(created["project"], str(song_dir))
+    done = await service.confirm(created["project"], wait=True)
+    video = Path(done["outputs"]["video"])
+    subprocess.run([shutil.which("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=green:s=320x180:r=30:d=30",
+                    "-i", str(song_dir / "master.wav"), "-shortest", "-c:v", "libx264", "-c:a", "aac", str(video)], check=True)
+    assert _peak_db(video) > -30  # the click track is loud
+    bought = len(fake_image_provider.submitted)
+
+    with pytest.raises(ValidationFailed):  # a song of another length does not fit the clip
+        await service.replace_audio(created["project"], str(_second_song(song_dir, tmp_path / "short", 20)))
+    swapped = await service.replace_audio(created["project"], str(_second_song(song_dir, tmp_path / "quiet", 30)))
+    assert _peak_db(video) < -80  # the new (silent) voice is in
+    assert swapped["song"]["folder"] == str((tmp_path / "quiet").resolve())
+    assert swapped["sections"] == done["sections"]  # the analysis (and every picture) is kept
+    assert len(fake_image_provider.submitted) == bought
+    assert published == [created["project"], created["project"]]  # after the clip, and again with the new voice
+
+
+def test_api_new_audio_needs_a_song_folder(client, runtime, monkeypatch, song_dir):
+    import asyncio
+
+    service, _ = _service(runtime, monkeypatch)
+    created = asyncio.run(service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS}))
+    assert client.post(f"/api/musicvideo/{created['project']}/audio", json={}).status_code == 422
+    res = client.post(f"/api/musicvideo/{created['project']}/audio", json={"song_dir": str(song_dir)})
+    assert res.status_code == 400 and "готов клип" in res.text

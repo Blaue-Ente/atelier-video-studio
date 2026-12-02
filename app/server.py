@@ -1030,6 +1030,14 @@ def create_app(
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=422, detail="Времената трябва да са числа в секунди.") from exc
 
+    @app.post("/api/musicvideo/{name}/audio")
+    async def musicvideo_audio_replace(request: Request, name: str) -> dict[str, Any]:
+        """Free fix: the same song with another voice (a MeloForge voice swap) goes into the finished clip."""
+        payload = await _json_or_empty(request)
+        if not str(payload.get("song_dir") or "").strip():
+            raise HTTPException(status_code=422, detail="song_dir is required (the folder MeloForge exported).")
+        return await _rt(request).musicvideo.replace_audio(name, str(payload["song_dir"]))
+
     @app.post("/api/musicvideo/{name}/rerender")
     async def musicvideo_rerender(request: Request, name: str) -> dict[str, Any]:
         return await _rt(request).musicvideo.rerender(name)
