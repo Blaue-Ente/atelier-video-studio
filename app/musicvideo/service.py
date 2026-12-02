@@ -791,15 +791,11 @@ class MusicVideoService:
         temp.replace(video)
         data["song"] = {**package.to_dict(), "replaced_from": (data.get("song") or {}).get("folder")}
         self.save(data)
+        out = self.public(self.load(name))
         publisher = getattr(self.rt, "publisher", None)
-        if publisher:  # the publish folder gets the new voice too
-            try:
-                await asyncio.to_thread(publisher.publish_clip, name)
-            except Exception as exc:
-                data = self.load(name)
-                data["warnings"] = [*(data.get("warnings") or []), f"Папката за публикуване не се обнови: {exc}"]
-                self.save(data)
-        return self.public(self.load(name))
+        if publisher:  # the publish folder gets the new voice too, in the background (Shorts take minutes)
+            out["publish_job"] = publisher.start_job(project=name)
+        return out
 
     def _budget_left(self, data: dict[str, Any]) -> float | None:
         budget = data["options"].get("budget_usd")

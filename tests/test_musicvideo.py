@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -968,7 +969,8 @@ async def test_new_audio_replaces_only_the_sound_of_a_finished_clip(runtime, mon
                                                                      tmp_path):
     service, _ = _service(runtime, monkeypatch)
     published = []
-    monkeypatch.setattr(runtime.publisher, "publish_clip", lambda name: published.append(name))
+    monkeypatch.setattr(runtime.publisher, "publish_clip",
+                        lambda name, **kw: published.append(name) or {"folder": str(tmp_path / "pub")})
     created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS})
     with pytest.raises(ValidationFailed):  # not finished yet
         await service.replace_audio(created["project"], str(song_dir))
@@ -986,6 +988,12 @@ async def test_new_audio_replaces_only_the_sound_of_a_finished_clip(runtime, mon
     assert swapped["song"]["folder"] == str((tmp_path / "quiet").resolve())
     assert swapped["sections"] == done["sections"]  # the analysis (and every picture) is kept
     assert len(fake_image_provider.submitted) == bought
+    job = swapped["publish_job"]  # the folder is redone in the background: the call returns in seconds
+    for _ in range(100):
+        if runtime.publisher.job(job["id"])["status"] != "running":
+            break
+        await asyncio.sleep(0.05)
+    assert runtime.publisher.job(job["id"])["status"] == "done"
     assert published == [created["project"], created["project"]]  # after the clip, and again with the new voice
 
 
