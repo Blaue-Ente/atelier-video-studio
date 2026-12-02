@@ -1223,6 +1223,7 @@ async function loadSettings() {
   loadTierStatus();
   applyAssistVisibility();
   $("output_dir").value = s.output_dir || "";
+  $("publish_dir").value = s.publish_dir || "";
   $("per_job_spend_cap_usd").value = s.per_job_spend_cap_usd ?? "";
   $("daily_spend_cap_usd").value = s.daily_spend_cap_usd ?? "";
   $("poll_interval_seconds").value = s.poll_interval_seconds;
@@ -1269,6 +1270,7 @@ async function saveSettings(ev) {
     method: "PUT",
     body: JSON.stringify({
       output_dir: $("output_dir").value,
+      publish_dir: $("publish_dir").value.trim(),
       per_job_spend_cap_usd: num("per_job_spend_cap_usd"),
       daily_spend_cap_usd: num("daily_spend_cap_usd"),
       poll_interval_seconds: Number($("poll_interval_seconds").value),

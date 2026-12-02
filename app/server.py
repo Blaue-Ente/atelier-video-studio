@@ -228,6 +228,7 @@ def create_app(
         payload = await request.json()
         allowed = {
             "output_dir",
+            "publish_dir",
             "default_provider",
             "default_model",
             "default_image_provider",
@@ -247,6 +248,11 @@ def create_app(
         patch = {k: payload[k] for k in allowed if k in payload}
         from app.settings_store import WRITER_TIERS
 
+        if "publish_dir" in patch:
+            folder = str(patch["publish_dir"] or "").strip()
+            if folder and not Path(folder).expanduser().is_absolute():
+                raise ValidationFailed("Папката за публикуване трябва да е пълен път (с буква на диска).")
+            patch["publish_dir"] = folder
         if "writer_default_tier" in patch and patch["writer_default_tier"] not in WRITER_TIERS:
             raise ValidationFailed("Непознато ниво на сценариста.")
         if "writer_tiers" in patch and not isinstance(patch["writer_tiers"], dict):
