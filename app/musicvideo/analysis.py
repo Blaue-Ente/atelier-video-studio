@@ -35,10 +35,15 @@ class LyricLine:
     start: float
     end: float
     confidence: float = 0.0
+    words: list[dict[str, Any]] = field(default_factory=list)  # {"text", "start", "end"} when the package has them
 
     def to_dict(self) -> dict[str, Any]:
-        return {"text": self.text, "start": round(self.start, 3), "end": round(self.end, 3),
-                "confidence": round(self.confidence, 2)}
+        out = {"text": self.text, "start": round(self.start, 3), "end": round(self.end, 3),
+               "confidence": round(self.confidence, 2)}
+        if self.words:
+            out["words"] = [{"text": w["text"], "start": round(float(w["start"]), 3), "end": round(float(w["end"]), 3)}
+                            for w in self.words]
+        return out
 
 
 @dataclass
@@ -92,7 +97,8 @@ class SongAnalysis:
         sections = [
             Section(id=s["id"], tag=s["tag"], kind=s["kind"], start=float(s["start"]), end=float(s["end"]),
                     energy=float(s.get("energy") or 0),
-                    lines=[LyricLine(l["text"], float(l["start"]), float(l["end"]), float(l.get("confidence") or 0))
+                    lines=[LyricLine(l["text"], float(l["start"]), float(l["end"]), float(l.get("confidence") or 0),
+                                     list(l.get("words") or []))
                            for l in s.get("lines") or []])
             for s in data.get("sections") or []
         ]
@@ -271,6 +277,24 @@ def _line_words(timing: list[dict[str, Any]]) -> list[tuple[str, float, float]]:
     return words
 
 
+def attach_words(sections: list[Section], timing: list[dict[str, Any]]) -> None:
+    """Give each timed line the word times of the package line it came from (same text, close start)."""
+    pool = [item for item in timing if item.get("words")]
+    used: set[int] = set()
+    for line in (l for s in sections for l in s.lines):
+        target = _norm_words(line.text)
+        best = None
+        for k, item in enumerate(pool):
+            if k in used or _norm_words(item["text"]) != target:
+                continue
+            gap = abs(float(item["start"]) - line.start)
+            if gap <= 0.75 and (best is None or gap < best[0]):
+                best = (gap, k)
+        if best is not None:
+            used.add(best[1])
+            line.words = [dict(w) for w in pool[best[1]]["words"]]
+
+
 def _monotonic(times: list[tuple[float, float, float] | None]) -> list[tuple[float, float, float] | None]:
     """Drop line times that go backwards (a chorus matched to the wrong repeat)."""
     out: list[tuple[float, float, float] | None] = []
@@ -350,6 +374,8 @@ def analyse(
         except Exception as exc:  # recognition is a bonus, never a failure
             warnings.append(f"Разпознаването на текста се провали ({type(exc).__name__}); времената са приблизителни.")
     sections = _build_sections(blocks, all_lines, times, bars, energy, duration, bpb, period)
+    if source == "package":
+        attach_words(sections, package.lyric_timing)
     if source == "estimate" and all_lines:
         warnings.append("Времената на редовете са разпределени в частите, не са чути.")
     return SongAnalysis(duration=duration, bpm=bpm, beats_per_bar=bpb, beats=[float(b) for b in beats], bars=bars,
