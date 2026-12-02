@@ -441,12 +441,13 @@ async function mvOpenFromHash() {
   const name = decodeURIComponent(match[1]);
   showTab("clip");
   try {
-    await openClip(name);
-    await loadClips();
+    await api(`/api/musicvideo/${encodeURIComponent(name)}`);  // check first: loadClips must never chase a missing clip
   } catch {
-    mv.current = null;
     $("mv_status").textContent = `Клипът ${name} не е намерен.`;
+    return;
   }
+  await openClip(name);
+  await loadClips();
 }
 window.addEventListener("hashchange", mvOpenFromHash);
 window.addEventListener("load", mvOpenFromHash);
