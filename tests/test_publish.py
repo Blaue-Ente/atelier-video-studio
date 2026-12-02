@@ -141,18 +141,21 @@ def test_clip_folder_and_auto_publish_endpoint(runtime, publish_root, tmp_path, 
              "lines": [{"text": "Ой, ракийо", "start": 11, "end": 13}]},
             {"id": "c", "tag": "Chorus", "kind": "chorus", "start": 20, "end": 30, "lines": []}]},
         "shots": [], "script": {"concept": "Нощ в кръчмата."}, "outputs": {"video": str(video)}, "warnings": [],
+        "lyric_shift": {"all": 1.0, "lines": {}},  # the user moved the text: subtitles follow
     }
     service.save(data)
     res = client.post(f"/api/musicvideo/{data['name']}/publish")
     assert res.status_code == 200, res.text
     folder = Path(res.json()["folder"])
-    assert folder.parent == publish_root / "Клипове" / "Кръчмата на Цеко"
+    assert folder.parent == publish_root / "Кръчмата на Цеко"  # Публикуване\<song>\<clip>
     names = {p.name for p in folder.iterdir()}
     assert {"Кръчмата на Цеко 16x9.mp4", "Кръчмата на Цеко 9x16.mp4", "миниатюра.jpg", "публикуване.txt",
             "Кръчмата на Цеко.srt", "музика", "източници и лицензи.txt"} <= names
+    assert "00:00:12,000 --> 00:00:14,000" in (folder / "Кръчмата на Цеко.srt").read_text(encoding="utf-8")
     text = (folder / "публикуване.txt").read_text(encoding="utf-8")
     assert "0:00 Интро" in text and "0:10 Куплет" in text and "0:20 Припев" in text and "Ой, ракийо" in text
     assert service.load(data["name"])["outputs"]["publish_folder"] == str(folder)
+    assert service.load(data["name"])["analysis"]["sections"][1]["lines"][0]["start"] == 11  # stored as heard
     manifest = json.loads((folder / "publish.json").read_text(encoding="utf-8"))
     assert manifest["kind"] == "clip" and not manifest.get("warnings")
     shorts = sorted(p.name for p in (folder / "Shorts").glob("*.mp4"))

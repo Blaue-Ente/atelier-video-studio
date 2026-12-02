@@ -14,7 +14,15 @@ from typing import Any
 from app.db import utcnow
 from app.errors import AtelierError, ProviderError, ValidationFailed
 from app.llm import is_custom_model, is_ollama_model
-from app.musicvideo.analysis import SongAnalysis, analyse, whisper_recogniser
+from app.musicvideo.analysis import (
+    SHIFT_ALL_MAX,
+    SHIFT_LINE_MAX,
+    SongAnalysis,
+    analyse,
+    line_key,
+    shift_lines,
+    whisper_recogniser,
+)
 from app.musicvideo.lipsync import FalLipsync, get_model as get_lipsync_model, mark_singing, prepare_inputs
 from app.musicvideo.package import load_package
 from app.musicvideo.render import render_clip, sync_report
@@ -204,7 +212,7 @@ class MusicVideoService:
 
     def public(self, data: dict[str, Any], *, brief: bool = False) -> dict[str, Any]:
         keys = ["name", "title", "status", "stage", "pct", "options", "estimate", "spent_usd", "outputs",
-                "sync_report", "error", "created_at", "updated_at", "warnings", "needs_render"]
+                "sync_report", "error", "created_at", "updated_at", "warnings", "needs_render", "lyric_shift"]
         out = {k: data.get(k) for k in keys}
         out["project"] = data["name"]
         out["eta_seconds"] = eta_seconds(data)
@@ -731,6 +739,36 @@ class MusicVideoService:
         self.save(data)
         return await self.confirm(name, wait=wait)
 
+    # ------------------------------------------------------------ fixes (free: nothing is generated again)
+    @staticmethod
+    def effective_analysis(data: dict[str, Any]) -> SongAnalysis:
+        """The song analysis with the user's text timing fix applied (the stored analysis stays as heard)."""
+        return shift_lines(SongAnalysis.from_dict(data["analysis"]), data.get("lyric_shift"))
+
+    async def set_lyric_shift(self, name: str, *, all_seconds: float = 0.0, lines: dict[str, float] | None = None,
+                              rerender: bool = False, wait: bool = False) -> dict[str, Any]:
+        """Move the whole text and/or single lines in time; with ``rerender`` the clip is put together again
+        from the pictures and videos it already has."""
+        data = self.load(name)
+        if data.get("status") == "running":
+            raise ValidationFailed("Клипът още се прави; изчакай да свърши.")
+        analysis = SongAnalysis.from_dict(data["analysis"])
+        known = {line_key(s, i) for s in analysis.sections for i in range(len(s.lines))}
+        lines = {str(k): round(float(v), 3) for k, v in (lines or {}).items() if float(v)}
+        if abs(float(all_seconds)) > SHIFT_ALL_MAX:
+            raise ValidationFailed(f"Целият текст може да се мести най-много с {SHIFT_ALL_MAX:.0f} s.")
+        unknown = sorted(set(lines) - known)
+        if unknown:
+            raise ValidationFailed(f"Няма такъв ред в клипа: {', '.join(unknown)}")
+        if any(abs(v) > SHIFT_LINE_MAX for v in lines.values()):
+            raise ValidationFailed(f"Един ред може да се мести най-много с {SHIFT_LINE_MAX:.0f} s.")
+        data["lyric_shift"] = {"all": round(float(all_seconds), 3), "lines": lines}
+        data["needs_render"] = data.get("status") == "done"
+        self.save(data)
+        if rerender and data.get("status") in ("done", "interrupted", "failed"):
+            return await self.rerender(name, wait=wait)
+        return self.public(self.load(name))
+
     def _budget_left(self, data: dict[str, Any]) -> float | None:
         budget = data["options"].get("budget_usd")
         return None if budget is None else budget - float(data.get("spent_usd") or 0)
@@ -738,7 +776,7 @@ class MusicVideoService:
     async def _run_steps(self, data: dict[str, Any]) -> None:
         options = data["options"]
         package = load_package(data["song"]["folder"])
-        analysis = SongAnalysis.from_dict(data["analysis"])
+        analysis = self.effective_analysis(data)
         shots = [Shot.from_dict(s) for s in data["shots"]]
         images, jobs, gallery = self.rt.image_service, self.rt.service, self.rt.gallery
         if options.get("mode_used") == "lyrics":

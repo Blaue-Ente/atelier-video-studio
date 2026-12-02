@@ -878,3 +878,69 @@ async def test_a_model_without_5_second_clips_is_priced_and_estimated(runtime, m
     service, _ = _service(runtime, monkeypatch)
     created = await service.create({"song_dir": str(song_dir), "mode": "mixed", "budget_usd": 5, **OPTS})
     assert created["estimate"]["known"]
+
+
+# ---------------------------------------------------------------- fixes: lyric shift
+
+def _shift_analysis() -> SongAnalysis:
+    from app.musicvideo.analysis import LyricLine, Section
+
+    verse = Section(id="v1", tag="Verse 1", kind="verse", start=0.0, end=10.0, lines=[
+        LyricLine("едно две", 0.2, 2.0, 1.0, [{"text": "едно", "start": 0.2, "end": 1.0},
+                                             {"text": "две", "start": 1.1, "end": 2.0}]),
+        LyricLine("три", 3.0, 4.0, 1.0)])
+    outro = Section(id="o1", tag="Outro", kind="outro", start=10.0, end=12.0, lines=[LyricLine("край", 11.0, 11.8, 1.0)])
+    return SongAnalysis(duration=12.0, bpm=120, beats_per_bar=4, beats=[], bars=[0.0], bar_energy=[1.0],
+                        sections=[verse, outro], lyric_source="package")
+
+
+def test_shift_lines_moves_lines_and_words_and_stays_inside_the_song():
+    from app.musicvideo.analysis import shift_lines
+
+    original = _shift_analysis()
+    shifted = shift_lines(original, {"all": 0.5, "lines": {"v1:0": -1.0, "o1:0": 2.0}})
+    first, second = shifted.sections[0].lines
+    assert first.start == 0.0 and first.end == pytest.approx(1.5)  # -0.5 overall: clamped at 0
+    assert [w["start"] for w in first.words] == [0.0, pytest.approx(0.6)]
+    assert second.start == pytest.approx(3.5) and second.end == pytest.approx(4.5)
+    last = shifted.sections[1].lines[0]
+    assert last.start == pytest.approx(12.0) and last.end == pytest.approx(12.0)  # clamped at the song's end
+    assert original.sections[0].lines[0].start == 0.2  # the stored analysis is never changed
+
+
+async def test_lyric_shift_rerenders_shifted_text_and_buys_nothing(runtime, monkeypatch, song_dir, fake_image_provider):
+    service, rendered = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS})
+    done = await service.confirm(created["project"], wait=True)
+    assert done["status"] == "done", done["error"]
+    bought = len(fake_image_provider.submitted)
+    before = [l.start for s in rendered["analysis"].sections for l in s.lines]
+    line_key = f"{done['sections'][1]['id']}:0"
+    again = await service.set_lyric_shift(created["project"], all_seconds=0.4, lines={line_key: -0.2},
+                                          rerender=True, wait=True)
+    assert again["status"] == "done", again["error"]
+    assert len(fake_image_provider.submitted) == bought  # free: no new picture
+    after = [l.start for s in rendered["analysis"].sections for l in s.lines]
+    assert after[0] == pytest.approx(before[0] + 0.4 - 0.2) and after[-1] == pytest.approx(before[-1] + 0.4)
+    assert again["lyric_shift"] == {"all": 0.4, "lines": {line_key: -0.2}}
+
+
+async def test_lyric_shift_refuses_unknown_lines_and_big_jumps(runtime, monkeypatch, song_dir, fake_image_provider):
+    service, _ = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS})
+    with pytest.raises(ValidationFailed):
+        await service.set_lyric_shift(created["project"], all_seconds=0, lines={"nope:9": 1.0})
+    with pytest.raises(ValidationFailed):
+        await service.set_lyric_shift(created["project"], all_seconds=11, lines={})
+
+
+def test_api_lyric_shift_validates_and_stores(client, runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    import asyncio
+
+    created = asyncio.run(service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS}))
+    res = client.post(f"/api/musicvideo/{created['project']}/lyric-shift", json={"all": "x"})
+    assert res.status_code == 422
+    res = client.post(f"/api/musicvideo/{created['project']}/lyric-shift", json={"all": -0.3, "rerender": False})
+    assert res.status_code == 200, res.text
+    assert res.json()["lyric_shift"] == {"all": -0.3, "lines": {}}

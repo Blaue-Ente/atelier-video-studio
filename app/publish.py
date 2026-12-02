@@ -182,7 +182,8 @@ class Publisher:
         options = data["options"]
         mode = MODE_LABEL.get(options.get("mode_used") or options.get("mode"), "клип")
         stamp_part = data["name"].rsplit("-", 2)[-2:] if re.search(r"-\d{8}-\d{6}$", data["name"]) else [data["name"][-20:]]
-        return self.root() / "Клипове" / safe_name(data["title"]) / f"Клип {mode} {'-'.join(stamp_part)}"
+        # <root>\<song>\<one folder per clip>: everything made for a song sits together.
+        return self.root() / safe_name(data["title"]) / f"Клип {mode} {'-'.join(stamp_part)}"
 
     # ------------------------------------------------------------ ffmpeg helpers (CPU only)
     def _ff(self, args: list[str], timeout: float = 1800) -> None:
@@ -446,7 +447,11 @@ class Publisher:
             vertical_dest = folder / f"{base} 9x16.mp4"
             self._vertical_from(video, vertical_dest)
             files["video_9x16"] = vertical_dest.name
+        stored = data
         analysis = data.get("analysis") or {}
+        if data.get("lyric_shift") and analysis:  # the user's text timing fix reaches subtitles and Shorts too
+            analysis = service.effective_analysis(data).to_dict()
+            data = {**data, "analysis": analysis}
         duration = float(analysis.get("duration") or self.rt.ffmpeg.probe_duration(video))
         chorus = next((s for s in analysis.get("sections") or [] if s.get("kind") == "chorus"), None)
         shots = data.get("shots") or []
@@ -487,8 +492,8 @@ class Publisher:
         if warnings:
             manifest["warnings"] = warnings
         (folder / "publish.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-        data["outputs"] = {**(data.get("outputs") or {}), "publish_folder": str(folder)}
-        service.save(data)
+        stored["outputs"] = {**(stored.get("outputs") or {}), "publish_folder": str(folder)}
+        service.save(stored)  # the stored analysis keeps the times as heard; the fix stays in lyric_shift
         return manifest
 
     def _clip_social(self, data: dict[str, Any], video: Path, folder: Path, duration: float,

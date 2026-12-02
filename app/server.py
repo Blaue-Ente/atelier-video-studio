@@ -1016,6 +1016,20 @@ def create_app(
         payload = await _json_or_empty(request)
         return await _rt(request).musicvideo.pick_picture(name, shot_id, str(payload.get("asset_id") or ""))
 
+    @app.post("/api/musicvideo/{name}/lyric-shift")
+    async def musicvideo_lyric_shift(request: Request, name: str) -> dict[str, Any]:
+        """Free text timing fix: {"all": s, "lines": {"<section>:<n>": s}, "rerender": true}."""
+        payload = await _json_or_empty(request)
+        lines = payload.get("lines") or {}
+        if not isinstance(lines, dict):
+            raise HTTPException(status_code=422, detail="lines must be an object")
+        try:
+            return await _rt(request).musicvideo.set_lyric_shift(
+                name, all_seconds=float(payload.get("all") or 0), lines={str(k): float(v) for k, v in lines.items()},
+                rerender=payload.get("rerender", True) is not False)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Времената трябва да са числа в секунди.") from exc
+
     @app.post("/api/musicvideo/{name}/rerender")
     async def musicvideo_rerender(request: Request, name: str) -> dict[str, Any]:
         return await _rt(request).musicvideo.rerender(name)
