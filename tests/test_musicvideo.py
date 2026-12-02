@@ -860,3 +860,21 @@ async def test_modal_ltx_has_no_automatic_backup(runtime):
     routes = await runtime.musicvideo._video_routes(
         {"video_provider": "modal-ltx", "video_model": "ltx-2.5-distilled-fp8", "video_fallback": None})
     assert routes == [("modal-ltx", "ltx-2.5-distilled-fp8")]
+
+
+async def test_clip_video_models_skip_text_only_and_unpriced_models(runtime, fake_provider, monkeypatch):
+    monkeypatch.setattr(fake_provider.model, "supported_frame_images", [])
+    assert all(m["provider"] != "fake" for m in await runtime.musicvideo.video_models())
+    monkeypatch.setattr(fake_provider.model, "supported_frame_images", ["first_frame"])
+    monkeypatch.setattr(fake_provider.model, "pricing_skus", {})       # price unknown -> a clip could never be confirmed
+    assert all(m["provider"] != "fake" for m in await runtime.musicvideo.video_models())
+
+
+async def test_a_model_without_5_second_clips_is_priced_and_estimated(runtime, monkeypatch, song_dir,
+                                                                    fake_image_provider, fake_provider):
+    monkeypatch.setattr(fake_provider.model, "supported_durations", [6, 10])
+    fake = next(m for m in await runtime.musicvideo.video_models() if m["provider"] == "fake")
+    assert fake["usd_per_second"] == pytest.approx(0.10)
+    service, _ = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "mixed", "budget_usd": 5, **OPTS})
+    assert created["estimate"]["known"]
