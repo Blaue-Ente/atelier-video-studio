@@ -997,3 +997,21 @@ def test_api_new_audio_needs_a_song_folder(client, runtime, monkeypatch, song_di
     assert client.post(f"/api/musicvideo/{created['project']}/audio", json={}).status_code == 422
     res = client.post(f"/api/musicvideo/{created['project']}/audio", json={"song_dir": str(song_dir)})
     assert res.status_code == 400 and "готов клип" in res.text
+
+
+def test_cli_fixes_shift_audio_and_publish_video(runtime, monkeypatch, song_dir, capsys):
+    import asyncio
+
+    from app import cli
+
+    monkeypatch.setattr(cli, "build_runtime", lambda **kw: runtime)
+    service, _ = _service(runtime, monkeypatch)
+    created = asyncio.run(service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS}))
+    key = f"{created['sections'][1]['id']}:0"
+    assert cli.main(["musicvideo", "shift", created["project"], "--all", "0.5", "--line", f"{key}=-0.25", "--no-render",
+                     "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["lyric_shift"] == {"all": 0.5, "lines": {key: -0.25}}
+    assert cli.main(["musicvideo", "audio", created["project"], "--song-dir", str(song_dir)]) == 2
+    assert "готов клип" in capsys.readouterr().out
+    assert cli.main(["musicvideo", "publish-video", "--video", str(song_dir / "none.mp4"), "--song-dir", str(song_dir),
+                     "--source", "visualizer"]) == 2
