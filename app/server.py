@@ -964,6 +964,34 @@ def create_app(
             data = _json.loads(manifest.read_text(encoding="utf-8"))
         return {"folder": str(folder), "exists": folder.is_dir(), "manifest": data}
 
+    # Declared before /api/publish/{name}: "jobs" and "open" are not project names.
+    @app.post("/api/publish/jobs")
+    async def publish_job_start(request: Request) -> dict[str, Any]:
+        """Publish in the background: {"project": name} for a clip, or a finished video file
+        {"videos": {"16x9": path, "9x16": path}, "song_dir": path, "source": "visualizer"|"loop", ...}."""
+        payload = await _json_or_empty(request)
+        videos = payload.get("videos") or {}
+        if not isinstance(videos, dict):
+            raise HTTPException(status_code=422, detail="videos must be an object")
+        return _rt(request).publisher.start_job(
+            project=str(payload["project"]) if payload.get("project") else None,
+            videos={str(k): str(v) for k, v in videos.items()}, song_dir=str(payload.get("song_dir") or ""),
+            source=str(payload.get("source") or ""), lyrics_on_screen=bool(payload.get("lyrics_on_screen")),
+            video_model=str(payload.get("video_model") or ""), social=payload.get("social", True) is not False)
+
+    @app.get("/api/publish/jobs/{job_id}")
+    async def publish_job(request: Request, job_id: str) -> dict[str, Any]:
+        job = _rt(request).publisher.job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Unknown publish job (Atelier was restarted?).")
+        return job
+
+    @app.post("/api/publish/open")
+    async def publish_open_folder(request: Request) -> dict[str, Any]:
+        payload = await _json_or_empty(request)
+        folder = _rt(request).publisher.open_inside(str(payload.get("folder") or ""))
+        return {"ok": True, "folder": str(folder)}
+
     @app.get("/api/publish/{name}")
     async def publish_info(request: Request, name: str) -> dict[str, Any]:
         return _publish_info(_rt(request).publisher.folder_for(name))

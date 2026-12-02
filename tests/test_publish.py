@@ -176,3 +176,86 @@ def test_cli_publish_reports_unrendered_projects(runtime, publish_root, capsys, 
     code = cli.main(["publish", "draft"])
     assert code == 1 and "skip   draft" in capsys.readouterr().out
     assert cli.main(["publish"]) == 2
+
+
+# ---------------------------------------------------------------- finished files from MeloForge (visualizer, loop)
+
+SONG_LYRICS = "[Verse]\nПърви ред на песента\nВтори ред на песента\n\n[Chorus]\nПрипев за финала\n"
+
+
+def _song_package(folder: Path, *, timing: bool = True, seconds: int = 30) -> Path:
+    folder.mkdir(parents=True)
+    subprocess.run([shutil.which("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=duration={seconds}",
+                    str(folder / "master.wav")], check=True)
+    meta = {"schema": "meloforge.song/1", "title": "Песен за тест", "bpm": 120, "timesignature": "4",
+            "lyrics": SONG_LYRICS, "files": {"master": "master.wav"}}
+    if timing:
+        meta["lyric_timing"] = [{"start": 4.0, "end": 7.0, "text": "Първи ред на песента"},
+                                {"start": 8.0, "end": 11.0, "text": "Втори ред на песента"},
+                                {"start": 16.0, "end": 20.0, "text": "Припев за финала"}]
+    (folder / "song.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return folder
+
+
+@needs_ffmpeg
+def test_a_meloforge_video_file_gets_the_same_publish_folder(runtime, publish_root, tmp_path):
+    song = _song_package(tmp_path / "song")
+    wide = _tiny_video(tmp_path / "music-video-16x9.mp4", 30)
+    tall = _tiny_video(tmp_path / "music-video-9x16.mp4", 30, size="360x640")
+    steps = []
+    manifest = runtime.publisher.publish_video({"16x9": str(wide), "9x16": str(tall)}, str(song), source="visualizer",
+                                               lyrics_on_screen=True, progress=lambda pct, stage: steps.append(pct))
+    folder = Path(manifest["folder"])
+    assert folder.parent == publish_root / "Песен за тест" and folder.name.startswith("Клип визуализация ")
+    names = {p.name for p in folder.iterdir()}
+    assert {"Песен за тест 16x9.mp4", "Песен за тест 9x16.mp4", "миниатюра.jpg", "публикуване.txt",
+            "Песен за тест.srt", "музика", "източници и лицензи.txt", "TikTok", "publish.json"} <= names
+    assert (folder / "Песен за тест 9x16.mp4").stat().st_size == tall.stat().st_size  # MeloForge's own 9:16, not a crop
+    assert "00:00:04,000 --> 00:00:07,000" in (folder / "Песен за тест.srt").read_text(encoding="utf-8")
+    assert "MeloForge" in (folder / "източници и лицензи.txt").read_text(encoding="utf-8")
+    assert manifest["kind"] == "video" and steps and steps[-1] == 100
+
+
+@needs_ffmpeg
+def test_a_song_without_sung_timing_gets_no_guessed_subtitles(runtime, publish_root, tmp_path):
+    song = _song_package(tmp_path / "song", timing=False)
+    wide = _tiny_video(tmp_path / "loop-16x9.mp4", 30)
+    manifest = runtime.publisher.publish_video({"16x9": str(wide)}, str(song), source="loop", lyrics_on_screen=False,
+                                               social=False)
+    folder = Path(manifest["folder"])
+    assert folder.name.startswith("Клип сцена в цикъл ")
+    assert not list(folder.glob("*.srt")) and (folder / "Песен за тест 9x16.mp4").is_file()
+
+
+@needs_ffmpeg
+def test_publish_jobs_run_in_the_background(runtime, publish_root, tmp_path, client):
+    import time
+
+    song = _song_package(tmp_path / "song")
+    wide = _tiny_video(tmp_path / "music-video-16x9.mp4", 30)
+    assert client.post("/api/publish/jobs", json={"videos": {"16x9": str(tmp_path / "missing.mp4")},
+                                                  "song_dir": str(song), "source": "visualizer"}).status_code == 400
+    res = client.post("/api/publish/jobs", json={"videos": {"16x9": str(wide)}, "song_dir": str(song),
+                                                 "source": "visualizer", "social": False})
+    assert res.status_code == 200, res.text
+    job = res.json()
+    assert job["status"] in ("running", "done")
+    for _ in range(240):
+        job = client.get(f"/api/publish/jobs/{job['id']}").json()
+        if job["status"] != "running":
+            break
+        time.sleep(0.25)
+    assert job["status"] == "done", job
+    assert Path(job["folder"]).parent == publish_root / "Песен за тест" and job["pct"] == 100
+    assert client.get("/api/publish/jobs/nope").status_code == 404
+
+
+def test_open_refuses_folders_outside_the_publish_root(runtime, publish_root, tmp_path, client, monkeypatch):
+    opened = []
+    monkeypatch.setattr("app.publish.open_folder", lambda folder: opened.append(folder))
+    inside = publish_root / "Песен" / "Клип"
+    inside.mkdir(parents=True)
+    assert client.post("/api/publish/open", json={"folder": str(tmp_path)}).status_code == 400
+    assert client.post("/api/publish/open", json={"folder": str(inside / ".." / ".." / "..")}).status_code == 400
+    assert client.post("/api/publish/open", json={"folder": str(inside)}).status_code == 200
+    assert opened == [inside.resolve()]
