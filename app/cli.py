@@ -196,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--all", action="store_true", help="Every project that has a finished render")
     pub.add_argument("--clips", action="store_true", help="Music-video clips instead of Montage episodes")
     pub.add_argument("--no-vertical", action="store_true", help="Skip the 9:16 version")
+    pub.add_argument("--no-social", action="store_true", help="Clips: skip the Shorts and the TikTok version")
     pub.add_argument("--open", action="store_true", help="Open the folder afterwards")
     pub.add_argument("--json", action="store_true", dest="as_json")
 
@@ -431,7 +432,8 @@ def _publish_cmd(rt: Any, args: argparse.Namespace) -> int:
     for name in names:
         try:
             if args.clips:
-                manifest = rt.publisher.publish_clip(name, vertical=not args.no_vertical)
+                manifest = rt.publisher.publish_clip(name, vertical=not args.no_vertical,
+                                                       social=not args.no_social)
             else:
                 manifest = rt.publisher.publish(name, vertical=not args.no_vertical)
             results.append(manifest)
