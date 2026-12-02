@@ -319,6 +319,17 @@ python -m app hf-render path/to/any-hyperframes-project --variables '{"title":"H
 
 Each card is written as an editable HyperFrames project under `data/hyperframes/<time>-<template>/`. Use `--no-render` to only write it, edit `index.html` (or open it in HyperFrames Studio with `npx hyperframes preview`), then `hf-render` it. Finished MP4 cards go into the gallery tagged `hyperframes`, so they can be used as Montage shots. `--aspect 9:16` makes vertical cards for Shorts and Reels.
 
+### Faster cards with Vork
+
+[Vork](https://github.com/voyager-so/vork) is a GPU renderer for 2D motion graphics and 3D scenes written as scene JSON. On an RTX 2050 laptop it rendered a 4 s 1080p card in about 9 s, where HyperFrames took about 155 s.
+- **When it is used**: `hf-card` uses Vork on its own for `title-card` and `lower-third` whenever it is installed (`--engine auto`, the default). For `log-card`, and when Vork is missing, it uses HyperFrames.
+- **Choosing the engine**: `--engine vork` or `--engine hyperframes` picks one; the output says which engine ran.
+- **Where it looks for Vork**: `$VORK_BIN`, then `Tools/vork/vork.exe` in a folder above this checkout (the kit layout), then `%LOCALAPPDATA%\Programs\vork\vork.exe`, then PATH.
+- **Installing it**: the first-run setup offers it on machines with an NVIDIA GPU.
+- **Output**: Vork cards are written as `scene.json` under `data/hyperframes/<time>-<template>-vork/`. The transparent lower third is a ProRes 4444 `.mov`, and `hf-overlay` accepts it like the WebM.
+- **Font**: text uses Segoe UI (Cyrillic). Set `ATELIER_CARD_FONT` and `ATELIER_CARD_FONT_BOLD` to use other .ttf/.otf files.
+- **Licence**: Vork is source-available. It is free (also commercially) during its research preview. Atelier only calls the unmodified binary and never bundles it.
+
 ## CLI (assistant bot)
 
 ```bash

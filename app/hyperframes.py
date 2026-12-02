@@ -260,7 +260,8 @@ class HyperFrames:
 
     # -- compositing ------------------------------------------------------------------
     def overlay(self, base: Path, overlay: Path, out: Path, *, at: float = 0.0) -> Path:
-        """Lay a transparent WebM (from a transparent template) over a clip, starting at `at` seconds."""
+        """Lay a transparent overlay over a clip, starting at `at` seconds: a WebM (HyperFrames)
+        or a ProRes 4444 .mov (Vork)."""
         base, overlay, out = Path(base), Path(overlay), Path(out)
         for p in (base, overlay):
             if not p.is_file():
@@ -270,7 +271,9 @@ class HyperFrames:
         out.parent.mkdir(parents=True, exist_ok=True)
         fc = (f"[1:v]setpts=PTS-STARTPTS+{at:.3f}/TB[o];"
               f"[o][0:v]scale2ref=w=iw:h=ih[o2][b];[b][o2]overlay=0:0:eof_action=pass:format=auto[v]")
-        argv = ["ffmpeg", "-v", "error", "-y", "-i", str(base), "-c:v", "libvpx-vp9", "-i", str(overlay),
+        # libvpx keeps the alpha of a VP9 WebM; ProRes 4444 carries it natively.
+        decoder = ["-c:v", "libvpx-vp9"] if overlay.suffix.lower() == ".webm" else []
+        argv = ["ffmpeg", "-v", "error", "-y", "-i", str(base), *decoder, "-i", str(overlay),
                 "-filter_complex", fc, "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-crf", "18",
                 "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out)]
         proc = self._runner(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)

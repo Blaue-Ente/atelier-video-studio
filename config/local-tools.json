@@ -385,6 +385,43 @@
       ]
     },
     {
+      "id": "motion",
+      "label": "Анимирана графика и 3D (GPU)",
+      "pick": "all",
+      "fallback": "Без NVIDIA видеокарта картите се правят с HyperFrames (по-бавно).",
+      "items": [
+        {
+          "id": "vork",
+          "name": "Vork 0.7.0 (GPU рендер за заглавия, надписи и 3D)",
+          "size_gb": 0.6,
+          "requires": {
+            "nvidia": true,
+            "platforms": [
+              "win32"
+            ]
+          },
+          "check": {
+            "path": "{vork_dir}/vork.exe"
+          },
+          "install": {
+            "kind": "download",
+            "files": [
+              {
+                "url": "https://github.com/voyager-so/vork/releases/download/v0.7.0/vork-0.7.0-windows-x64.zip",
+                "dest": "{vork_dir}/vork.exe",
+                "extract_to": "{vork_dir}"
+              }
+            ]
+          },
+          "env": {
+            "VORK_BIN": "{vork_dir}/vork.exe"
+          },
+          "why": "hf-card го ползва сам за заглавия и долни надписи (около 15 пъти по-бързо от HyperFrames); външен инструмент, лиценз research preview: безплатен, без разпространение на променена версия",
+          "score": 10
+        }
+      ]
+    },
+    {
       "id": "voice",
       "label": "Гласове (TTS)",
       "pick": "all",
@@ -452,6 +489,7 @@
   ],
   "paths": {
     "comfyui_dir": "{root}/data/comfyui/ComfyUI_windows_portable",
-    "comfy_models": "{root}/data/comfyui/ComfyUI_windows_portable/ComfyUI/models"
+    "comfy_models": "{root}/data/comfyui/ComfyUI_windows_portable/ComfyUI/models",
+    "vork_dir": "{tools}/vork"
   }
 }

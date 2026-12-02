@@ -229,6 +229,9 @@ def _add_hyperframes_parsers(sub: Any) -> None:
     card.add_argument("--accent", default="#ffb347", help="Accent colour (hex)")
     card.add_argument("--focus", default="50,30", help="Push-in centre on the still, in percent: x,y")
     card.add_argument("--quality", default="looks", choices=["draft", "looks", "delivery"])
+    card.add_argument("--engine", default="auto", choices=["auto", "vork", "hyperframes"],
+                      help="auto: Vork (GPU, ~15x faster) for title-card and lower-third when it is installed, "
+                           "else HyperFrames")
     card.add_argument("--out", default=None, help="Output file (default: the project's renders folder)")
     card.add_argument("--no-render", action="store_true", help="Only write the project (edit it, then hf-render)")
     card.add_argument("--no-gallery", action="store_true", help="Do not import the result into the gallery")
@@ -244,17 +247,64 @@ def _add_hyperframes_parsers(sub: Any) -> None:
 
     hfo = sub.add_parser("hf-overlay", help="Lay a transparent HyperFrames WebM over a clip")
     hfo.add_argument("--video", required=True, help="Base clip: local file or gallery asset id")
-    hfo.add_argument("--overlay", required=True, help="Transparent .webm (hf-card --template lower-third)")
+    hfo.add_argument("--overlay", required=True,
+                     help="Transparent .webm (HyperFrames) or .mov (Vork) from hf-card --template lower-third")
     hfo.add_argument("--at", type=float, default=0.0, help="Second at which the overlay starts")
     hfo.add_argument("--out", required=True)
     hfo.add_argument("--no-gallery", action="store_true")
     hfo.add_argument("--json", action="store_true", dest="as_json")
 
 
+def _vork_card(args: argparse.Namespace, hf: Any, resolve_media: Any, to_gallery: Any) -> dict[str, Any]:
+    """hf-card rendered by Vork (external GPU renderer of the kit), same fields as the HyperFrames template."""
+    import re
+    import time
+
+    from app.errors import ValidationFailed
+    from app.hyperframes import RESOLUTIONS, TEMPLATES
+    from app.vork_engine import Vork
+
+    template = TEMPLATES[args.template]
+    values: dict[str, Any] = dict(template.defaults)
+    for item in args.set:
+        if "=" not in item:
+            raise ValidationFailed(f"--set expects FIELD=VALUE, got '{item}'")
+        key, value = item.split("=", 1)
+        if key.strip() not in template.fields:
+            raise ValidationFailed(f"{template.name} has no field {key.strip()}. Fields: {', '.join(template.fields)}")
+        values[key.strip()] = value.replace("\\n", "\n")
+    if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", args.accent or ""):
+        raise ValidationFailed("accent must be a hex colour such as #ffb347.")
+    duration = float(args.duration or template.default_duration)
+    if not 1.0 <= duration <= 60.0:
+        raise ValidationFailed("duration must be between 1 and 60 seconds.")
+    width, height = RESOLUTIONS[args.aspect]
+    image = resolve_media(args.image) if args.image and template.uses_image else None
+    project = hf.work_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{args.template}-vork"
+    vork = Vork()
+    scene = vork.write_project(project, args.template, values, duration=duration, width=width, height=height,
+                               accent=args.accent, image=image)
+    result: dict[str, Any] = {"project": str(project), "engine": "vork", "scene": str(scene)}
+    if args.no_render:
+        return result
+    out = Path(args.out).expanduser() if args.out else project / "renders" / (
+        f"{args.template}.mov" if template.transparent else f"{args.template}.mp4")
+    if template.transparent and out.suffix.lower() != ".mov":
+        out = out.with_suffix(".mov")  # Vork keeps alpha only in ProRes 4444 .mov
+    if not args.as_json:
+        print(f"project   {project}\nrendering with Vork ({vork.binary}) …", flush=True)
+    vork.render(scene, out)
+    result["file"] = str(out)
+    if not args.no_gallery and not template.transparent:
+        result["asset"] = to_gallery(out, args.template, ["vork", args.template], "vork")
+    return result
+
+
 def _hyperframes_cmd(args: argparse.Namespace) -> int:
     from app.errors import AtelierError, ValidationFailed
     from app.hyperframes import TEMPLATES, HyperFrames
     from app.paths import Paths
+    from app.vork_engine import VORK_TEMPLATES, Vork
 
     if args.command == "hf-templates":
         for t in TEMPLATES.values():
@@ -280,17 +330,34 @@ def _hyperframes_cmd(args: argparse.Namespace) -> int:
             return p
         return Path(runtime().gallery.get(value).path)
 
-    def to_gallery(path: Path, kind_title: str, tags: list[str]) -> str | None:
+    def to_gallery(path: Path, kind_title: str, tags: list[str], engine: str = "hyperframes") -> str | None:
         asset = runtime().gallery.ingest_path(path, kind="video", title=kind_title, tags=tags, source="generated",
-                                              provider="hyperframes", model="hyperframes")
+                                              provider=engine, model=engine)
         return asset.id
 
+    def pick_engine() -> str:
+        """auto: Vork for the templates it has, when installed; HyperFrames otherwise."""
+        if args.engine == "hyperframes" or args.template not in VORK_TEMPLATES:
+            if args.engine == "vork":
+                raise ValidationFailed(f"Vork has no {args.template}; use --engine hyperframes.")
+            return "hyperframes"
+        ok, why = Vork().available()
+        if ok:
+            return "vork"
+        if args.engine == "vork":
+            raise AtelierError(why)
+        return "hyperframes"
+
     try:
-        ok, how = hf.available()
-        if not ok:
-            raise AtelierError(how)
         result: dict[str, Any] = {}
-        if args.command == "hf-card":
+        engine = pick_engine() if args.command == "hf-card" else "hyperframes"
+        if engine == "hyperframes":
+            ok, how = hf.available()
+            if not ok:
+                raise AtelierError(how)
+        if args.command == "hf-card" and engine == "vork":
+            result.update(_vork_card(args, hf, resolve_media, to_gallery))
+        elif args.command == "hf-card":
             values: dict[str, Any] = {}
             for item in args.set:
                 if "=" not in item:
