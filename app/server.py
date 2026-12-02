@@ -920,6 +920,10 @@ def create_app(
     async def musicvideo_list(request: Request) -> dict[str, Any]:
         return {"clips": _rt(request).musicvideo.list()}
 
+    @app.get("/api/musicvideo/video-models")
+    async def musicvideo_video_models(request: Request) -> dict[str, Any]:
+        return {"models": await _rt(request).musicvideo.video_models()}
+
     @app.post("/api/musicvideo")
     async def musicvideo_create(request: Request) -> dict[str, Any]:
         return await _rt(request).musicvideo.create(await _json_or_empty(request))

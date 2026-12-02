@@ -9,7 +9,7 @@ const MV_STATUS = {
   failed: "грешка",
   interrupted: "прекъснат",
 };
-const MV_MODE = { stills: "А. кадри", mixed: "Б. смесено", video: "В. видео" };
+const MV_MODE = { stills: "А. кадри", mixed: "Б. смесено", video: "В. видео", lyrics: "Г. текстов" };
 const MV_KIND = { intro: "интро", verse: "куплет", prechorus: "преди припев", chorus: "припев", bridge: "бридж",
   outro: "финал", instrumental: "инструментал" };
 const mvEsc = (value) => escapeHtml(value == null ? "" : String(value));
@@ -39,8 +39,53 @@ async function loadLipsyncModels() {
   }
 }
 
+// Image-to-video models this Atelier can use for a clip (key present, takes a first frame).
+async function loadVideoModels() {
+  const select = $("mv_video");
+  if (select.dataset.loaded) return;
+  try {
+    const data = await api("/api/musicvideo/video-models");
+    const models = data.models || [];
+    select.innerHTML = models.length ? "" : '<option value="">Няма видео модел с ключ</option>';
+    for (const m of models) {
+      const opt = document.createElement("option");
+      opt.value = `${m.provider}|${m.model}`;
+      opt.selected = Boolean(m.default);
+      opt.dataset.note = m.note || "";
+      const price = m.usd_per_second == null ? "цена неизвестна" : `~$${(m.usd_per_second * 5).toFixed(2)} за 5 s`;
+      opt.textContent = `${m.label} · ${price}`;
+      select.append(opt);
+    }
+    select.dataset.loaded = "1";
+    mvVideoNote();
+  } catch (err) {
+    $("mv_video_hint").textContent = err.message;
+  }
+}
+
+function mvVideoNote() {
+  const opt = $("mv_video").selectedOptions[0];
+  $("mv_video_hint").textContent = $("mv_video_row").hidden ? "" : (opt && opt.dataset.note) || "";
+}
+
+// The video model only matters when some shots are AI video.
+function mvVideoRowSync() {
+  const mode = $("mv_mode").value;
+  $("mv_video_row").hidden = mode === "stills" || mode === "lyrics" || $("mv_local").checked;
+  mvVideoNote();
+}
+
+function mvVideoChoice() {
+  const value = $("mv_video").value;
+  if ($("mv_video_row").hidden || !value.includes("|")) return {};
+  const [video_provider, video_model] = value.split("|");
+  return { video_provider, video_model };
+}
+
 async function loadClips() {
   loadLipsyncModels();
+  loadVideoModels();
+  mvVideoRowSync();
   try {
     const data = await api("/api/musicvideo");
     mv.list = data.clips || [];
@@ -385,6 +430,27 @@ $("mv-list").addEventListener("click", (event) => {
   if (item) openClip(item.dataset.clip).then(loadClips);
 });
 $("mv_refresh").addEventListener("click", loadClips);
+$("mv_mode").addEventListener("change", mvVideoRowSync);
+$("mv_local").addEventListener("change", mvVideoRowSync);
+$("mv_video").addEventListener("change", mvVideoNote);
+
+// Link form http://127.0.0.1:8765/#clip=<project> (MeloForge's "Отвори в Atelier") opens that clip.
+async function mvOpenFromHash() {
+  const match = /^#clip=(.+)$/.exec(window.location.hash);
+  if (!match) return;
+  const name = decodeURIComponent(match[1]);
+  showTab("clip");
+  try {
+    await api(`/api/musicvideo/${encodeURIComponent(name)}`);  // check first: loadClips must never chase a missing clip
+  } catch {
+    $("mv_status").textContent = `Клипът ${name} не е намерен.`;
+    return;
+  }
+  await openClip(name);
+  await loadClips();
+}
+window.addEventListener("hashchange", mvOpenFromHash);
+window.addEventListener("load", mvOpenFromHash);
 $("mv-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = $("mv_create");
@@ -405,6 +471,7 @@ $("mv-form").addEventListener("submit", async (event) => {
         lipsync_model: $("mv_lipsync").value,
         still_motion: $("mv_still_motion").value,
         lipsync_max: Number($("mv_lipsync_max").value || 6),
+        ...mvVideoChoice(),
       }),
     });
     $("mv_status").textContent = "Готово. Провери оценката и потвърди.";
