@@ -11,7 +11,7 @@ import pytest
 
 from app.errors import ValidationFailed
 from app.projects import SceneState
-from app.publish import chapters, safe_name, srt_from_lines, stamp, tags_for
+from app.publish import SHORT_MAX, chapters, safe_name, short_windows, srt_from_lines, stamp, tags_for
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
@@ -30,6 +30,32 @@ def test_small_helpers():
     srt = srt_from_lines([(0.0, 1.5, "Първи ред"), (61.25, 63.0, "Втори")])
     assert "1\n00:00:00,000 --> 00:00:01,500\nПърви ред" in srt and "00:01:01,250 --> 00:01:03,000" in srt
     assert tags_for("Кръчмата на Цеко", extra=["музикален клип"])[:2] == ["музикален клип", "кръчмата"]
+
+
+def test_short_windows_take_the_chorus_first_then_other_parts():
+    sections = [{"kind": "intro", "tag": "Intro", "start": 0, "end": 12},
+                {"kind": "verse", "tag": "Verse", "start": 12, "end": 40},
+                {"kind": "chorus", "tag": "Chorus", "start": 40, "end": 60},
+                {"kind": "verse", "tag": "Verse", "start": 60, "end": 88},
+                {"kind": "chorus", "tag": "Chorus", "start": 88, "end": 108},
+                {"kind": "bridge", "tag": "Bridge", "start": 108, "end": 130},
+                {"kind": "chorus", "tag": "Chorus", "start": 130, "end": 150}]
+    parts = short_windows(sections, 150)
+    assert [p["label"] for p in parts] == ["Припев", "Бридж", "Куплет"]
+    assert parts[0]["start"] == 39.7
+    for p in parts:
+        assert 12 <= p["end"] - p["start"] <= SHORT_MAX
+    for a in parts:
+        for b in parts:
+            assert a is b or a["end"] <= b["start"] + 1 or b["end"] <= a["start"] + 1
+
+
+def test_short_windows_late_chorus_takes_in_the_build_up_and_no_sections_cut_evenly():
+    late = short_windows([{"kind": "verse", "start": 0, "end": 20}, {"kind": "chorus", "start": 20, "end": 30}], 30)
+    assert late[0]["label"] == "Припев" and late[0]["start"] == 0 and late[0]["end"] == 30
+    even = short_windows([], 120)
+    assert len(even) == 3 and all(p["end"] - p["start"] == 30 for p in even)
+    assert short_windows([], 8) == []
 
 
 def _tiny_video(path: Path, seconds: int = 12, size: str = "640x360") -> Path:
@@ -127,7 +153,16 @@ def test_clip_folder_and_auto_publish_endpoint(runtime, publish_root, tmp_path, 
     text = (folder / "публикуване.txt").read_text(encoding="utf-8")
     assert "0:00 Интро" in text and "0:10 Куплет" in text and "0:20 Припев" in text and "Ой, ракийо" in text
     assert service.load(data["name"])["outputs"]["publish_folder"] == str(folder)
-    assert json.loads((folder / "publish.json").read_text(encoding="utf-8"))["kind"] == "clip"
+    manifest = json.loads((folder / "publish.json").read_text(encoding="utf-8"))
+    assert manifest["kind"] == "clip" and not manifest.get("warnings")
+    shorts = sorted(p.name for p in (folder / "Shorts").glob("*.mp4"))
+    assert shorts and shorts[0].startswith("Кръчмата на Цеко Short 1 - Припев")
+    assert "#shorts" in (folder / "Shorts" / "shorts.txt").read_text(encoding="utf-8")
+    tiktok = folder / "TikTok" / "Кръчмата на Цеко TikTok.mp4"
+    assert tiktok.is_file() and "НАДПИС" in (folder / "TikTok" / "tiktok.txt").read_text(encoding="utf-8")
+    probe = subprocess.run([shutil.which("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height", "-of", "csv=p=0", str(tiktok)], capture_output=True, text=True)
+    assert probe.stdout.strip() == "1080,1920"
 
 
 def test_cli_publish_reports_unrendered_projects(runtime, publish_root, capsys, monkeypatch):

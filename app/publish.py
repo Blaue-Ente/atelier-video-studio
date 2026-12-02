@@ -85,6 +85,64 @@ def tags_for(*texts: str, extra: list[str] | None = None, limit: int = 15) -> li
     return tags[:limit]
 
 
+SHORT_MAX = 59.0      # YouTube Shorts and Reels: under a minute stays a Short everywhere
+SHORT_TARGET = 30.0   # a short grows over the next sections until it is about this long ...
+SHORT_GROW = 45.0     # ... but taking in another section never makes it longer than this
+SHORT_MIN = 12.0
+TIKTOK_MAX = 600.0    # TikTok uploads: at most 10 minutes
+SECTION_NAMES = {"intro": "Интро", "verse": "Куплет", "prechorus": "Преди припева", "chorus": "Припев",
+                 "bridge": "Бридж", "outro": "Финал", "instrumental": "Инструментал"}
+_SHORT_PRIORITY = {"chorus": 0, "bridge": 1, "prechorus": 2, "verse": 3, "outro": 4, "instrumental": 5, "intro": 6}
+
+
+def short_windows(sections: list[dict[str, Any]], duration: float, count: int = 3) -> list[dict[str, Any]]:
+    """Up to `count` non-overlapping parts of the song for Shorts: the chorus first (the hook), then a
+    later chorus, the bridge, a verse. Each starts at a section, grows over the following sections to
+    about SHORT_TARGET seconds (SHORT_GROW at most, SHORT_MAX for one long section). A song without sections is cut evenly."""
+    duration = float(duration or 0)
+    if duration < SHORT_MIN:
+        return []
+    ordered = sorted((s for s in sections or [] if float(s.get("end", 0)) > float(s.get("start", 0))),
+                     key=lambda s: float(s["start"]))
+    candidates: list[dict[str, Any]] = []
+    for index, section in enumerate(ordered):
+        start = max(0.0, float(section["start"]) - 0.3)
+        end = float(section["end"])
+        for nxt in ordered[index + 1:]:
+            if end - start >= SHORT_TARGET or float(nxt["end"]) - start > SHORT_GROW:
+                break
+            end = float(nxt["end"])
+        # A section near the end of the song cannot grow forward: take in the build-up before it instead.
+        for prev in reversed(ordered[:index]):
+            if end - start >= SHORT_TARGET or end - float(prev["start"]) > SHORT_GROW:
+                break
+            start = max(0.0, float(prev["start"]) - 0.3)
+        end = min(end, start + SHORT_MAX, duration)
+        if end - start < SHORT_MIN:
+            continue
+        kind = section.get("kind") or ""
+        candidates.append({"start": round(start, 2), "end": round(end, 2), "kind": kind,
+                           "label": SECTION_NAMES.get(kind, section.get("tag") or "Откъс"),
+                           "rank": (_SHORT_PRIORITY.get(kind, 7), index)})
+    if not candidates:
+        length = min(SHORT_TARGET, duration)
+        step = max(length, (duration - length) / max(1, count - 1)) if count > 1 else duration
+        candidates = [{"start": round(i * step, 2), "end": round(min(duration, i * step + length), 2), "kind": "",
+                       "label": "Откъс", "rank": (0, i)} for i in range(count) if i * step + SHORT_MIN <= duration]
+    # Variety first: the chorus, then a kind not used yet (bridge, verse ...), repeats only when nothing else fits.
+    picked: list[dict[str, Any]] = []
+    seen: dict[str, int] = {}
+    pool = list(candidates)
+    while pool and len(picked) < count:
+        cand = min(pool, key=lambda c: (seen.get(c["kind"], 0), c["rank"]))
+        pool.remove(cand)
+        if any(cand["start"] < p["end"] - 1 and p["start"] < cand["end"] - 1 for p in picked):
+            continue
+        picked.append(cand)
+        seen[cand["kind"]] = seen.get(cand["kind"], 0) + 1
+    return [{k: v for k, v in item.items() if k != "rank"} for item in picked]
+
+
 class Publisher:
     def __init__(self, runtime: Any) -> None:
         self.rt = runtime
@@ -136,6 +194,37 @@ class Publisher:
               "[0:v]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]")
         self._ff(["-i", str(src), "-filter_complex", vf, "-map", "[v]", "-map", "0:a?", "-c:v", "libx264",
                   "-preset", "veryfast", "-crf", "21", "-c:a", "copy", "-movflags", "+faststart", str(dest)])
+
+    def _vertical_cut(self, src: Path, dest: Path, *, start: float, length: float, portrait: bool,
+                      lyrics: list[tuple[float, float, str]] | None) -> None:
+        """A 9:16 piece of `src` from `start`, `length` seconds long, with soft fades and, when given,
+        the song text burned in (times relative to the whole song)."""
+        from types import SimpleNamespace
+
+        from app.musicvideo.render import write_lyrics_ass
+
+        subs = ""
+        ass = dest.with_suffix(".ass")
+        if lyrics:
+            shifted = [SimpleNamespace(text=t, start=a - start, end=b - start)
+                       for a, b, t in lyrics if b > start and a < start + length]
+            analysis = SimpleNamespace(sections=[SimpleNamespace(lines=shifted)])
+            if shifted and write_lyrics_ass(analysis, ass, 1080, 1920):
+                subs = ",subtitles='" + ass.resolve().as_posix().replace(":", "\\:") + "'"
+        fade_out = max(0.0, length - 0.6)
+        fades = f",fade=t=in:st=0:d=0.3,fade=t=out:st={fade_out:.2f}:d=0.6"
+        if portrait:
+            vf = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p{subs}{fades}[v]"
+        else:
+            vf = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:4,eq=brightness=-0.08[bg];"
+                  f"[0:v]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p{subs}{fades}[v]")
+        afade = f"afade=t=in:st=0:d=0.3,afade=t=out:st={max(0.0, length - 1.0):.2f}:d=1"
+        try:
+            self._ff(["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(src), "-filter_complex", vf,
+                      "-map", "[v]", "-map", "0:a?", "-af", afade, "-c:v", "libx264", "-preset", "veryfast",
+                      "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dest)])
+        finally:
+            ass.unlink(missing_ok=True)
 
     def _thumbnail(self, dest: Path, title: str, *, image: Path | None, video: Path | None, at: float) -> None:
         work = dest.parent / "_title.txt"
@@ -338,7 +427,7 @@ class Publisher:
         return "\n".join(lines) + "\n"
 
     # ------------------------------------------------------------ music-video clips
-    def publish_clip(self, name: str, *, vertical: bool = True) -> dict[str, Any]:
+    def publish_clip(self, name: str, *, vertical: bool = True, social: bool = True) -> dict[str, Any]:
         service = self.rt.musicvideo
         data = service.load(name)
         video = Path(str((data.get("outputs") or {}).get("video") or ""))
@@ -390,12 +479,85 @@ class Publisher:
         (folder / "източници и лицензи.txt").write_text(self._clip_sources(data), encoding="utf-8")
         files["publish_text"] = "публикуване.txt"
         files["sources"] = "източници и лицензи.txt"
+        warnings: list[str] = []
+        if social:
+            self._clip_social(data, video, folder, duration, lyric_lines, files, warnings)
         manifest = {"project": name, "kind": "clip", "title": title, "folder": str(folder), "files": files,
                     "duration": round(duration, 2)}
+        if warnings:
+            manifest["warnings"] = warnings
         (folder / "publish.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         data["outputs"] = {**(data.get("outputs") or {}), "publish_folder": str(folder)}
         service.save(data)
         return manifest
+
+    def _clip_social(self, data: dict[str, Any], video: Path, folder: Path, duration: float,
+                     lyric_lines: list[tuple[float, float, str]], files: dict[str, str], warnings: list[str]) -> None:
+        """Shorts\\ (2-3 vertical parts under a minute) and TikTok\\ (the whole song 9:16), both with the song
+        text on screen unless the clip already shows it, plus ready texts for each platform."""
+        options = data.get("options") or {}
+        portrait = options.get("aspect") == "9:16"
+        burned = bool(options.get("lyrics_on_screen")) or options.get("mode_used") == "lyrics"
+        lyrics = None if burned else lyric_lines
+        title = data["title"]
+        base = safe_name(title)
+        song = data.get("song") or {}
+        tags = [t for t in tags_for(title, song.get("genre") or "", song.get("prompt") or "",
+                                    extra=[title, song.get("genre") or ""], limit=8) if t]
+        hashtags = " ".join("#" + re.sub(r"[\s\-'’]+", "", t) for t in tags if re.sub(r"[\s\-'’]+", "", t))
+        artist = f" – {song['artist']}" if song.get("artist") else ""
+
+        shorts_dir = folder / "Shorts"
+        windows = short_windows((data.get("analysis") or {}).get("sections") or [], duration)
+        made: list[tuple[str, dict[str, Any]]] = []
+        if windows:
+            shorts_dir.mkdir(exist_ok=True)
+        for number, part in enumerate(windows, 1):
+            dest = shorts_dir / f"{base} Short {number} - {safe_name(part['label'])}.mp4"
+            try:
+                self._vertical_cut(video, dest, start=part["start"], length=part["end"] - part["start"],
+                                   portrait=portrait, lyrics=lyrics)
+            except Exception as exc:  # one failing short must not cost the rest of the folder
+                warnings.append(f"Short {number}: {getattr(exc, 'message', None) or exc}")
+                continue
+            files[f"short_{number}"] = f"Shorts/{dest.name}"
+            made.append((dest.name, part))
+        if made:
+            lines = ["SHORTS (YouTube Shorts, Instagram/Facebook Reels)", ""]
+            for number, (file_name, part) in enumerate(made, 1):
+                lines += [f"{number}. {file_name}",
+                          f"   Откъс: {stamp(part['start'])}–{stamp(part['end'])} ({part['label']}, "
+                          f"{part['end'] - part['start']:.0f} s)",
+                          f"   ЗАГЛАВИЕ: {(title + artist + ' – ' + part['label'])[:90]} #shorts",
+                          f"   ОПИСАНИЕ: Цялата песен „{title}“ е в канала. {hashtags} #shorts", ""]
+            lines += ["ВАЖНО ПРИ КАЧВАНЕ",
+                      "- Отбележи съдържанието като синтетично (AI): музиката, гласът и картините са направени с AI.",
+                      "- В YouTube свържи всеки Short с пълния клип („Свързано видео“)."]
+            (shorts_dir / "shorts.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            files["shorts_text"] = "Shorts/shorts.txt"
+        elif windows:
+            shutil.rmtree(shorts_dir, ignore_errors=True)
+
+        tiktok_dir = folder / "TikTok"
+        tiktok_dir.mkdir(exist_ok=True)
+        length = min(duration, TIKTOK_MAX)
+        dest = tiktok_dir / f"{base} TikTok.mp4"
+        try:
+            self._vertical_cut(video, dest, start=0.0, length=length, portrait=portrait, lyrics=lyrics)
+            files["tiktok"] = f"TikTok/{dest.name}"
+        except Exception as exc:
+            warnings.append(f"TikTok: {getattr(exc, 'message', None) or exc}")
+        caption = f"{title}{artist} 🎵 {hashtags} #музика #fyp"
+        lines = ["TIKTOK", "", "ВИДЕО", f"{dest.name} (9:16, {stamp(length)}"
+                 + (", текстът на песента е на екрана" if lyrics or burned else "") + ")", "",
+                 "НАДПИС (копирай)", caption[:2200], "",
+                 "ВАЖНО ПРИ КАЧВАНЕ",
+                 "- Включи „AI-generated content“ (Съдържание, генерирано с AI) в настройките на публикацията.",
+                 "- Корица: избери кадър от припева."]
+        if duration > TIKTOK_MAX:
+            lines.append(f"- Песента е по-дълга от 10 минути: видеото спира на {stamp(TIKTOK_MAX)}.")
+        (tiktok_dir / "tiktok.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        files["tiktok_text"] = "TikTok/tiktok.txt"
 
     def _clip_text(self, data: dict[str, Any], duration: float) -> str:
         song = data.get("song") or {}

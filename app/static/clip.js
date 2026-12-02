@@ -132,7 +132,7 @@ function renderClip() {
     <video controls preload="metadata" src="/api/musicvideo/${encodeURIComponent(d.project)}/video"></video>
     <p class="mv-result-actions">
       <button type="button" id="mv_open" class="primary">Отвори папката</button>
-      <button type="button" id="mv_publish" class="ghost">Подготви отново за публикуване</button>
+      <button type="button" id="mv_publish" class="ghost" title="Клипът 16:9 и 9:16, 2–3 Shorts и видео за TikTok, с готови текстове">Подготви отново за публикуване</button>
     </p>
     ${(d.outputs || {}).publish_folder ? `<p class="hint">${mvEsc(d.outputs.publish_folder)}</p>` : ""}` : "";
   bindClipActions(d);
