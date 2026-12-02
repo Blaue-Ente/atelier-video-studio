@@ -262,6 +262,8 @@ class MusicVideoService:
         if not song_dir:
             raise ValidationFailed("song_dir is required (the folder MeloForge exported).")
         options = self._options(payload)
+        if options["mode"] in ("mixed", "video") and not options["local_only"]:
+            await self._require_first_frame(options["video_provider"], options["video_model"])
         package = load_package(song_dir)
         recogniser = self.recogniser or (whisper_recogniser() if (package.vocals or options["listen_to_mix"]) else None)
         analysis = await asyncio.to_thread(analyse, package, ffmpeg_binary=self.rt.ffmpeg.binary,
@@ -313,6 +315,50 @@ class MusicVideoService:
         data["estimate"] = await self._estimate(data, shots)
         self.save(data)
         return self.public(data)
+
+    async def _require_first_frame(self, provider: str, model_id: str) -> None:
+        """Clip shots start from a picture; a text-only model would fail mid-clip after paying for stills."""
+        try:
+            model = await self.rt.registry.resolve_model(provider, model_id)
+        except AtelierError:
+            return  # unknown here; the estimate reports it
+        if "first_frame" not in (model.supported_frame_images or []):
+            raise ValidationFailed(f"Видео моделът {model_id} не приема начален кадър; избери друг.")
+
+    async def _per_second(self, provider: str, model_id: str) -> float | None:
+        payload = {"provider": provider, "model": model_id, "prompt": "x", "duration": 5, "aspect_ratio": "16:9"}
+        try:
+            _req, _model, cost = await self.rt.service.prepare_request(payload)
+        except AtelierError:
+            return None
+        return round(cost.amount_usd / 5.0, 4) if cost.known and cost.amount_usd is not None else None
+
+    async def video_models(self) -> list[dict[str, Any]]:
+        """Image-to-video models a clip can use right now: they take a first frame and their provider has a key.
+        The default (CLOUD_VIDEO when listed) comes first, the rest cheapest first."""
+        items: list[dict[str, Any]] = []
+        for provider_id in self.rt.registry.ids():
+            try:
+                provider = self.rt.registry.get(provider_id)
+                if not provider.has_key():
+                    continue
+                models = await self.rt.registry.list_models(provider_id)
+            except Exception:  # noqa: BLE001 — one broken provider never empties the list
+                continue
+            note = next(iter(getattr(provider, "warnings", None) or []), "")
+            for model in models:
+                if "first_frame" not in (model.supported_frame_images or []):
+                    continue
+                items.append({"provider": provider_id, "model": model.id, "label": f"{model.name} · {provider_id}",
+                              "usd_per_second": await self._per_second(provider_id, model.id),
+                              "default": False, "note": str(note)})
+        items.sort(key=lambda m: (m["usd_per_second"] is None, m["usd_per_second"] or 0.0, m["label"]))
+        default = next((m for m in items if (m["provider"], m["model"]) == CLOUD_VIDEO), items[0] if items else None)
+        if default:
+            default["default"] = True
+            items.remove(default)
+            items.insert(0, default)
+        return items
 
     async def _unit_costs(self, options: dict[str, Any]) -> tuple[float | None, float | None]:
         image_payload = {"provider": options["image_provider"], "model": options["image_model"], "prompt": "x", "n": 1,
