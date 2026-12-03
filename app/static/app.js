@@ -910,8 +910,10 @@ function renderEntities(listId, items, kind) {
     const badge = kind === "character"
       ? (profile.style_id ? `<span class="badge">${escapeHtml(styleName(profile.style_id))}</span>` : `<span class="badge is-muted">без стил</span>`)
       : (profile.preset ? `<span class="badge is-muted">готов стил</span>` : "");
+    const singer = kind === "character" && profile.singer === true
+      ? ` <span class="badge" title="В библиотеката с певци">🎤 ${profile.voice === "male" ? "певец" : "певица"}</span>` : "";
     card.innerHTML = `
-      <h3>${escapeHtml(item.name)} ${badge}</h3>
+      <h3>${escapeHtml(item.name)} ${badge}${singer}</h3>
       <p class="meta">${escapeHtml(item.id)}${item.seed != null ? " · seed " + item.seed : ""}</p>
       <p>${escapeHtml(item.description || "")}</p>
       <div class="refs">${refs}</div>
@@ -927,11 +929,30 @@ function renderEntities(listId, items, kind) {
     const actions = card.querySelector(".thumb-actions");
     if (kind === "character") {
       actions.append(actionButton("Портрети", () => generatePortraitCandidates(item.id, card.querySelector(".portrait-status"))));
+      actions.append(actionButton(singerButtonLabel(profile), () => cycleSinger(item)));
     }
     actions.append(actionButton("Add photo", () => addEntityImage(kind, item.id)));
     actions.append(actionButton("Delete", () => deleteEntity(kind, item.id)));
     box.appendChild(card);
   }
+}
+
+// Singer library (music videos): not a singer -> female voice -> male voice -> not a singer.
+function singerButtonLabel(profile) {
+  if (profile.singer !== true) return "🎤 Направи певица";
+  return profile.voice === "male" ? "🎤 Махни от певците" : "🎤 Смени на певец";
+}
+
+async function cycleSinger(item) {
+  const profile = { ...(item.profile || {}) };
+  if (profile.singer !== true) Object.assign(profile, { singer: true, voice: "female" });
+  else if (profile.voice !== "male") profile.voice = "male";
+  else { delete profile.singer; delete profile.voice; }
+  await api("/api/characters", {
+    method: "POST",
+    body: JSON.stringify({ id: item.id, name: item.name, description: item.description, seed: item.seed, profile }),
+  });
+  await loadConsistency();
 }
 
 async function addEntityImage(kind, id) {
@@ -965,9 +986,11 @@ async function saveCharacter(ev) {
       description: $("ch_desc").value,
       seed: $("ch_seed").value ? Number($("ch_seed").value) : null,
       images,
+      ...($("ch_singer").checked ? { profile: { singer: true, voice: $("ch_voice").value } } : {}),
     }),
   });
   $("character-form").reset();
+  $("ch_voice_row").hidden = true;
   await loadConsistency();
 }
 
@@ -1967,6 +1990,7 @@ $("join_clear").addEventListener("click", () => {
 $("key-form").addEventListener("submit", saveKey);
 $("manual-model-form").addEventListener("submit", addManualModel);
 $("character-form").addEventListener("submit", saveCharacter);
+$("ch_singer").addEventListener("change", () => { $("ch_voice_row").hidden = !$("ch_singer").checked; });
 $("style-form").addEventListener("submit", saveStyle);
 $("gal_refresh").addEventListener("click", loadGallery);
 $("gal_kind").addEventListener("change", loadGallery);

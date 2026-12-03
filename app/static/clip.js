@@ -39,6 +39,29 @@ async function loadLipsyncModels() {
   }
 }
 
+// Singers from the library ("Герои" marked as singer): one face in every singing shot.
+async function loadSingers() {
+  const select = $("mv_singer");
+  const chosen = select.value;
+  try {
+    const data = await api("/api/singers");
+    select.querySelectorAll("option[value]:not([value=''])").forEach((o) => o.remove());
+    for (const s of data.singers) {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = `${s.name} · ${s.voice === "male" ? "мъжки глас" : "женски глас"}${s.has_refs ? "" : " · без портрети"}`;
+      select.append(opt);
+    }
+    if ([...select.options].some((o) => o.value === chosen)) select.value = chosen;
+  } catch (err) {
+    $("mv_lipsync_hint").textContent = err.message;
+  }
+}
+
+function mvSingSync() {
+  $("mv_lipsync_max_row").hidden = $("mv_sing_mode").value !== "mixed";
+}
+
 // Image-to-video models this Atelier can use for a clip (key present, takes a first frame).
 async function loadVideoModels() {
   const select = $("mv_video");
@@ -84,6 +107,8 @@ function mvVideoChoice() {
 
 async function loadClips() {
   loadLipsyncModels();
+  loadSingers();
+  mvSingSync();
   loadVideoModels();
   mvVideoRowSync();
   try {
@@ -496,6 +521,7 @@ $("mv_refresh").addEventListener("click", loadClips);
 $("mv_mode").addEventListener("change", mvVideoRowSync);
 $("mv_local").addEventListener("change", mvVideoRowSync);
 $("mv_video").addEventListener("change", mvVideoNote);
+$("mv_sing_mode").addEventListener("change", mvSingSync);
 
 // Link form http://127.0.0.1:8765/#clip=<project> (MeloForge's "Отвори в Atelier") opens that clip.
 async function mvOpenFromHash() {
@@ -534,6 +560,8 @@ $("mv-form").addEventListener("submit", async (event) => {
         lipsync_model: $("mv_lipsync").value,
         still_motion: $("mv_still_motion").value,
         lipsync_max: Number($("mv_lipsync_max").value || 6),
+        sing_mode: $("mv_sing_mode").value,
+        singer_id: $("mv_singer").value,
         ...mvVideoChoice(),
       }),
     });

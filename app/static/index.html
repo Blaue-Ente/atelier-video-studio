@@ -170,10 +170,22 @@
               </select>
             </label>
             <label>
-              <span>Пеещ герой (синхрон на устните)</span>
+              <span>Модел за пеещите кадри (синхрон на устните)</span>
               <select id="mv_lipsync"><option value="">Без — само картини</option></select>
             </label>
-            <label><span>Пеещи кадри (най-много)</span><input id="mv_lipsync_max" type="number" min="1" max="20" value="6" /></label>
+            <label>
+              <span>Пеещи кадри</span>
+              <select id="mv_sing_mode">
+                <option value="mixed">Смесено: пеене в част от редовете (припевите първо), останалото история</option>
+                <option value="singing">Само пеене: пеещ кадър на всеки изпят ред (колкото позволи бюджетът)</option>
+                <option value="story">Само история: без пеещи кадри</option>
+              </select>
+            </label>
+            <label>
+              <span>Певец</span>
+              <select id="mv_singer"><option value="">Без постоянен певец</option></select>
+            </label>
+            <label id="mv_lipsync_max_row"><span>Пеещи кадри (най-много)</span><input id="mv_lipsync_max" type="number" min="1" max="20" value="6" /></label>
             <p class="hint" id="mv_lipsync_hint"></p>
             <label><span>Бележки към сценариста</span><textarea id="mv_notes" rows="3" placeholder="Напр. черно-бяло, без лица отблизо…"></textarea></label>
             <button type="submit" id="mv_create">Слушай и оцени</button>
@@ -700,6 +712,13 @@ The radio clicks. A job uptown, cash only.</textarea>
                 <label class="file">
                   <span>Reference photos</span>
                   <input id="ch_images" type="file" accept="image/*" multiple />
+                </label>
+              </div>
+              <div class="row">
+                <label class="check"><input id="ch_singer" type="checkbox" /> <span>Певец/певица (за пеещите кадри в клипове)</span></label>
+                <label id="ch_voice_row" hidden>
+                  <span>Глас</span>
+                  <select id="ch_voice"><option value="female">женски</option><option value="male">мъжки</option></select>
                 </label>
               </div>
               <button type="submit">Save character</button>

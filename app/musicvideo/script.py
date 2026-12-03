@@ -33,6 +33,7 @@ Rules:
 - Extras without a cast id are described the same way in the prompt: locals of that place, varied ages, faces and clothes. Never leave a crowd undescribed.
 - Keep the cast and places consistent across the clip.
 - Slots marked "sing" show ONE cast member singing the given line: a close-up portrait, face to camera, mouth clearly visible, no other faces. Pick the cast member who fits the line.
+- If song.singer is given, that person sings every "sing" slot: describe only the place, light and moment around them (their look is added for you) and leave them out of "cast" and "subject". They may appear in other slots only where the story needs the performer.
 - Respect the producer notes.
 """
 
@@ -80,7 +81,7 @@ class ClipScriptLLM(BaseModel):
 
 
 def brief(package: SongPackage, analysis: SongAnalysis, shots: list[Shot], notes: str = "",
-          fixed: dict[str, Any] | None = None) -> str:
+          fixed: dict[str, Any] | None = None, singer: dict[str, str] | None = None) -> str:
     sections = []
     for section in analysis.sections:
         sections.append({
@@ -93,6 +94,8 @@ def brief(package: SongPackage, analysis: SongAnalysis, shots: list[Shot], notes
     song = {"title": package.title, "artist": package.artist, "genre": package.genre, "style": package.prompt,
             "language": package.language, "people": people_hint(package), "bpm": round(analysis.bpm, 1), "key": package.keyscale,
             "duration": round(analysis.duration, 1)}
+    if singer:
+        song["singer"] = singer
     data = {"song": song, "producer_notes": notes or "", "sections": sections, "slots": slots}
     if fixed:
         data["already_decided"] = {**fixed, "instruction": "Keep this concept, look and cast exactly; return them "
@@ -105,8 +108,9 @@ CAMERAS = ["wide", "medium", "close", "low angle", "over shoulder", "high angle"
 
 
 async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis: SongAnalysis, shots: list[Shot],
-                       notes: str = "") -> dict[str, Any]:
-    """Fill the shots in place, a batch of slots per call. Returns {concept, look, cast, source, missing}."""
+                       notes: str = "", singer: dict[str, str] | None = None) -> dict[str, Any]:
+    """Fill the shots in place, a batch of slots per call. Returns {concept, look, cast, source, missing}
+    (and ``singer`` when the clip has a constant singer: every sing slot shows that person)."""
     concept, look, cast, description = "", "", [], ""
     by_id: dict[str, ClipShotLLM] = {}
     statuses: list[str] = []
@@ -121,7 +125,8 @@ async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis:
                 fixed = {"concept": concept, "look": look, "cast": cast} if concept or look else None
                 try:
                     parsed, status = await llm.complete(model=model, system=SYSTEM,
-                                                        user=brief(package, analysis, todo, notes, fixed=fixed),
+                                                        user=brief(package, analysis, todo, notes, fixed=fixed,
+                                                                   singer=singer),
                                                         schema=ClipScriptLLM, temperature=0.7, retries=1)
                 except Exception as exc:  # the clip still gets made from the fallback
                     statuses.append(f"{type(exc).__name__}: {getattr(exc, 'message', None) or exc}"[:300])
@@ -151,8 +156,11 @@ async def write_script(llm: JsonLLM, model: str, package: SongPackage, analysis:
     _fill_missing(shots, missing, by_id)
     _vary_repeats(shots)
     status = "ok" if statuses and all(s == "ok" for s in statuses) else ("; ".join(dict.fromkeys(statuses)) or "skipped")
-    return {"concept": concept, "description": description, "look": look, "cast": cast, "people": people_hint(package),
-            "source": "llm" if by_id else "fallback", "status": status[:300], "model": model, "missing": missing}
+    script = {"concept": concept, "description": description, "look": look, "cast": cast, "people": people_hint(package),
+              "source": "llm" if by_id else "fallback", "status": status[:300], "model": model, "missing": missing}
+    if singer:
+        script["singer"] = dict(singer)
+    return script
 
 
 def _fill_missing(shots: list[Shot], missing: list[str], written: dict) -> None:
@@ -257,14 +265,15 @@ def full_prompt(shot: Shot, script: dict[str, Any]) -> str:
     if shot.sing:
         parts.insert(0, "close-up portrait of one person singing, face to the camera, mouth open and clearly visible, "
                         "no other faces")
-        people = people[:1]
+        # A constant singer's look comes from the library (description + portraits), not from the cast.
+        people = [] if script.get("singer") else people[:1]
     if shot.camera and not shot.sing:
         parts.append(f"{shot.camera} shot")
     if people:
         parts.append("; ".join(people))
     if script.get("look"):
         parts.append(script["look"])
-    if shot.sing and not people and script.get("people"):
+    if shot.sing and not people and script.get("people") and not script.get("singer"):
         parts.append(f"the singer is one of: {script['people']}")
     elif script.get("people") and not people and _PEOPLE_WORDS.search(shot.prompt):
         parts.append(f"the people: {script['people']}")
