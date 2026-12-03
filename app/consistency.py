@@ -30,6 +30,18 @@ class ConsistencyStore:
     def get_character(self, entity_id: str) -> ConsistencyEntity:
         return self._get(self.paths.characters_dir, entity_id, "character")
 
+    def list_singers(self) -> list[ConsistencyEntity]:
+        """Characters marked as singers (profile.singer), for the music video's constant performer."""
+        return [c for c in self.list_characters() if c.profile.get("singer") is True]
+
+    def get_singer(self, entity_id: str) -> ConsistencyEntity:
+        if not self.has_character(entity_id):
+            raise ValidationFailed("Няма такъв певец.")
+        entity = self.get_character(entity_id)
+        if entity.profile.get("singer") is not True:
+            raise ValidationFailed("Няма такъв певец.")
+        return entity
+
     def has_character(self, entity_id: str) -> bool:
         return (self.paths.characters_dir / entity_id / "meta.yaml").is_file()
 

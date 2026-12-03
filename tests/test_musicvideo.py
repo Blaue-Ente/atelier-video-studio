@@ -1023,3 +1023,104 @@ def test_cli_fixes_shift_audio_and_publish_video(runtime, monkeypatch, song_dir,
     assert "готов клип" in capsys.readouterr().out
     assert cli.main(["musicvideo", "publish-video", "--video", str(song_dir / "none.mp4"), "--song-dir", str(song_dir),
                      "--source", "visualizer"]) == 2
+
+
+# ---------------------------------------------------------------- singers and singing modes
+
+LIP = "fal-ai/kling-video/lipsync/audio-to-video"
+
+
+def _with_vocals(runtime, service, song_dir):
+    vocals = song_dir / "vocals.wav"
+    shutil.copy(song_dir / "master.wav", vocals)
+    meta = json.loads((song_dir / "song.json").read_text(encoding="utf-8"))
+    meta["files"]["vocals"] = "vocals.wav"
+    (song_dir / "song.json").write_text(json.dumps(meta), encoding="utf-8")
+    runtime.secrets.set("fal", "test-key-not-real")
+    service.lipsync_runner = FakeLipsync()
+    service.recogniser = lambda path, language: []
+
+
+def _singer(runtime, entity_id="mira"):
+    runtime.consistency.save_character({"id": entity_id, "name": "Мира", "description": "30s, dark curls, red scarf",
+                                        "profile": {"singer": True, "voice": "female"}})
+
+
+async def test_sing_mode_validation(runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    runtime.consistency.save_character({"id": "ivan", "name": "Иван"})
+    for bad in ({"sing_mode": "loud"}, {"singer_id": "nobody"}, {"singer_id": "ivan"}):
+        with pytest.raises(ValidationFailed):
+            await service.create({"song_dir": str(song_dir), "mode": "stills", **OPTS, **bad})
+
+
+async def test_story_mode_sings_nothing(runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    _with_vocals(runtime, service, song_dir)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS,
+                                    "lipsync_model": LIP, "sing_mode": "story"})
+    assert not any(s["sing"] for s in created["shots"])
+    assert not any(b["item"] == "lip-sync" for b in created["estimate"]["breakdown"])
+
+
+async def test_singing_mode_sings_every_long_line(runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    _with_vocals(runtime, service, song_dir)
+    base = {"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS, "lipsync_model": LIP, "lipsync_max": 1}
+    mixed = await service.create({**base, "name": "a"})
+    singing = await service.create({**base, "name": "b", "sing_mode": "singing"})
+    assert sum(s["sing"] for s in mixed["shots"]) == 1
+    assert sum(s["sing"] for s in singing["shots"]) > 1
+    assert any("пеещ" in w for w in singing["warnings"])
+
+
+async def test_singing_without_model_warns(runtime, monkeypatch, song_dir):
+    service, _ = _service(runtime, monkeypatch)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", **OPTS, "sing_mode": "singing"})
+    assert not any(s["sing"] for s in created["shots"])
+    assert any("модел" in w for w in created["warnings"])
+
+
+async def test_sing_stills_use_the_singer(runtime, monkeypatch, song_dir, fake_image_provider):
+    service, _ = _service(runtime, monkeypatch)
+    _with_vocals(runtime, service, song_dir)
+    _singer(runtime)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS,
+                                    "lipsync_model": LIP, "sing_mode": "singing", "singer_id": "mira"})
+    done = await service.confirm(created["project"], wait=True)
+    assert done["status"] == "done", done["error"]
+    requests = fake_image_provider.submitted
+    assert len(requests) == len(done["shots"])
+    for shot, request in zip(done["shots"], requests):
+        if shot["sing"]:
+            assert request.character_id == "mira" and "clones" not in (request.negative_prompt or "")
+            assert "red scarf" in request.prompt and "one of:" not in request.prompt
+        else:
+            assert request.character_id is None
+    assert any(s["sing"] for s in done["shots"])
+
+
+async def test_deleted_singer_falls_back(runtime, monkeypatch, song_dir, fake_image_provider):
+    service, _ = _service(runtime, monkeypatch)
+    _with_vocals(runtime, service, song_dir)
+    _singer(runtime)
+    created = await service.create({"song_dir": str(song_dir), "mode": "stills", "budget_usd": 5, **OPTS,
+                                    "lipsync_model": LIP, "singer_id": "mira"})
+    runtime.consistency.delete_character("mira")
+    done = await service.confirm(created["project"], wait=True)
+    assert done["status"] == "done", done["error"]
+    assert all(r.character_id is None for r in fake_image_provider.submitted)
+
+
+async def test_writer_brief_names_the_singer(analysis, tmp_path):
+    from app.musicvideo.lipsync import mark_singing
+
+    shots = mark_singing(plan_shots(analysis, "mixed"), analysis, max_count=2)
+    llm = FakeLLM({"concept": "c", "look": "warm", "cast": [{"id": "ivan", "look": "40s, grey coat"}], "shots": []})
+    singer = {"name": "Мира", "voice": "female", "look": "30s, dark curls, red scarf"}
+    script = await write_script(llm, "m", package(tmp_path), analysis, shots, singer=singer)
+    assert llm.calls[0]["song"]["singer"]["look"] == "30s, dark curls, red scarf"
+    assert script["singer"] == singer
+    sung = next(s for s in shots if s.sing)
+    prompt = full_prompt(sung, script)
+    assert "one of:" not in prompt and "grey coat" not in prompt

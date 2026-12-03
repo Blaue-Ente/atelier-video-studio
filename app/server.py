@@ -429,6 +429,18 @@ def create_app(
         current = _rt(request)
         return {"characters": [c.to_public_dict() for c in current.consistency.list_characters()]}
 
+    @app.get("/api/singers")
+    async def list_singers(request: Request) -> dict[str, Any]:
+        """The singer library (characters with profile.singer), also read by MeloForge."""
+        singers = []
+        for entity in _rt(request).consistency.list_singers():
+            public = entity.to_public_dict()
+            singers.append({"id": entity.id, "name": entity.name, "voice": entity.profile.get("voice") or "",
+                            "description": entity.description,
+                            "portrait_url": public["image_urls"][0] if public["image_urls"] else None,
+                            "has_refs": bool(entity.image_paths)})
+        return {"singers": singers}
+
     @app.post("/api/characters")
     async def save_character(request: Request) -> dict[str, Any]:
         current = _rt(request)

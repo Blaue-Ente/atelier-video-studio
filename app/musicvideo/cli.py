@@ -29,6 +29,10 @@ def add_musicvideo_parser(sub: Any) -> None:
     create.add_argument("--lipsync", dest="lipsync_model", default=None,
                         help="Lip-sync model id for singing close-ups (see: musicvideo lipsync-models)")
     create.add_argument("--lipsync-max", type=int, default=None, help="How many sung lines get a singing close-up")
+    create.add_argument("--sing-mode", dest="sing_mode", choices=["mixed", "singing", "story"], default=None,
+                        help="mixed: up to --lipsync-max lines sing; singing: every sung line; story: no singing shots")
+    create.add_argument("--singer", dest="singer_id", default=None,
+                        help="Character id of a singer from the library (GET /api/singers): one face in every singing shot")
     create.add_argument("--still-motion", choices=["parallax", "kenburns"], default=None,
                         help="How stills move: 2.5D parallax (default when the depth model is on disk) or Ken Burns")
     create.add_argument("--name", default=None)
@@ -110,7 +114,8 @@ async def run_musicvideo_command(rt: Any, args: Any) -> int:
         if args.mv_command == "create":
             payload = {k: getattr(args, k) for k in ("song_dir", "mode", "aspect", "lyrics_on_screen", "local_only",
                                                        "budget_usd", "notes", "writer_model", "image_model",
-                                                       "video_model", "hd", "name", "lipsync_model", "lipsync_max", "still_motion")
+                                                       "video_model", "hd", "name", "lipsync_model", "lipsync_max", "still_motion",
+                                                       "sing_mode", "singer_id")
                        if getattr(args, k) not in (None, "")}
             data = await service.create(payload)
             if args.confirm:

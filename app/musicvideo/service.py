@@ -33,6 +33,7 @@ from app.storyboard import NEGATIVE_STILL
 
 CLOUD_IMAGE = ("openrouter", "black-forest-labs/flux-3-image-klein")
 CLOUD_VIDEO = ("fal", DEFAULT_I2V_MODEL)
+SING_MODES = ("mixed", "singing", "story")  # how many sung lines get a singing close-up
 # Same model family on the other host, used when the chosen video provider refuses a shot.
 BACKUP_VIDEO = {"fal": ("novita", "MiniMax-H3-Max"), "novita": ("fal", DEFAULT_I2V_MODEL)}
 WRITER_RESERVE_USD = 0.10  # a cloud writer call; the real bill is usually below this
@@ -257,10 +258,42 @@ class MusicVideoService:
                 "writer_model": writer or "", "listen_to_mix": bool(raw.get("listen_to_mix")),
                 "lipsync_model": str(raw.get("lipsync_model") or "").strip(),
                 "lipsync_max": max(0, min(20, int(raw.get("lipsync_max") or 6))),
+                "sing_mode": self._sing_mode(raw.get("sing_mode")),
+                "singer_id": self._singer_id(raw.get("singer_id")),
                 "still_motion": self._still_motion(raw.get("still_motion")),
                 "pick_two": raw.get("pick_two", True) is not False,
                 "parallax_share": max(0.0, min(1.0, float(raw.get("parallax_share") if raw.get("parallax_share")
                                                          not in (None, "") else PARALLAX_SHARE)))}
+
+    @staticmethod
+    def _sing_mode(value: Any) -> str:
+        """mixed: up to lipsync_max sung lines sing; singing: every sung line; story: none."""
+        mode = str(value or "").strip() or "mixed"
+        if mode not in SING_MODES:
+            raise ValidationFailed("sing_mode must be mixed, singing or story")
+        return mode
+
+    def _singer_id(self, value: Any) -> str:
+        """A character marked as a singer, or "" for no constant singer."""
+        singer = str(value or "").strip()
+        if singer:
+            self.rt.consistency.get_singer(singer)
+        return singer
+
+    def _live_singer(self, singer_id: str | None):
+        """The chosen singer if it is still in the library; a deleted one means no constant singer."""
+        if not singer_id:
+            return None
+        try:
+            return self.rt.consistency.get_singer(singer_id)
+        except ValidationFailed:
+            return None
+
+    @staticmethod
+    def _singer_brief(singer) -> dict[str, str] | None:
+        if singer is None:
+            return None
+        return {"name": singer.name, "voice": str(singer.profile.get("voice") or ""), "look": singer.description}
 
     @staticmethod
     def _still_motion(value: Any) -> str:
@@ -303,6 +336,11 @@ class MusicVideoService:
             shots = plan_lyric_shots(analysis, portrait=options["aspect"] == "9:16")
         else:
             shots = plan_shots(analysis, mode)
+        if options["sing_mode"] == "story" and options["lipsync_model"]:
+            options["lipsync_model"] = ""
+            warnings.append("Режим „Само история“: без пеещи кадри.")
+        elif options["sing_mode"] == "singing" and not options["lipsync_model"] and mode != "lyrics":
+            warnings.append("„Само пеене“ иска модел за движение на устата; без него няма пеещи кадри.")
         if options["lipsync_model"]:
             model = get_lipsync_model(self.rt.paths, options["lipsync_model"])
             if model.provider == "local":
@@ -313,7 +351,10 @@ class MusicVideoService:
             elif not (package.vocals or analysis.lyric_source != "estimate"):
                 warnings.append("Няма отделен глас: синхронът на устните ще следва целия микс и може да е неточен.")
         if options["lipsync_model"]:
-            shots = mark_singing(shots, analysis, options["lipsync_max"])
+            every_line = sum(len(s.lines) for s in analysis.sections)
+            shots = mark_singing(shots, analysis, every_line if options["sing_mode"] == "singing" else options["lipsync_max"])
+            if options["sing_mode"] == "singing":
+                warnings.append(f"„Само пеене“: {sum(s.sing for s in shots)} пеещи кадъра по изпетите редове.")
         if options["pick_two"]:
             for shot in key_stills(shots):
                 shot.pick = True
@@ -811,9 +852,11 @@ class MusicVideoService:
             await self._run_lyrics(data, package, analysis, shots)
             return
 
+        singer = self._live_singer(options.get("singer_id"))
         if not data.get("script"):
             self._progress(data, 3, "сценаристът пише клипа")
-            script = await write_script(self.rt.montage.llm, options["writer_model"], package, analysis, shots, options["notes"])
+            script = await write_script(self.rt.montage.llm, options["writer_model"], package, analysis, shots,
+                                        options["notes"], singer=self._singer_brief(singer))
             data["script"] = script
             data["shots"] = [s.to_dict() for s in shots]
             self.save(data)
@@ -824,13 +867,18 @@ class MusicVideoService:
             if shot.asset_id:
                 continue
             self._progress(data, 8 + int(40 * index / len(shots)), f"кадър {index + 1}/{len(shots)}")
-            prompt = full_prompt(shot, script)
+            prompt = full_prompt(shot, script if singer else {k: v for k, v in script.items() if k != "singer"})
             if shot.note:
                 prompt = f"{shot.note.strip().rstrip('.')}. {prompt}"
+            negative = f"{NEGATIVE_STILL}, captions, subtitles, signage, writing"
+            if not (shot.sing and singer):  # the singer's own face must stay the same in every singing shot
+                negative += ", identical faces, same outfit, clones"
             payload = {"provider": options["image_provider"], "model": options["image_model"],
-                       "prompt": prompt, "negative_prompt": f"{NEGATIVE_STILL}, captions, subtitles, signage, writing, identical faces, same outfit, clones",
+                       "prompt": prompt, "negative_prompt": negative,
                        "negative_prompt_optional": True, "n": 2 if shot.pick else 1, "aspect_ratio": options["aspect"],
                        "project": f"clip-{data['name']}"}
+            if shot.sing and singer:
+                payload["character_id"] = singer.id  # description + reference portraits from the library
             _req, _model, cost = await images.prepare(payload)
             left = self._budget_left(data)
             if left is not None and cost.amount_usd and cost.amount_usd > left + 1e-9:
@@ -845,6 +893,7 @@ class MusicVideoService:
                 except ProviderError as exc:
                     shot.error = (getattr(exc, "message", None) or str(exc))[:300]
                     payload["prompt"] = f"{shot.camera or 'medium'} shot, {script.get('look') or ''}, atmospheric scene, no people"
+                    payload.pop("character_id", None)  # the fallback picture has no people
             if result and result.get("assets"):
                 shot.asset_id = result["assets"][0]["id"]
                 shot.alternatives = [a["id"] for a in result["assets"]] if len(result["assets"]) > 1 else []
