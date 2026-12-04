@@ -1658,6 +1658,40 @@ function renderScenes(scenes) {
   }
 }
 
+// Several candidate stills per beat: a row of thumbnails, the chosen one bordered; a click picks it.
+function candidatePicker(beat, candidates) {
+  const wrap = document.createElement("div");
+  wrap.className = "beat-candidates";
+  wrap.innerHTML = `<span class="meta">Избери кадър</span>`;
+  const row = document.createElement("div");
+  row.className = "beat-candidate-row";
+  for (const id of candidates) {
+    const asset = (state.assets || []).find((a) => a.id === id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "beat-candidate" + (id === beat.asset_id ? " is-chosen" : "");
+    btn.title = id === beat.asset_id ? "Избран кадър" : "Избери този кадър";
+    btn.innerHTML = `<img src="${escapeHtml(asset ? asset.file_url : `/api/assets/${encodeURIComponent(id)}/file`)}" alt="" />`;
+    btn.addEventListener("click", async () => {
+      const name = state.montage.project && state.montage.project.name;
+      if (!name || id === beat.asset_id) return;
+      try {
+        const data = await api(`/api/projects/${encodeURIComponent(name)}/beats/${encodeURIComponent(beat.id)}/media`, {
+          method: "PUT",
+          body: JSON.stringify({ asset_id: id }),
+        });
+        applyProject(data.project);
+      } catch (err) {
+        $("mt-error").hidden = false;
+        $("mt-error").textContent = err.message;
+      }
+    });
+    row.appendChild(btn);
+  }
+  wrap.appendChild(row);
+  return wrap;
+}
+
 function renderBeats(beats) {
   const box = $("mt-beats");
   if (!box) return;
@@ -1692,6 +1726,8 @@ function renderBeats(beats) {
       <td><input class="beat-overlay" type="text" value="${escapeHtml(overlay)}" /></td>
       <td><select class="beat-media">${mediaOptions.join("")}</select></td>
     `;
+    const candidates = beat.candidates || [];
+    if (candidates.length > 1) tr.querySelector(".beat-media").parentElement.appendChild(candidatePicker(beat, candidates));
     body.appendChild(tr);
   }
   table.appendChild(body);

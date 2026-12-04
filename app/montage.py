@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 import re
 import uuid
 from pathlib import Path
@@ -35,6 +36,13 @@ from app.storyboard import (
 )
 from app.tts.defaults import tts_defaults_public
 from app.tts.registry import TTSRegistry
+
+
+def candidates_for(beat, requested: int | None) -> int:
+    """How many candidate stills a beat gets: the request clamped to 1-3, else 2 for cast beats, 1 otherwise."""
+    if requested is None:
+        return 2 if beat.cast else 1
+    return max(1, min(3, int(requested)))
 
 
 class MontageService:
@@ -412,7 +420,9 @@ class MontageService:
             raise ValidationFailed(str(exc)) from exc
         return self.store.save(project)
 
-    async def estimate_beat_frames(self, name: str, *, animate: bool = False) -> dict[str, Any]:
+    async def estimate_beat_frames(
+        self, name: str, *, animate: bool = False, candidates: int | None = None
+    ) -> dict[str, Any]:
         project = self.store.load(name)
         beats = unique_image_beats(flatten_beats(project.scenes))
         needed = [b for b in beats if not b.asset_id]
@@ -432,12 +442,16 @@ class MontageService:
         for beat in needed:
             payload = self._beat_image_payload(project, beat)
             _req, _model, cost = await self.images.prepare(payload)
+            count = candidates_for(beat, candidates)
             amount = cost.amount_usd if cost.known and cost.amount_usd is not None else None
+            cost_dict = cost.to_dict()
             if amount is None:
                 known = False
             else:
-                total += amount
-            item: dict[str, Any] = {"beat_id": beat.id, "kind": "image", "prompt": payload["prompt"], "estimate": cost.to_dict()}
+                total += amount * count
+                cost_dict["amount_usd"] = round(amount * count, 4)
+            item: dict[str, Any] = {"beat_id": beat.id, "kind": "image", "prompt": payload["prompt"],
+                                    "candidates": count, "estimate": cost_dict}
             if animate or beat.motion == "i2v" or "hero" in (beat.flags or []):
                 if not project.video_model:
                     raise ValidationFailed("Pick a video model to animate hero beats.")
@@ -473,8 +487,10 @@ class MontageService:
             "note": "Cheap stills first. Confirm before any paid image or i2v call.",
         }
 
-    async def generate_beat_frames(self, name: str, *, confirm: bool = False, animate: bool = False) -> dict[str, Any]:
-        preview = await self.estimate_beat_frames(name, animate=animate)
+    async def generate_beat_frames(
+        self, name: str, *, confirm: bool = False, animate: bool = False, candidates: int | None = None
+    ) -> dict[str, Any]:
+        preview = await self.estimate_beat_frames(name, animate=animate, candidates=candidates)
         if not confirm:
             raise ValidationFailed(
                 "Beat stills can spend money. Review the estimate and call again with confirm=true.",
@@ -488,19 +504,28 @@ class MontageService:
         for beat in unique_image_beats(beats):
             if beat.asset_id:
                 continue
-            try:
-                image = await self.images.generate(self._beat_image_payload(project, beat))
-            except ProviderError as exc:
-                # One refused still (a content filter, a provider hiccup) must not cost the ones already made.
-                failed.append({"beat_id": beat.id, "error": getattr(exc, "message", None) or str(exc)})
+            payload = self._beat_image_payload(project, beat)
+            base_seed = random.randrange(1, 2**31 - 1)  # candidate k uses base + k, never the character seed
+            made: list[str] = []
+            last_error = ""
+            for k in range(candidates_for(beat, candidates)):
+                try:
+                    image = await self.images.generate({**payload, "seed": base_seed + k})
+                except ProviderError as exc:
+                    # One refused still (a content filter, a provider hiccup) must not cost the ones already made.
+                    last_error = getattr(exc, "message", None) or str(exc)
+                    continue
+                if image.get("refs_trimmed") and "refs_trimmed" not in beat.flags:
+                    beat.flags.append("refs_trimmed")
+                spent += float(image.get("actual_cost") or 0)
+                made.extend(a["id"] for a in (image.get("assets") or [])[:1])
+            if not made:
+                failed.append({"beat_id": beat.id, "error": last_error or "The image model returned no image."})
                 continue
-            assets = image.get("assets") or []
-            if image.get("refs_trimmed") and "refs_trimmed" not in beat.flags:
-                beat.flags.append("refs_trimmed")
-            if assets:
-                beat.asset_id = assets[0]["id"]
-                self.store.save(project)  # keep paid stills even if a later step stops the run
-            spent += float(image.get("actual_cost") or 0)
+            beat.candidates = made  # a re-run replaces the earlier set
+            beat.asset_id = made[0]
+            assets = [{"id": made[0]}]
+            self.store.save(project)  # keep paid stills even if a later step stops the run
             hero = animate or beat.motion == "i2v" or "hero" in (beat.flags or [])
             if hero and project.video_model and assets:
                 duration = int(max(4, min(8, round(beat.duration or 5))))

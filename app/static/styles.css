@@ -201,6 +201,11 @@ select.scene-asset[multiple] { min-height: 5.5rem; }
 .beat-table th, .beat-table td { border-bottom: 1px solid var(--line); padding: 0.35rem 0.4rem; vertical-align: top; }
 .beat-table input, .beat-table textarea { width: 100%; }
 .beat-row.is-flag { background: rgba(180, 70, 70, 0.12); }
+.beat-candidates { margin-top: 0.3rem; }
+.beat-candidate-row { display: flex; gap: 0.25rem; margin-top: 0.15rem; }
+.beat-candidate { padding: 0; border: 2px solid transparent; border-radius: 4px; background: none; cursor: pointer; line-height: 0; }
+.beat-candidate img { width: 56px; height: 40px; object-fit: cover; border-radius: 2px; }
+.beat-candidate.is-chosen { border-color: var(--amber); }
 .hook-card { border: 1px solid var(--line); padding: 0.6rem; margin: 0.4rem 0; }
 .btn-link { display: inline-flex; align-items: center; text-decoration: none; padding: 0.35rem 0.7rem; border: 1px solid var(--line); }
 .progress-line { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.8rem; color: var(--amber); }

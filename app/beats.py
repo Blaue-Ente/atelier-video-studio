@@ -99,6 +99,7 @@ class Beat:
     flags: list[str] = field(default_factory=list)
     is_hook: bool = False
     cast: list[dict] = field(default_factory=list)
+    candidates: list[str] = field(default_factory=list)  # asset ids of the stills offered for this beat
 
     @property
     def duration(self) -> float:
@@ -143,6 +144,9 @@ class Beat:
             is_hook=bool(data.get("is_hook")),
             cast=[dict(item) for item in (data.get("cast") or []) if isinstance(item, dict)]
             if isinstance(data.get("cast"), list)
+            else [],
+            candidates=[str(x) for x in (data.get("candidates") or []) if x]
+            if isinstance(data.get("candidates"), list)
             else [],
         )
 

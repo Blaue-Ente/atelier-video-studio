@@ -960,7 +960,9 @@ def create_app(
     @app.post("/api/projects/{name}/frames/estimate")
     async def frames_estimate(request: Request, name: str) -> dict[str, Any]:
         payload = await _json_or_empty(request)
-        return await _rt(request).montage.estimate_beat_frames(name, animate=bool(payload.get("animate")))
+        return await _rt(request).montage.estimate_beat_frames(
+            name, animate=bool(payload.get("animate")), candidates=payload.get("candidates")
+        )
 
     @app.post("/api/montage/{name}/frames")
     @app.post("/api/projects/{name}/frames")
@@ -970,6 +972,7 @@ def create_app(
             name,
             confirm=bool(payload.get("confirm")),
             animate=bool(payload.get("animate")),
+            candidates=payload.get("candidates"),
         )
 
     @app.get("/api/montage/{name}/packaging")

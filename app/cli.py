@@ -173,6 +173,13 @@ def main(argv: list[str] | None = None) -> int:
     review.add_argument("--model", default=None)
     review.add_argument("--json", action="store_true", dest="as_json")
 
+    stills = sub.add_parser("stills", help="Generate the beat stills (several candidates per beat; you pick one)")
+    stills.add_argument("project")
+    stills.add_argument("--candidates", type=int, default=None, help="Candidates per beat, 1-3 (default 2 for cast beats, else 1)")
+    stills.add_argument("--animate", action="store_true")
+    stills.add_argument("--confirm", action="store_true", help="Spend the money; without it only the estimate is printed")
+    stills.add_argument("--json", action="store_true", dest="as_json")
+
     bench = sub.add_parser(
         "bench-i2v",
         help="Run N identical image-to-video jobs per model and write cost/latency CSV",
@@ -724,6 +731,27 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                 if result.get("confirm_required"):
                     est = (result.get("estimate") or {}).get("amount_usd")
                     print(f"vision    confirm required (estimate ${est})")
+            return 0
+        if args.command == "stills":
+            if not args.confirm:
+                result = await rt.montage.estimate_beat_frames(
+                    args.project, animate=bool(args.animate), candidates=args.candidates
+                )
+            else:
+                result = await rt.montage.generate_beat_frames(
+                    args.project, confirm=True, animate=bool(args.animate), candidates=args.candidates
+                )
+            if args.as_json:
+                print(json.dumps({k: v for k, v in result.items() if k != "project"}, indent=2))
+            elif not args.confirm:
+                print(f"beats     {result.get('needed')}")
+                print(f"estimate  ${(result.get('estimate') or {}).get('amount_usd')}  (add --confirm to generate)")
+                for item in result.get("beats") or []:
+                    print(f"  {item['beat_id']}  x{item.get('candidates')}")
+            else:
+                print(f"filled    {len(result['filled'])}")
+                print(f"failed    {len(result['failed'])}")
+                print(f"spent     ${result['spent_usd']}")
             return 0
         if args.command == "bench-i2v":
             from app.bench import run_bench_i2v
