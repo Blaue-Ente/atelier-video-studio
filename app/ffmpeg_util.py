@@ -94,11 +94,19 @@ class Ffmpeg:
             "-print_format",
             "json",
             "-show_format",
+            "-show_streams",
             str(path),
         ]
         result = self.run(argv, timeout=30)
         try:
             payload = json.loads(result.stdout or "{}")
+            # A clip lasts as long as its picture: some generators (Modal LTX) write an audio track twice as
+            # long, which makes the file report the longer length. Cover art in audio files is not a picture.
+            for stream in payload.get("streams") or []:
+                if stream.get("codec_type") != "video" or (stream.get("disposition") or {}).get("attached_pic"):
+                    continue
+                if stream.get("duration"):
+                    return float(stream["duration"])
             return float(payload.get("format", {}).get("duration") or 0)
         except (json.JSONDecodeError, TypeError, ValueError):
             return 0.0
