@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from app.beat_cast import hero_name_set, legacy_cast
+from app.beat_cast import beat_cast, hero_name_set, legacy_cast
 from app.beats import flatten_beats
 from app.db import Database, dump_params, utcnow
 from app.errors import ProviderError, ValidationFailed
@@ -84,6 +84,11 @@ class MontageService:
         except Exception:
             full = ""
         return hero if legacy_cast(beat, hero, hero_name_set(hero, full)) else None
+
+    def _video_character_id(self, project: MontageProject, beat) -> str | None:
+        """i2v takes one character: the first visible cast member of the beat."""
+        cast = beat_cast(project, beat, self.images.consistency)
+        return cast[0]["id"] if cast else None
 
     def capabilities(self) -> dict[str, Any]:
         return {
@@ -444,7 +449,7 @@ class MontageService:
                     "duration": duration,
                     "aspect_ratio": project.aspect or "16:9",
                     "project": project.name,
-                    "character_id": self._character_id(project) if beat.subject else None,
+                    "character_id": self._video_character_id(project, beat),
                     "style_id": project.style_id,
                 }
                 _vreq, _vmodel, vcost = await self.jobs.prepare_request(video_payload)
@@ -490,6 +495,8 @@ class MontageService:
                 failed.append({"beat_id": beat.id, "error": getattr(exc, "message", None) or str(exc)})
                 continue
             assets = image.get("assets") or []
+            if image.get("refs_trimmed") and "refs_trimmed" not in beat.flags:
+                beat.flags.append("refs_trimmed")
             if assets:
                 beat.asset_id = assets[0]["id"]
                 self.store.save(project)  # keep paid stills even if a later step stops the run
@@ -505,7 +512,7 @@ class MontageService:
                         "duration": duration,
                         "aspect_ratio": project.aspect or "16:9",
                         "project": project.name,
-                        "character_id": self._character_id(project) if beat.subject else None,
+                        "character_id": self._video_character_id(project, beat),
                         "style_id": project.style_id,
                         "first_frame_asset_id": assets[0]["id"],
                     }
@@ -527,7 +534,7 @@ class MontageService:
         loc = (bible.get("locations") or {}).get(beat.location_id or "")
         if isinstance(loc, dict) and loc.get("asset_id"):
             refs.append(loc["asset_id"])
-        return {
+        payload = {
             "provider": project.image_provider,
             "model": project.image_model,
             "prompt": beat.prompt or beat.text,
@@ -536,10 +543,18 @@ class MontageService:
             "n": 1,
             "aspect_ratio": project.aspect or "16:9",
             "project": project.name,
-            "character_id": self._hero_for_beat(project, beat),
+            "character_id": None,
             "style_id": project.style_id,
             "reference_asset_ids": refs,
         }
+        if not project.cast and not beat.cast:
+            # Hero-only project: the locked hero, only in beats that show them (as before the beat cast).
+            payload["character_id"] = self._hero_for_beat(project, beat)
+            return payload
+        cast = beat_cast(project, beat, self.images.consistency)
+        if cast:
+            payload["cast"] = cast
+        return payload
 
     async def review(self, name: str, *, model: str | None = None, confirm: bool = False, lint_only: bool = False) -> dict[str, Any]:
         project = self.store.load(name)
