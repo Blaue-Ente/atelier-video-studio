@@ -778,6 +778,37 @@ def create_app(
         path = Path(entity.image_paths[index])
         return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
 
+    @app.get("/api/projects/{name}/cast")
+    async def project_cast(request: Request, name: str) -> dict[str, Any]:
+        montage = _rt(request).montage
+        project = montage.get_project(name)
+        return {"cast": montage.store.cast_summary(name), "effective": montage.effective_cast(project)}
+
+    @app.put("/api/projects/{name}/cast")
+    async def project_cast_set(request: Request, name: str) -> dict[str, Any]:
+        montage = _rt(request).montage
+        payload = await _json_or_empty(request)
+        ids = payload.get("cast")
+        if not isinstance(ids, list):
+            raise ValidationFailed("Подай списък с герои.")
+        if not payload.get("confirm"):
+            return montage.cast_preview(name, ids)
+        project = montage.set_cast(name, ids)
+        return {"project": project.to_dict(), "cast": montage.store.cast_summary(project.name)}
+
+    @app.get("/api/projects/{name}/cast/{character_id}/images/{index}")
+    async def project_cast_image(request: Request, name: str, character_id: str, index: int):
+        current = _rt(request)
+        try:
+            folder = current.montage.store.cast_dir(name, character_id)
+        except ValidationFailed:
+            raise HTTPException(status_code=404, detail="Cast image not found")
+        entity = current.consistency.read_folder(folder)
+        if entity is None or not 0 <= index < len(entity.image_paths):
+            raise HTTPException(status_code=404, detail="Cast image not found")
+        path = Path(entity.image_paths[index])
+        return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
+
     @app.put("/api/projects/{name}")
     async def put_project(request: Request, name: str) -> dict[str, Any]:
         payload = await request.json()

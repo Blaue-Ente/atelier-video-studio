@@ -115,7 +115,7 @@ class MontageService:
         return self.store.load(name)
 
     def save_project(self, payload: dict[str, Any]) -> MontageProject:
-        payload = dict(payload)
+        payload = {k: v for k, v in payload.items() if k != "cast"}  # the cast changes only through set_cast
         is_new = not self.store.path_for(str(payload.get("name") or "")).is_file()
         if is_new:
             # A new project starts from the app's current defaults (local ComfyUI unless changed).
@@ -146,6 +146,44 @@ class MontageService:
         project.character_id = hero.id
         if hero.profile.get("style_id"):
             project.style_id = hero.profile["style_id"]
+        return self.store.save(project)
+
+    def effective_cast(self, project: MontageProject) -> list[str]:
+        """The project's cast, or just its hero when no cast was set (older projects)."""
+        if project.cast:
+            return list(project.cast)
+        hero = self._character_id(project)
+        return [hero] if hero else []
+
+    def _cast_ids(self, ids: list[str]) -> list[str]:
+        unique = list(dict.fromkeys(str(item).strip() for item in ids if str(item).strip()))
+        for character_id in unique:
+            if not self.images.consistency.has_character(character_id):
+                raise ValidationFailed(f"Няма такъв герой: {character_id}")
+        return unique
+
+    def cast_preview(self, name: str, ids: list[str]) -> dict[str, Any]:
+        self.store.load(name)
+        members = []
+        warnings = []
+        for character_id in self._cast_ids(ids):
+            character = self.images.consistency.get_character(character_id)
+            members.append(character.to_public_dict())
+            if not character.image_paths:
+                warnings.append(f"{character.name} няма портрети.")
+        return {"confirm_required": True, "cast": members, "warnings": warnings}
+
+    def set_cast(self, name: str, ids: list[str]) -> MontageProject:
+        """Freeze each new member into the project, unfreeze the removed ones. The hero is not changed."""
+        project = self.store.load(name)
+        wanted = self._cast_ids(ids)
+        for character_id in project.cast:
+            if character_id not in wanted:
+                self.store.unlock_cast_member(project.name, character_id)
+        for character_id in wanted:
+            if not (self.store.cast_dir(project.name, character_id) / "meta.yaml").is_file():
+                self.store.lock_cast_member(project.name, character_id, self.paths.characters_dir / character_id)
+        project.cast = wanted
         return self.store.save(project)
 
     def unlock_hero(self, name: str) -> MontageProject:

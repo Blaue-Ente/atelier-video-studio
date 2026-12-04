@@ -16,6 +16,10 @@ from app.schemas import ConsistencyEntity
 _SLUG = re.compile(r"[^a-zA-Z0-9]+")
 
 
+def _safe_id(entity_id: str) -> bool:
+    return bool(entity_id) and entity_id not in (".", "..") and not re.search(r"[\\/]", entity_id)
+
+
 class ConsistencyStore:
     """Reusable characters and styles for prompt/look consistency (Постоянство)."""
 
@@ -92,12 +96,17 @@ class ConsistencyStore:
             marker.write_text(yaml.safe_dump(seeded, allow_unicode=True), encoding="utf-8")
 
     def resolve_character(self, character_id: str, project: str | None = None) -> ConsistencyEntity:
-        """The project's confirmed hero (a frozen copy) when it matches, otherwise the catalog entry.
-        The copy keeps a series looking the same even if the catalog entry is edited or deleted."""
+        """The project's frozen copy of the character (its cast member, else its confirmed hero) when
+        there is one, otherwise the catalog entry. The copy keeps a series looking the same even if
+        the catalog entry is edited or deleted."""
         if project:
             from app.projects import slugify
 
-            locked = self.read_folder(self.paths.projects_dir / slugify(project) / "hero")
+            folder = self.paths.projects_dir / slugify(project)
+            member = self.read_folder(folder / "cast" / character_id) if _safe_id(character_id) else None
+            if member:
+                return member
+            locked = self.read_folder(folder / "hero")
             if locked and locked.id == character_id:
                 return locked
         return self.get_character(character_id)

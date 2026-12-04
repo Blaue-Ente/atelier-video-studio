@@ -1538,6 +1538,55 @@ function renderMontageHero(hero) {
   `;
 }
 
+async function loadMontageCast(projectName) {
+  const box = $("mt-cast");
+  if (!box) return;
+  const base = `/api/projects/${encodeURIComponent(projectName)}/cast`;
+  let data;
+  try {
+    data = await api(base);
+  } catch (err) {
+    box.hidden = true;
+    return;
+  }
+  if (!state.characters.length) await loadConsistency();
+  box.hidden = false;
+  box.innerHTML = `<h3>Герои в епизода</h3>`;
+  const save = async (ids) => {
+    try {
+      await api(base, { method: "PUT", body: JSON.stringify({ cast: ids, confirm: true }) });
+    } catch (err) {
+      alert(err.message);
+    }
+    await loadMontageCast(projectName);
+  };
+  const ids = data.cast.map((m) => m.id);
+  if (!data.cast.length) {
+    const hero = (data.effective || [])[0];
+    box.insertAdjacentHTML("beforeend", `<p class="meta">${hero ? `Само водещият герой (${escapeHtml(hero)}).` : "Няма избрани герои."} Добави герои, за да се рисуват заедно.</p>`);
+  }
+  for (const member of data.cast) {
+    const row = document.createElement("div");
+    row.className = "cast-member";
+    const thumbs = member.image_urls.map((url, i) => {
+      const view = (member.views[i] || {}).view || "any";
+      return `<figure><img src="${url}" alt="" /><figcaption>${VIEW_LABELS[view] || view}</figcaption></figure>`;
+    }).join("");
+    row.innerHTML = `<strong>${escapeHtml(member.name || member.id)}</strong><div class="thumbs">${thumbs}</div>`;
+    row.append(actionButton("Премахни", () => save(ids.filter((id) => id !== member.id))));
+    box.appendChild(row);
+  }
+  const free = state.characters.filter((c) => !ids.includes(c.id));
+  if (free.length) {
+    const add = document.createElement("div");
+    add.className = "cast-add";
+    const select = document.createElement("select");
+    select.innerHTML = free.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
+    add.append(select, actionButton("Добави герой", () => save([...ids, select.value])));
+    box.appendChild(add);
+  }
+}
+
 function applyProject(project, hero) {
   if (!project) return;
   state.montage.project = project;
@@ -1546,6 +1595,7 @@ function applyProject(project, hero) {
   $("mt-current").textContent = `Отворен проект: ${project.name}`;
   $("mt-current").classList.add("is-open");
   if (hero !== undefined) renderMontageHero(hero);
+  if (project.name) loadMontageCast(project.name);
   $("mt_name").value = project.name || "";
   $("mt_script").value = project.script || "";
   $("mt_engine").value = project.engine || $("mt_engine").value;
