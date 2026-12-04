@@ -196,3 +196,41 @@ async def test_ensure_running_explains_missing_install(tmp_path, monkeypatch):
         await ComfyUIImageProvider(base_url="http://127.0.0.1:8188").ensure_running()
     assert "not installed" in str(exc.value)
 
+
+
+@pytest.mark.asyncio
+async def test_klein_declares_two_references():
+    provider = ComfyUIImageProvider(base_url="http://comfy.test", transport=_fake_server([]))
+    models = {m.id: m for m in await provider.list_models()}
+    assert models["flux2-klein-4b"].max_input_images == 2
+    assert models["realvisxl-lightning"].max_input_images is None
+
+
+def _upload_server(seen: list[dict], uploads: list[str]):
+    inner = _fake_server(seen)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/upload/image":
+            uploads.append(request.content.decode("latin-1"))
+            return httpx.Response(200, json={"name": f"up{len(uploads)}.png"})
+        return inner.handler(request)
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("given,expected", [(2, 2), (3, 2)])
+async def test_generate_one_uploads_every_reference(monkeypatch, given, expected):
+    import base64
+
+    monkeypatch.setattr(comfyui, "POLL_INTERVAL_SECONDS", 0)
+    seen: list[dict] = []
+    uploads: list[str] = []
+    provider = ComfyUIImageProvider(base_url="http://comfy.test", transport=_upload_server(seen, uploads))
+    urls = [
+        "data:image/png;base64," + base64.b64encode(PNG + bytes([i])).decode("ascii") for i in range(given)
+    ]
+    await provider.generate(_request("flux2-klein-4b", seed=3, input_images=urls))
+    assert len(uploads) == expected
+    graph = seen[0]["prompt"]
+    assert len([n for n in graph.values() if n["class_type"] == "LoadImage"]) == expected

@@ -84,7 +84,7 @@ class ImageService:
             # Anything the person attached on purpose rides after the numbered references, within the limit.
             input_images = refs.images + (extras + asset_urls[1:])[: max(0, limit - len(refs.images))]
             refs_trimmed = refs.trimmed
-            cast_seed = characters[entries[0]["id"]].seed if entries else None
+            cast_seed = characters[str(entries[0]["id"])].seed if entries else None
         # A model that cannot take reference photos ignores the character's photos (the UI explains this)
         # instead of rejecting the request; photos the user attached explicitly still fail validation.
         elif model.input_images is False:

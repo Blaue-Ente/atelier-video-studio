@@ -94,6 +94,15 @@ def test_third_character_is_text_only_at_limit_2(chars):
     assert "Bolt (stray dog) in the background." in refs.prompt
 
 
+def test_repeated_id_keeps_only_the_first_entry(chars):
+    refs = build_cast_references(
+        [_entry("axiom", "left", view="front"), _entry("wren"), _entry("axiom", "right", view="side")],
+        chars, location_image=None, limit=4,
+    )
+    assert len(refs.images) == 2 and not refs.trimmed
+    assert refs.prompt.count("AXIOM") == 1 and "on the right of the frame" not in refs.prompt
+
+
 def test_one_image_per_character_even_with_many_views(chars):
     refs = build_cast_references([_entry("axiom")], chars, location_image=None, limit=4)
     assert len(refs.images) == 1 and not refs.trimmed

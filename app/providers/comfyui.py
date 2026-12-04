@@ -43,6 +43,7 @@ class LocalImageSpec:
     scheduler: str
     negative_prompt: bool
     reference_images: bool = False
+    max_references: int = 1
 
 
 LOCAL_MODELS: dict[str, LocalImageSpec] = {
@@ -62,6 +63,7 @@ LOCAL_MODELS: dict[str, LocalImageSpec] = {
         scheduler="simple",
         negative_prompt=False,
         reference_images=True,
+        max_references=2,
     ),
     "realvisxl-lightning": LocalImageSpec(
         id="realvisxl-lightning",
@@ -247,6 +249,7 @@ class ComfyUIImageProvider:
                     negative_prompt=spec.negative_prompt,
                     seed=True,
                     input_images=spec.reference_images,
+                    max_input_images=spec.max_references if spec.reference_images else None,
                     source="local",
                     # Reference photos are the character's face; style photos must not be sent as the reference.
                     extra={
@@ -287,9 +290,10 @@ class ComfyUIImageProvider:
 
         async with self._client(60.0) as client:
             if request.input_images and spec.reference_images:
-                reference_png, _mime = decode_data_url(request.input_images[0])
-                await upload_reference(client, self.base_url, reference_png)
-                workflow = reference_workflow(spec, request, seed, reference_png)
+                reference_pngs = [decode_data_url(url)[0] for url in request.input_images[: spec.max_references]]
+                for reference_png in reference_pngs:
+                    await upload_reference(client, self.base_url, reference_png)
+                workflow = reference_workflow(spec, request, seed, reference_pngs)
             else:
                 workflow = workflow_for(spec, request, seed)
             prompt_id = await self._submit(client, workflow)

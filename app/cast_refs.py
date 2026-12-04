@@ -87,10 +87,13 @@ def build_cast_references(
     refs = CastRefs()
     sentences: list[str] = []
     wanted_images = 0
+    seen: set[str] = set()
     for entry in entries:
-        entity = characters.get(str(entry.get("id")))
-        if entity is None:
-            continue
+        cid = str(entry.get("id"))
+        entity = characters.get(cid)
+        if entity is None or cid in seen:
+            continue  # unknown id, or a repeat: never two images of one character
+        seen.add(cid)
         outfit = str(entry.get("outfit") or "default")
         index = pick_view_image(entity, str(entry.get("view") or "any"), outfit)
         url = _data_url(entity, index) if index is not None else None

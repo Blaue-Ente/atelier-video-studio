@@ -36,16 +36,33 @@ def reference_workflow(
     spec: LocalImageSpec,
     request: ImageGenerateRequest,
     seed: int,
-    reference_png: bytes,
+    reference_pngs: list[bytes],
 ) -> dict[str, Any]:
-    """FLUX.2 klein text-to-image graph with the reference image fed in through ReferenceLatent."""
+    """FLUX.2 klein text-to-image graph with every reference image fed in through ReferenceLatent.
+
+    Each reference is encoded once and chained onto both the positive and the negative conditioning.
+    Several references share the pixel budget: 0.5 MP each, 1.0 MP for a single one.
+    """
     graph = workflow_for(spec, request, seed)
-    graph["10"] = {"class_type": "LoadImage", "inputs": {"image": reference_filename(reference_png)}}
-    graph["11"] = {
-        "class_type": "ImageScaleToTotalPixels",
-        "inputs": {"image": ["10", 0], "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 16},
-    }
-    graph["12"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["11", 0], "vae": ["3", 0]}}
-    graph["13"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["4", 0], "latent": ["12", 0]}}
-    graph["7"]["inputs"]["positive"] = ["13", 0]
+    megapixels = 0.5 if len(reference_pngs) >= 2 else 1.0
+    positive = graph["7"]["inputs"]["positive"]
+    negative = graph["7"]["inputs"]["negative"]
+    for k, png in enumerate(reference_pngs):
+        # Ids start with "ref" so they can never collide with the numbered nodes of workflow_for.
+        load, scale, latent = f"ref{k}_load", f"ref{k}_scale", f"ref{k}_latent"
+        graph[load] = {"class_type": "LoadImage", "inputs": {"image": reference_filename(png)}}
+        graph[scale] = {
+            "class_type": "ImageScaleToTotalPixels",
+            "inputs": {"image": [load, 0], "upscale_method": "lanczos", "megapixels": megapixels, "resolution_steps": 16},
+        }
+        graph[latent] = {"class_type": "VAEEncode", "inputs": {"pixels": [scale, 0], "vae": ["3", 0]}}
+        for side, conditioning in (("pos", positive), ("neg", negative)):
+            node = f"ref{k}_{side}"
+            graph[node] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": conditioning, "latent": [latent, 0]}}
+            if side == "pos":
+                positive = [node, 0]
+            else:
+                negative = [node, 0]
+    graph["7"]["inputs"]["positive"] = positive
+    graph["7"]["inputs"]["negative"] = negative
     return graph
