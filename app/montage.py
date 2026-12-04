@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from app.beat_cast import hero_name_set, legacy_cast
 from app.beats import flatten_beats
 from app.db import Database, dump_params, utcnow
 from app.errors import ProviderError, ValidationFailed
@@ -76,19 +77,13 @@ class MontageService:
     def _hero_for_beat(self, project: MontageProject, beat) -> str | None:
         """The locked hero, only for beats that show them, so other people do not get the hero's face."""
         hero = self._character_id(project)
-        if not hero or not beat.subject:
+        if not hero:
             return None
-        names = {hero.lower()}
         try:
-            full = (self.images.consistency.get_character(hero).name or "").lower()
+            full = self.images.consistency.get_character(hero).name or ""
         except Exception:
             full = ""
-        names |= {full, *full.split()} - {""}
-        if any(str(item).strip().lower() in names for item in beat.subject):
-            return hero
-        # Deterministic beats only know that *someone* is on screen; trust the line naming the hero.
-        words = set(re.findall(r"[\w'-]+", (beat.text or "").lower()))
-        return hero if words & names else None
+        return hero if legacy_cast(beat, hero, hero_name_set(hero, full)) else None
 
     def capabilities(self) -> dict[str, Any]:
         return {
@@ -382,7 +377,9 @@ class MontageService:
 
     async def storyboard(self, name: str, *, model: str | None = None, regenerate: bool = False) -> dict[str, Any]:
         project = self.store.load(name)
-        project, meta = await build_storyboard(project, self.llm, model=model, regenerate=regenerate)
+        project, meta = await build_storyboard(
+            project, self.llm, model=model, regenerate=regenerate, consistency=self.images.consistency
+        )
         self.store.save(project)
         beats = flatten_beats(project.scenes)
         return {

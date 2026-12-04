@@ -98,6 +98,7 @@ class Beat:
     match_score: float | None = None
     flags: list[str] = field(default_factory=list)
     is_hook: bool = False
+    cast: list[dict] = field(default_factory=list)
 
     @property
     def duration(self) -> float:
@@ -140,6 +141,9 @@ class Beat:
             match_score=(float(data["match_score"]) if data.get("match_score") is not None else None),
             flags=[str(x) for x in (data.get("flags") or []) if x],
             is_hook=bool(data.get("is_hook")),
+            cast=[dict(item) for item in (data.get("cast") or []) if isinstance(item, dict)]
+            if isinstance(data.get("cast"), list)
+            else [],
         )
 
 

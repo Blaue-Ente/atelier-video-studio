@@ -70,6 +70,7 @@ class BeatLLM(BaseModel):
     music_cue: str | None = None
     reuse_of: str | None = None
     is_hook: bool = False
+    cast: list[dict] = Field(default_factory=list)
 
     # Side fields are often loosely typed by the model (a sentence for sfx, a name for subject).
     # Coerce them instead of rejecting the whole storyboard over a sound-effect note.
@@ -84,6 +85,11 @@ class BeatLLM(BaseModel):
         if isinstance(value, str):
             return [value] if value.strip() else []
         return [str(item) for item in value if item] if isinstance(value, list) else []
+
+    @field_validator("cast", mode="before")
+    @classmethod
+    def _cast_list(cls, value: Any) -> list:
+        return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
     @field_validator("overlay", mode="before")
     @classmethod
