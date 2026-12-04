@@ -99,6 +99,7 @@ def test_resaving_without_profile_keys_keeps_them(store_with_character):
         ("storefront.png", None),
         ("overhead.png", None),
         ("hero_three-quarter.png", "three_quarter"),
+        (r"C:\x\front_a.png", "front"),
     ],
 )
 def test_view_from_filename(name, view):
@@ -121,3 +122,75 @@ def test_add_after_remove_never_overwrites_a_survivor(runtime):
         {"index": 0, "view": "side", "outfit": "default"},
         {"index": 1, "view": "back", "outfit": "default"},
     ]
+
+
+# ---------------------------------------------------------------- CLI import / views
+
+def _cli(monkeypatch, runtime, argv):
+    import app.cli as cli
+
+    monkeypatch.setattr(cli, "build_runtime", lambda *a, **k: runtime)
+    return cli.main(argv)
+
+
+def test_character_import_maps_file_names(runtime, monkeypatch, tmp_path, capsys):
+    runtime.consistency.save_character({"id": "axiom", "name": "AXIOM"})
+    files = []
+    for n in ("01_front_a.png", "04_back.png", "06_mug.png"):
+        (tmp_path / n).write_bytes(TINY_PNG)
+        files.append(str(tmp_path / n))
+    assert _cli(monkeypatch, runtime, ["character", "import", "axiom", *files]) == 0
+    out = capsys.readouterr().out
+    assert "01_front_a.png → front/default" in out and "06_mug.png → any/default" in out
+    views = [e["view"] for e in view_entries(runtime.consistency.get_character("axiom"))]
+    assert views == ["front", "back", "any"]
+
+
+def test_character_import_view_flag_wins(runtime, monkeypatch, tmp_path, capsys):
+    runtime.consistency.save_character({"id": "axiom", "name": "AXIOM"})
+    f = tmp_path / "01_front_a.png"
+    f.write_bytes(TINY_PNG)
+    assert _cli(monkeypatch, runtime, ["character", "import", "axiom", str(f), "--view", "side", "--outfit", "apron"]) == 0
+    assert view_entries(runtime.consistency.get_character("axiom")) == [{"index": 0, "view": "side", "outfit": "apron"}]
+
+
+def test_character_import_unknown_id_exits_2(runtime, monkeypatch, tmp_path, capsys):
+    f = tmp_path / "a.png"
+    f.write_bytes(TINY_PNG)
+    assert _cli(monkeypatch, runtime, ["character", "import", "ghost", str(f)]) == 2
+    assert "Няма такъв герой: ghost" in capsys.readouterr().err
+    assert _cli(monkeypatch, runtime, ["character", "views", "ghost"]) == 2
+
+
+def test_character_views_lists_tags(runtime, monkeypatch, capsys):
+    runtime.consistency.save_character({"id": "axiom", "name": "AXIOM"})
+    runtime.consistency.add_image("character", "axiom", PNG_URL, view="back", outfit="apron")
+    assert _cli(monkeypatch, runtime, ["character", "views", "axiom"]) == 0
+    assert "0  back/apron" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- tagging API
+
+@pytest.fixture
+def character_with_two_images(runtime):
+    runtime.consistency.save_character({"id": "axiom", "name": "AXIOM"})
+    runtime.consistency.add_image("character", "axiom", PNG_URL)
+    runtime.consistency.add_image("character", "axiom", PNG_URL)
+
+
+def test_tag_image_route(client, character_with_two_images):
+    r = client.patch("/api/characters/axiom/images/1", json={"view": "back", "outfit": "default"})
+    assert r.status_code == 200
+    assert r.json()["character"]["profile"]["views"][-1]["view"] == "back"
+
+
+def test_tag_image_route_refuses_unknown_view(client, character_with_two_images):
+    r = client.patch("/api/characters/axiom/images/1", json={"view": "upside", "outfit": "default"})
+    assert r.status_code == 400
+
+
+def test_references_route_applies_view_and_outfit(client, runtime, character_with_two_images):
+    asset = runtime.image_service.gallery.upload_data_url(PNG_URL, title="x", tags=["t"], kind="image")
+    r = client.post("/api/characters/axiom/references", json={"asset_ids": [asset.id], "view": "side", "outfit": "coat"})
+    assert r.status_code == 200
+    assert r.json()["character"]["profile"]["views"][-1] == {"index": 2, "view": "side", "outfit": "coat"}

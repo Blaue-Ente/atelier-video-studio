@@ -47,7 +47,7 @@ def outfit_text(entity: ConsistencyEntity, outfit: str) -> str:
 
 
 def view_from_filename(name: str) -> str | None:
-    stem = re.split(r"[\/]", name)[-1].rsplit(".", 1)[0]
+    stem = re.split(r"[\\/]", name)[-1].rsplit(".", 1)[0]
     tokens = [t for t in re.split(r"[_\-\s.]+", stem.lower()) if t]
     for i, token in enumerate(tokens):
         if token == "threequarter" or (token == "three" and tokens[i + 1 : i + 2] == ["quarter"]):

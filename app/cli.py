@@ -112,6 +112,16 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--tag", action="append", default=[], dest="tags")
     imp.add_argument("--json", action="store_true", dest="as_json")
 
+    char = sub.add_parser("character", help="Reference views of a character (import, list)")
+    char_sub = char.add_subparsers(dest="character_command", required=True)
+    cimp = char_sub.add_parser("import", help="Add reference images; the view is read from the file name")
+    cimp.add_argument("character")
+    cimp.add_argument("files", nargs="+")
+    cimp.add_argument("--view", help="front, three_quarter, side, back, closeup or any (wins over the file name)")
+    cimp.add_argument("--outfit", help="Outfit name (default: default)")
+    cviews = char_sub.add_parser("views", help="List the tagged reference images of a character")
+    cviews.add_argument("character")
+
     join = sub.add_parser("join", help="Join clips and photos into one video (in the order given)")
     join.add_argument("--asset", action="append", default=[], dest="pieces", type=lambda v: ("asset", v),
                       help="Gallery asset id (repeatable)")
@@ -486,6 +496,32 @@ def _import_file(rt, path_text: str, tags: list[str]):
     return rt.gallery.ingest_path(path, kind=kind, title=path.stem, tags=tags or ["upload"], source="upload")
 
 
+def _character_cmd(rt, args: argparse.Namespace) -> int:
+    from app.character_views import DEFAULT_OUTFIT, DEFAULT_VIEW, view_entries, view_from_filename
+    from app.errors import AtelierError
+    from app.images import file_to_data_url
+
+    store = rt.consistency
+    if not store.has_character(args.character):
+        print(f"Няма такъв герой: {args.character}", file=sys.stderr)
+        return 2
+    try:
+        if args.character_command == "views":
+            for entry in view_entries(store.get_character(args.character)):
+                print(f"{entry['index']}  {entry['view']}/{entry['outfit']}")
+            return 0
+        for text in args.files:
+            path = Path(text).expanduser()
+            view = args.view or view_from_filename(path.name) or DEFAULT_VIEW
+            outfit = args.outfit or DEFAULT_OUTFIT
+            store.add_image("character", args.character, file_to_data_url(path), view=view, outfit=outfit)
+            print(f"{path.name} → {view}/{outfit}")
+        return 0
+    except (AtelierError, OSError) as exc:
+        print(f"error: {getattr(exc, 'message', exc)}", file=sys.stderr)
+        return 1
+
+
 async def _media_cmd(rt, args: argparse.Namespace) -> int:
     from app.errors import AtelierError
 
@@ -730,6 +766,8 @@ async def _async_cmd(args: argparse.Namespace) -> int:
             from app.musicvideo.cli import run_musicvideo_command
 
             return await run_musicvideo_command(rt, args)
+        if args.command == "character":
+            return _character_cmd(rt, args)
         if args.command == "gallery":
             items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
             if args.as_json:

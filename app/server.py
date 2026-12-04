@@ -525,8 +525,21 @@ def create_app(
         payload = await request.json()
         gallery = current.image_service.gallery
         entity = current.consistency.get_character(entity_id)
+        view = payload.get("view") or None
+        outfit = payload.get("outfit") or None
         for asset_id in payload.get("asset_ids") or []:
-            entity = current.consistency.add_image("character", entity_id, gallery.data_url(gallery.get(str(asset_id))))
+            entity = current.consistency.add_image(
+                "character", entity_id, gallery.data_url(gallery.get(str(asset_id))), view=view, outfit=outfit
+            )
+        return {"character": entity.to_public_dict()}
+
+    @app.patch("/api/characters/{entity_id}/images/{index}")
+    async def tag_character_image(request: Request, entity_id: str, index: int) -> dict[str, Any]:
+        payload = await request.json()
+        entity = _rt(request).consistency.tag_image(
+            "character", entity_id, index,
+            view=str(payload.get("view") or ""), outfit=str(payload.get("outfit") or ""),
+        )
         return {"character": entity.to_public_dict()}
 
     @app.delete("/api/characters/{entity_id}/images/{index}")

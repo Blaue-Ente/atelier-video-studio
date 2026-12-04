@@ -903,10 +903,13 @@ function renderEntities(listId, items, kind) {
   for (const item of items) {
     const card = document.createElement("article");
     card.className = "entity";
-    const refs = (item.image_urls || [])
-      .map((url, index) => `<span class="ref"><img src="${url}" alt="" /><button type="button" data-remove="${index}" title="Премахни снимката">✕</button></span>`)
-      .join("");
     const profile = item.profile || {};
+    const tags = kind === "character" ? viewTags(item) : [];
+    const refs = (item.image_urls || [])
+      .map((url, index) => `<span class="ref"><img src="${url}" alt="" /><button type="button" data-remove="${index}" title="Премахни снимката">✕</button>${
+        kind === "character" ? tagSelects(index, tags[index], profile) : ""
+      }</span>`)
+      .join("");
     const badge = kind === "character"
       ? (profile.style_id ? `<span class="badge">${escapeHtml(styleName(profile.style_id))}</span>` : `<span class="badge is-muted">без стил</span>`)
       : (profile.preset ? `<span class="badge is-muted">готов стил</span>` : "");
@@ -920,12 +923,30 @@ function renderEntities(listId, items, kind) {
       <div class="thumb-actions"></div>
       <div class="hint portrait-status"></div>
     `;
+    card.querySelectorAll("[data-tag]").forEach((sel) =>
+      sel.addEventListener("change", async () => {
+        const row = sel.closest(".ref");
+        try {
+          await api(`/api/characters/${item.id}/images/${sel.dataset.tag}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              view: row.querySelector("[data-field=view]").value,
+              outfit: row.querySelector("[data-field=outfit]").value,
+            }),
+          });
+          await loadConsistency();
+        } catch (err) {
+          card.querySelector(".portrait-status").textContent = `Грешка: ${err.message}`;
+        }
+      })
+    );
     card.querySelectorAll("[data-remove]").forEach((btn) =>
       btn.addEventListener("click", async () => {
         await api(`/api/${kind}s/${item.id}/images/${btn.dataset.remove}`, { method: "DELETE" });
         await loadConsistency();
       })
     );
+    if (kind === "character") card.querySelector(".refs").after(identityEditor(item));
     const actions = card.querySelector(".thumb-actions");
     if (kind === "character") {
       actions.append(actionButton("Портрети", () => generatePortraitCandidates(item.id, card.querySelector(".portrait-status"))));
@@ -935,6 +956,79 @@ function renderEntities(listId, items, kind) {
     actions.append(actionButton("Delete", () => deleteEntity(kind, item.id)));
     box.appendChild(card);
   }
+}
+
+const VIEW_LABELS = {
+  front: "Отпред",
+  three_quarter: "Три четвърти",
+  side: "Профил",
+  back: "Гръб",
+  closeup: "Отблизо",
+  any: "Без значение",
+};
+
+// Tag of each reference image: [{view, outfit}] by index; untagged images read as any/default.
+function viewTags(item) {
+  const tags = (item.image_urls || []).map(() => ({ view: "any", outfit: "default" }));
+  for (const v of (item.profile || {}).views || []) {
+    if (tags[v.index]) tags[v.index] = { view: VIEW_LABELS[v.view] ? v.view : "any", outfit: v.outfit || "default" };
+  }
+  return tags;
+}
+
+function tagSelects(index, tag, profile) {
+  const views = Object.entries(VIEW_LABELS)
+    .map(([value, label]) => `<option value="${value}"${value === tag.view ? " selected" : ""}>${label}</option>`)
+    .join("");
+  const names = ["default", ...Object.keys(profile.outfits || {}).filter((n) => n !== "default")];
+  if (!names.includes(tag.outfit)) names.push(tag.outfit);
+  const outfits = names
+    .map((n) => `<option value="${escapeHtml(n)}"${n === tag.outfit ? " selected" : ""}>${escapeHtml(n)}</option>`)
+    .join("");
+  return `<select data-tag="${index}" data-field="view" title="Изглед">${views}</select>`
+    + `<select data-tag="${index}" data-field="outfit" title="Облекло">${outfits}</select>`;
+}
+
+// "Идентичност (EN)" and "Облекла" editor, saved through the normal character save.
+function identityEditor(item) {
+  const profile = item.profile || {};
+  const box = document.createElement("details");
+  box.className = "identity-editor";
+  const rows = Object.entries(profile.outfits || {});
+  box.innerHTML = `
+    <summary>Идентичност и облекла</summary>
+    <label><span>Идентичност (EN)</span>
+      <textarea rows="3" data-identity placeholder="Fixed look in English: face, build, colours, marks…">${escapeHtml(profile.identity || "")}</textarea></label>
+    <div class="outfit-rows"></div>
+    <div class="thumb-actions"></div>`;
+  const list = box.querySelector(".outfit-rows");
+  const addRow = (name = "", text = "") => {
+    const row = document.createElement("div");
+    row.className = "row outfit-row";
+    row.innerHTML = `<input type="text" data-outfit-name placeholder="Облекло (име)" /><input type="text" data-outfit-text placeholder="Описание (EN)" />`;
+    row.querySelector("[data-outfit-name]").value = name;
+    row.querySelector("[data-outfit-text]").value = text;
+    list.append(row);
+  };
+  rows.forEach(([name, text]) => addRow(name, text));
+  const actions = box.querySelector(".thumb-actions");
+  actions.append(actionButton("Добави облекло", () => addRow()));
+  actions.append(actionButton("Запази", async () => {
+    const outfits = {};
+    list.querySelectorAll(".outfit-row").forEach((row) => {
+      const name = row.querySelector("[data-outfit-name]").value.trim();
+      if (name) outfits[name] = row.querySelector("[data-outfit-text]").value.trim();
+    });
+    await api("/api/characters", {
+      method: "POST",
+      body: JSON.stringify({
+        id: item.id, name: item.name, description: item.description, seed: item.seed,
+        profile: { ...profile, identity: box.querySelector("[data-identity]").value.trim(), outfits },
+      }),
+    });
+    await loadConsistency();
+  }));
+  return box;
 }
 
 // Singer library (music videos): not a singer -> female voice -> male voice -> not a singer.
