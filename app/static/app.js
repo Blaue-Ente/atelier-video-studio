@@ -1582,7 +1582,7 @@ async function loadMontageCast(projectName) {
     add.className = "cast-add";
     const select = document.createElement("select");
     select.innerHTML = free.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
-    add.append(select, actionButton("Добави герой", () => save([...ids, select.value])));
+    add.append(select, actionButton("Добави герой", () => save([...new Set([...(ids.length ? ids : data.effective || []), select.value])])));
     box.appendChild(add);
   }
 }
