@@ -1692,6 +1692,91 @@ function candidatePicker(beat, candidates) {
   return wrap;
 }
 
+// One beat's still on a cloud model: pick provider/model, see the price, then confirm (a paid call).
+function cloudStillPicker(beat) {
+  const wrap = document.createElement("div");
+  wrap.className = "beat-cloud";
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "btn-link beat-cloud-open";
+  open.textContent = "Направи в облака";
+  wrap.appendChild(open);
+  const panel = document.createElement("div");
+  panel.className = "beat-cloud-panel";
+  panel.hidden = true;
+  panel.innerHTML = `
+    <select class="cloud-provider"></select>
+    <select class="cloud-model"></select>
+    <button type="button" class="cloud-estimate">Покажи цена</button>
+    <span class="meta cloud-result"></span>
+    <button type="button" class="cloud-confirm" hidden>Потвърди</button>`;
+  wrap.appendChild(panel);
+  const providerSel = panel.querySelector(".cloud-provider");
+  const modelSel = panel.querySelector(".cloud-model");
+  const result = panel.querySelector(".cloud-result");
+  const confirmBtn = panel.querySelector(".cloud-confirm");
+  const lastUsed = () => ((state.montage.project && state.montage.project.extra) || {}).cloud_image;
+  const url = () => `/api/projects/${encodeURIComponent(state.montage.project.name)}/beats/${encodeURIComponent(beat.id)}/still`;
+  const body = (confirm) => ({ provider: providerSel.value, model: modelSel.value, confirm });
+  const fail = (err) => { result.textContent = err.message; confirmBtn.hidden = true; };
+
+  async function loadModels() {
+    confirmBtn.hidden = true;
+    result.textContent = "";
+    modelSel.innerHTML = "";
+    try {
+      const data = await api(`/api/image-models?provider=${encodeURIComponent(providerSel.value)}`);
+      const cloud = (data.models || []).filter((m) => m.source !== "local");
+      for (const model of cloud) {
+        const opt = document.createElement("option");
+        opt.value = model.id;
+        opt.textContent = model.name ? `${model.name} (${model.id})` : model.id;
+        modelSel.appendChild(opt);
+      }
+      if (!cloud.length) result.textContent = "Няма облачни модели при този доставчик.";
+      const last = lastUsed();
+      if (last && last.provider === providerSel.value && cloud.some((m) => m.id === last.model)) modelSel.value = last.model;
+    } catch (err) { fail(err); }
+  }
+
+  open.addEventListener("click", async () => {
+    panel.hidden = !panel.hidden;
+    if (panel.hidden || providerSel.options.length) return;
+    for (const provider of (state.imageProviders || []).filter((p) => p.id !== "comfyui")) {
+      const opt = document.createElement("option");
+      opt.value = provider.id;
+      opt.textContent = provider.display_name;
+      providerSel.appendChild(opt);
+    }
+    const last = lastUsed();
+    if (last && [...providerSel.options].some((o) => o.value === last.provider)) providerSel.value = last.provider;
+    await loadModels();
+  });
+  providerSel.addEventListener("change", loadModels);
+  modelSel.addEventListener("change", () => { confirmBtn.hidden = true; result.textContent = ""; });
+  panel.querySelector(".cloud-estimate").addEventListener("click", async () => {
+    if (!modelSel.value) return;
+    try {
+      const data = await api(url(), { method: "POST", body: JSON.stringify(body(false)) });
+      const est = data.estimate || {};
+      result.textContent = est.known && est.amount_usd != null
+        ? `Цена: ~$${Number(est.amount_usd).toFixed(3)} за кадъра`
+        : "Цената не е известна за този модел.";
+      confirmBtn.hidden = false;
+    } catch (err) { fail(err); }
+  });
+  confirmBtn.addEventListener("click", async () => {
+    confirmBtn.disabled = true;
+    result.textContent = "Генерира се…";
+    try {
+      const data = await api(url(), { method: "POST", body: JSON.stringify(body(true)) });
+      applyProject(data.project);
+    } catch (err) { fail(err); }
+    confirmBtn.disabled = false;
+  });
+  return wrap;
+}
+
 function renderBeats(beats) {
   const box = $("mt-beats");
   if (!box) return;
@@ -1728,6 +1813,7 @@ function renderBeats(beats) {
     `;
     const candidates = beat.candidates || [];
     if (candidates.length > 1) tr.querySelector(".beat-media").parentElement.appendChild(candidatePicker(beat, candidates));
+    tr.querySelector(".beat-media").parentElement.appendChild(cloudStillPicker(beat));
     body.appendChild(tr);
   }
   table.appendChild(body);

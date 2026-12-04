@@ -839,6 +839,20 @@ def create_app(
         store.save(project)
         return {"project": store.load(name).to_dict()}
 
+    @app.post("/api/projects/{name}/beats/{beat_id}/still")
+    async def beat_cloud_still(request: Request, name: str, beat_id: str) -> dict[str, Any]:
+        """Make one beat's still on a cloud model. Without `confirm` it returns the estimate and spends nothing."""
+        current = _rt(request)
+        payload = await request.json()
+        return await current.montage.generate_beat_still(
+            name,
+            beat_id,
+            provider=payload.get("provider"),
+            model=payload.get("model"),
+            candidates=payload.get("candidates"),
+            confirm=bool(payload.get("confirm")),
+        )
+
     @app.post("/api/join")
     async def join_clips(request: Request) -> dict[str, Any]:
         import asyncio

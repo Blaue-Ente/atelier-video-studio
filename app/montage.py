@@ -10,7 +10,7 @@ from typing import Any, Callable
 from app.beat_cast import beat_cast, hero_name_set, legacy_cast
 from app.beats import flatten_beats
 from app.db import Database, dump_params, utcnow
-from app.errors import ProviderError, ValidationFailed
+from app.errors import AtelierError, ProviderError, ValidationFailed
 from app.ffmpeg_util import Ffmpeg, GRADE_PRESETS
 from app.gallery import Gallery
 from app.hook import apply_hook, propose_hooks
@@ -32,6 +32,7 @@ from app.storyboard import (
     beats_to_csv,
     beats_to_markdown,
     build_storyboard,
+    follow_reuse,
     unique_image_beats,
 )
 from app.tts.defaults import tts_defaults_public
@@ -505,20 +506,12 @@ class MontageService:
             if beat.asset_id:
                 continue
             payload = self._beat_image_payload(project, beat)
-            base_seed = random.randrange(1, 2**31 - 1)  # candidate k uses base + k, never the character seed
-            made: list[str] = []
-            last_error = ""
-            for k in range(candidates_for(beat, candidates)):
-                try:
-                    image = await self.images.generate({**payload, "seed": base_seed + k})
-                except ProviderError as exc:
-                    # One refused still (a content filter, a provider hiccup) must not cost the ones already made.
-                    last_error = getattr(exc, "message", None) or str(exc)
-                    continue
-                if image.get("refs_trimmed") and "refs_trimmed" not in beat.flags:
-                    beat.flags.append("refs_trimmed")
-                spent += float(image.get("actual_cost") or 0)
-                made.extend(a["id"] for a in (image.get("assets") or [])[:1])
+            made, last_error, trimmed, cost = await self._make_candidates(
+                payload, candidates_for(beat, candidates)
+            )
+            spent += cost
+            if trimmed and "refs_trimmed" not in beat.flags:
+                beat.flags.append("refs_trimmed")
             if not made:
                 failed.append({"beat_id": beat.id, "error": last_error or "The image model returned no image."})
                 continue
@@ -552,6 +545,87 @@ class MontageService:
         self.store.save(project)
         return {"project": project.to_dict(), "filled": filled, "failed": failed, "spent_usd": spent,
                 "estimate": preview["estimate"]}
+
+    async def _make_candidates(
+        self, payload: dict[str, Any], count: int
+    ) -> tuple[list[str], str, bool, float]:
+        """Generate `count` candidate stills: (asset ids made, last error, refs trimmed, spent USD).
+
+        Candidate k uses a random base seed + k (never the character seed). A refused candidate is skipped so it
+        cannot cost the ones already made.
+        """
+        base_seed = random.randrange(1, 2**31 - 1)
+        made: list[str] = []
+        last_error = ""
+        trimmed = False
+        spent = 0.0
+        for k in range(count):
+            try:
+                image = await self.images.generate({**payload, "seed": base_seed + k})
+            except ProviderError as exc:
+                last_error = getattr(exc, "message", None) or str(exc)
+                continue
+            trimmed = trimmed or bool(image.get("refs_trimmed"))
+            spent += float(image.get("actual_cost") or 0)
+            made.extend(a["id"] for a in (image.get("assets") or [])[:1])
+        return made, last_error, trimmed, spent
+
+    async def _cloud_still_request(
+        self, name: str, beat_id: str, provider: str | None, model: str | None, candidates: int | None
+    ) -> tuple[MontageProject, Any, dict[str, Any], int, dict[str, Any]]:
+        project = self.store.load(name)
+        beat = next((b for scene in project.scenes for b in scene.beats if b.id == beat_id), None)
+        if beat is None:
+            raise AtelierError("Няма такъв кадър.", code="not_found", status_code=404)
+        if not provider or not model:
+            raise ValidationFailed("Избери облачен модел.")
+        payload = {**self._beat_image_payload(project, beat), "provider": provider, "model": model}
+        _request, image_model, cost = await self.images.prepare(payload)
+        if image_model.source == "local":
+            raise ValidationFailed("Избери облачен модел.")
+        count = max(1, min(3, int(candidates))) if candidates is not None else 1
+        cost_dict = cost.to_dict()
+        if cost.known and cost.amount_usd is not None:
+            cost_dict["amount_usd"] = round(cost.amount_usd * count, 4)
+        return project, beat, payload, count, cost_dict
+
+    async def estimate_beat_still(
+        self, name: str, beat_id: str, *, provider: str | None, model: str | None, candidates: int | None = None
+    ) -> dict[str, Any]:
+        _project, beat, _payload, count, cost = await self._cloud_still_request(name, beat_id, provider, model, candidates)
+        return {"beat_id": beat.id, "provider": provider, "model": model, "candidates": count,
+                "estimate": cost, "confirm_required": True}
+
+    async def generate_beat_still(
+        self,
+        name: str,
+        beat_id: str,
+        *,
+        provider: str | None,
+        model: str | None,
+        candidates: int | None = None,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Make one beat's still on a cloud model. Without `confirm` this only returns the estimate."""
+        if not confirm:
+            return await self.estimate_beat_still(name, beat_id, provider=provider, model=model, candidates=candidates)
+        project, beat, payload, count, cost = await self._cloud_still_request(name, beat_id, provider, model, candidates)
+        made, last_error, trimmed, spent = await self._make_candidates(payload, count)
+        if not made:
+            raise ProviderError(last_error or "The image model returned no image.")
+        if trimmed and "refs_trimmed" not in beat.flags:
+            beat.flags.append("refs_trimmed")
+        old_asset_id = beat.asset_id
+        beat.candidates = [*beat.candidates, *made]
+        beat.asset_id = made[0]
+        beat.reuse_of = None
+        follow_reuse(flatten_beats(project.scenes), beat.id, old_asset_id, beat.asset_id)
+        extra = dict(project.extra or {})
+        extra["cloud_image"] = {"provider": provider, "model": model}
+        project.extra = extra
+        self.store.save(project)
+        return {"project": self.store.load(name).to_dict(), "beat_id": beat.id, "asset_id": beat.asset_id,
+                "candidates": beat.candidates, "spent_usd": spent, "estimate": cost}
 
     def _beat_image_payload(self, project: MontageProject, beat) -> dict[str, Any]:
         refs = []

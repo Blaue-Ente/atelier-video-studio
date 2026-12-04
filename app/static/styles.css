@@ -206,6 +206,8 @@ select.scene-asset[multiple] { min-height: 5.5rem; }
 .beat-candidate { padding: 0; border: 2px solid transparent; border-radius: 4px; background: none; cursor: pointer; line-height: 0; }
 .beat-candidate img { width: 56px; height: 40px; object-fit: cover; border-radius: 2px; }
 .beat-candidate.is-chosen { border-color: var(--amber); }
+.beat-cloud { margin-top: 0.3rem; }
+.beat-cloud-panel { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; margin-top: 0.2rem; max-width: 14rem; }
 .hook-card { border: 1px solid var(--line); padding: 0.6rem; margin: 0.4rem 0; }
 .btn-link { display: inline-flex; align-items: center; text-decoration: none; padding: 0.35rem 0.7rem; border: 1px solid var(--line); }
 .progress-line { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.8rem; color: var(--amber); }
