@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from app.character_views import DEFAULT_OUTFIT, DEFAULT_VIEW, VIEWS
 from app.db import utcnow
 from app.errors import AtelierError, ValidationFailed
 from app.images import decode_data_url, mime_to_suffix, sniff_image_mime
@@ -128,7 +129,17 @@ class ConsistencyStore:
     def delete_style(self, entity_id: str) -> None:
         self._delete(self.paths.styles_dir, entity_id, "style")
 
-    def add_image(self, kind: str, entity_id: str, data_url: str) -> ConsistencyEntity:
+    def add_image(
+        self,
+        kind: str,
+        entity_id: str,
+        data_url: str,
+        *,
+        view: str | None = None,
+        outfit: str | None = None,
+    ) -> ConsistencyEntity:
+        if view is not None and view not in VIEWS:
+            raise ValidationFailed("Непознат изглед.")
         root = self.paths.characters_dir if kind == "character" else self.paths.styles_dir
         entity = self._get(root, entity_id, kind)
         data, mime = decode_data_url(data_url)
@@ -139,6 +150,20 @@ class ConsistencyStore:
         dest = folder / f"{index}{mime_to_suffix(mime)}"
         dest.write_bytes(data)
         entity.image_paths.append(str(dest))
+        if view is not None or outfit is not None:
+            _set_view(entity, index, view or DEFAULT_VIEW, outfit or DEFAULT_OUTFIT)
+        entity.updated_at = utcnow()
+        self._write_meta(root / entity.id, entity)
+        return entity
+
+    def tag_image(self, kind: str, entity_id: str, index: int, *, view: str, outfit: str) -> ConsistencyEntity:
+        if view not in VIEWS:
+            raise ValidationFailed("Непознат изглед.")
+        root = self.paths.characters_dir if kind == "character" else self.paths.styles_dir
+        entity = self._get(root, entity_id, kind)
+        if not 0 <= index < len(entity.image_paths):
+            raise ValidationFailed("Няма такава снимка.")
+        _set_view(entity, index, view, outfit or DEFAULT_OUTFIT)
         entity.updated_at = utcnow()
         self._write_meta(root / entity.id, entity)
         return entity
@@ -149,6 +174,13 @@ class ConsistencyStore:
         if not 0 <= index < len(entity.image_paths):
             raise ValidationFailed("Няма такава снимка.")
         Path(entity.image_paths.pop(index)).unlink(missing_ok=True)
+        views = entity.profile.get("views")
+        if isinstance(views, list):
+            entity.profile["views"] = [
+                {**item, "index": int(item["index"]) - 1 if int(item["index"]) > index else int(item["index"])}
+                for item in views
+                if isinstance(item, dict) and _int_or_none(item.get("index")) not in (None, index)
+            ]
         entity.updated_at = utcnow()
         self._write_meta(root / entity.id, entity)
         return entity
@@ -192,7 +224,7 @@ class ConsistencyStore:
             created_at=(existing.created_at if existing else now),
             updated_at=now,
             kind=kind,
-            profile=dict(payload.get("profile") or (existing.profile if existing else {})),
+            profile=_merged_profile(payload.get("profile"), existing),
         )
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "refs").mkdir(parents=True, exist_ok=True)
@@ -271,6 +303,39 @@ _TRANSLIT = str.maketrans(
 def slugify(name: str) -> str:
     slug = _SLUG.sub("-", name.strip().lower().translate(_TRANSLIT)).strip("-")
     return slug or uuid.uuid4().hex[:8]
+
+
+_KEPT_PROFILE_KEYS = ("identity", "outfits", "views")
+
+
+def _merged_profile(new: dict | None, existing: ConsistencyEntity | None) -> dict:
+    """The payload's profile; identity/outfits/views it omits are kept from the saved one."""
+    if not new:
+        return dict(existing.profile) if existing else {}
+    profile = dict(new)
+    if existing:
+        for key in _KEPT_PROFILE_KEYS:
+            if key not in profile and key in existing.profile:
+                profile[key] = existing.profile[key]
+    return profile
+
+
+def _int_or_none(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _set_view(entity: ConsistencyEntity, index: int, view: str, outfit: str) -> None:
+    views = [
+        item
+        for item in (entity.profile.get("views") or [])
+        if isinstance(item, dict) and _int_or_none(item.get("index")) != index
+    ]
+    views.append({"index": index, "view": view, "outfit": outfit})
+    views.sort(key=lambda item: int(item["index"]))
+    entity.profile["views"] = views
 
 
 def _as_int(value) -> int | None:
