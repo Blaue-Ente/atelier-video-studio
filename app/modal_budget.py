@@ -28,6 +28,7 @@ SERVERS = {
     "acestep-15": (2.50, 300),
     "ltx-video": (1.95, 180),
     "bggpt27b": (1.95, 300),
+    "lipsync": (1.95, 180),  # InfiniteTalk on an L40S
 }
 OTHER = (1.95, 300)
 
