@@ -134,3 +134,24 @@ def test_picking_a_candidate_keeps_the_list(montage_client, cast_project, tmp_pa
     assert res.status_code == 200
     beat = m.store.load("cand").scenes[0].beats[0]
     assert beat.asset_id == ids[1] and beat.candidates == ids
+
+
+def test_picking_a_candidate_is_followed_by_reusing_beats(montage_client, cast_project, tmp_path):
+    m = cast_project.montage
+    ids = []
+    for i in range(3):
+        photo = tmp_path / f"r{i}.png"
+        photo.write_bytes(b"png")
+        ids.append(cast_project.gallery.ingest_path(photo, kind="image", source="upload").id)
+    c1, c2, x = ids
+    project = m.store.load("cand")
+    a = Beat(id="a", text="a", candidates=[c1, c2], asset_id=c1)
+    b = Beat(id="b", text="b", reuse_of="a", asset_id=c1)
+    c = Beat(id="c", text="c", reuse_of="b", asset_id=c1)
+    d = Beat(id="d", text="d", reuse_of="a", asset_id=x)  # the owner's own media
+    e = Beat(id="e", text="e", reuse_of="a")  # not filled yet
+    project.scenes = [SceneState(id="s1", title="One", text="Hi.", beats=[a, b, c, d, e])]
+    m.store.save(project)
+    assert montage_client.put("/api/projects/cand/beats/a/media", json={"asset_id": c2}).status_code == 200
+    got = {b.id: b.asset_id for s in m.store.load("cand").scenes for b in s.beats}
+    assert got == {"a": c2, "b": c2, "c": c2, "d": x, "e": c2}

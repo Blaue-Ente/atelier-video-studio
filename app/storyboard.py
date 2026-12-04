@@ -292,6 +292,22 @@ def unique_image_beats(beats: list[Beat]) -> list[Beat]:
     return [beat for beat in beats if not beat.reuse_of]
 
 
+def follow_reuse(beats: list[Beat], source_id: str, old_asset_id: str | None, new_asset_id: str | None) -> None:
+    """Beats reusing `source_id` (directly or by a chain) take its new still, unless the owner gave them other media."""
+    by_id = {beat.id: beat for beat in beats}
+    for beat in beats:
+        if beat.id == source_id or beat.asset_id not in (None, "", old_asset_id):
+            continue
+        current, seen = beat.reuse_of, set()
+        while current and current not in seen:
+            if current == source_id:
+                beat.asset_id = new_asset_id
+                break
+            seen.add(current)
+            parent = by_id.get(current)
+            current = parent.reuse_of if parent else None
+
+
 def apply_reuse_assets(beats: list[Beat]) -> None:
     by_id = {beat.id: beat for beat in beats}
     for beat in beats:

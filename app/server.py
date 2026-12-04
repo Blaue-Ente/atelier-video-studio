@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.errors import AtelierError, ValidationFailed
 from app.folder import open_folder
+from app.storyboard import follow_reuse
 from app.assist.client import require_assist, suggest
 from app.characters.generator import generate_portraits, generate_profile
 from app.image_capabilities import reference_note
@@ -831,8 +832,10 @@ def create_app(
         beat = next((b for scene in project.scenes for b in scene.beats if b.id == beat_id), None)
         if beat is None:
             raise AtelierError("Няма такъв кадър.", code="not_found", status_code=404)
+        old_asset_id = beat.asset_id
         beat.asset_id = asset_id
         beat.reuse_of = None
+        follow_reuse([b for scene in project.scenes for b in scene.beats], beat.id, old_asset_id, asset_id)
         store.save(project)
         return {"project": store.load(name).to_dict()}
 
