@@ -9,15 +9,6 @@ VIEWS: tuple[str, ...] = ("front", "three_quarter", "side", "back", "closeup", "
 DEFAULT_VIEW = "any"
 DEFAULT_OUTFIT = "default"
 
-_FILENAME_VIEWS = (
-    ("three_quarter", re.compile(r"three[_\- ]?quarter|3[_\- ]?4", re.I)),
-    ("front", re.compile(r"front", re.I)),
-    ("side", re.compile(r"side|profile", re.I)),
-    ("back", re.compile(r"back", re.I)),
-    ("closeup", re.compile(r"close[_\- ]?up|head|face", re.I)),
-)
-
-
 def view_entries(entity: ConsistencyEntity) -> list[dict]:
     """One {index, view, outfit} per image, in index order. Untagged images are any/default."""
     tagged: dict[int, dict] = {}
@@ -56,8 +47,13 @@ def outfit_text(entity: ConsistencyEntity, outfit: str) -> str:
 
 
 def view_from_filename(name: str) -> str | None:
-    stem = re.sub(r"^\d+[_\-\s]*", "", name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].rsplit(".", 1)[0])
-    for view, pattern in _FILENAME_VIEWS:
-        if pattern.search(stem):
-            return view
+    stem = re.split(r"[\/]", name)[-1].rsplit(".", 1)[0]
+    tokens = [t for t in re.split(r"[_\-\s.]+", stem.lower()) if t]
+    for i, token in enumerate(tokens):
+        if token == "threequarter" or (token == "three" and tokens[i + 1 : i + 2] == ["quarter"]):
+            return "three_quarter"
+        if token in ("front", "side", "back"):
+            return token
+        if token in ("head", "closeup"):
+            return "closeup"
     return None

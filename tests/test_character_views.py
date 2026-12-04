@@ -92,7 +92,32 @@ def test_resaving_without_profile_keys_keeps_them(store_with_character):
         ("04_back.png", "back"),
         ("05_head.png", "closeup"),
         ("06_mug.png", None),
+        ("IMG_1034.jpg", None),
+        ("photo_2340.png", None),
+        ("background.png", None),
+        ("inside.png", None),
+        ("storefront.png", None),
+        ("overhead.png", None),
+        ("hero_three-quarter.png", "three_quarter"),
     ],
 )
 def test_view_from_filename(name, view):
     assert view_from_filename(name) == view
+
+
+def test_add_after_remove_never_overwrites_a_survivor(runtime):
+    store = runtime.consistency
+    store.save_character({"id": "zed", "name": "Zed"})
+    for n in range(3):
+        png = TINY_PNG + bytes([n])
+        store.add_image("character", "zed", "data:image/png;base64," + base64.b64encode(png).decode(),
+                        view=("front", "side", "back")[n])
+    store.remove_image("character", "zed", 0)
+    e = store.add_image("character", "zed", "data:image/png;base64," + base64.b64encode(TINY_PNG + b"	").decode())
+    assert len(set(e.image_paths)) == 3
+    from pathlib import Path
+    assert [Path(p).read_bytes()[-1] for p in e.image_paths] == [1, 2, 9]
+    assert view_entries(e)[:2] == [
+        {"index": 0, "view": "side", "outfit": "default"},
+        {"index": 1, "view": "back", "outfit": "default"},
+    ]

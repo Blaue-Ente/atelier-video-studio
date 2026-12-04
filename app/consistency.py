@@ -147,7 +147,9 @@ class ConsistencyStore:
         folder = root / entity.id / "refs"
         folder.mkdir(parents=True, exist_ok=True)
         index = len(entity.image_paths)
-        dest = folder / f"{index}{mime_to_suffix(mime)}"
+        taken = [int(f.stem) for f in folder.iterdir() if f.stem.isdigit()]
+        number = max(taken, default=-1) + 1
+        dest = folder / f"{number}{mime_to_suffix(mime)}"
         dest.write_bytes(data)
         entity.image_paths.append(str(dest))
         if view is not None or outfit is not None:
