@@ -92,9 +92,11 @@ def legacy_cast(beat, hero_id: str, hero_names: set[str]) -> list[dict]:
 
 
 def beat_cast(project, beat, consistency) -> list[dict]:
-    """The cast of a beat. Projects without a cast but with a hero use the old subject matching."""
+    """The cast of a beat: its stored cast, else (hero-only projects) the old subject matching."""
+    if beat.cast:
+        return list(beat.cast)
     if project.cast or not project.character_id:
-        return list(beat.cast or [])
+        return []
     try:
         hero = consistency.resolve_character(project.character_id, project.name)
     except Exception:

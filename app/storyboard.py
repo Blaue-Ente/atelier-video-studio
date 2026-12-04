@@ -98,7 +98,7 @@ def merge_llm_beats(base: list[Beat], patches: list[Any]) -> list[Beat]:
                 setattr(beat, field, patch[field])
         if patch.get("subject"):
             beat.subject = [str(x) for x in patch["subject"] if x]
-        if isinstance(patch.get("cast"), list):
+        if patch.get("cast"):
             beat.cast = [dict(x) for x in patch["cast"] if isinstance(x, dict)]
         if patch.get("overlay"):
             beat.overlay = patch["overlay"]

@@ -156,6 +156,24 @@ def test_beat_cast_legacy_hero_project_uses_subject(cast_runtime):
     assert beat_cast(project, Beat(id="s1b2", text="x", subject=["Wren"]), cast_runtime.consistency) == []
 
 
+def test_beat_cast_stored_entry_wins_in_hero_only_project(cast_runtime):
+    project = _make_project(cast_runtime, "bc5", hero="axiom")
+    entry = {"id": "axiom", "view": "closeup", "outfit": "coat", "position": "left"}
+    beat = Beat(id="s1b1", text="x", subject=["Axiom"], cast=[entry])
+    assert beat_cast(project, beat, cast_runtime.consistency) == [entry]
+
+
+def test_merge_keeps_existing_cast_when_patch_has_none():
+    from app.storyboard import merge_llm_beats
+
+    entry = {"id": "axiom", "view": "side", "outfit": "default", "position": ""}
+    beat = Beat(id="s1b1", text="Hello there.", cast=[entry])
+    merge_llm_beats([beat], [BeatLLM(id="s1b1", shot_type="wide")])
+    assert beat.cast == [entry]
+    merge_llm_beats([beat], [BeatLLM(id="s1b1", cast=[{"id": "wren"}])])
+    assert beat.cast == [{"id": "wren"}]
+
+
 def test_beat_cast_without_hero_or_cast_is_empty(cast_runtime):
     project = _make_project(cast_runtime, "bc3")
     assert beat_cast(project, Beat(id="s1b1", text="x", subject=["AXIOM"]), cast_runtime.consistency) == []
