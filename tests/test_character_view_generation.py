@@ -130,3 +130,26 @@ async def test_cli_make_views_prints_asset_ids(setup, fake_image_provider, monke
     args = argparse.Namespace(character="ax", character_command="make-views", base=0, outfit="default", only_views=["side"], seeds=1)
     assert await _character_cmd(setup, args) == 0
     assert capsys.readouterr().out.startswith("side: ")
+
+
+@pytest.mark.asyncio
+async def test_the_characters_style_text_is_in_every_prompt_without_style_photos(setup, fake_image_provider):
+    data_url = "data:image/png;base64," + base64.b64encode(TINY_PNG).decode()
+    setup.consistency.save_style({"id": "retro", "name": "Retro anime", "description": "cel shading, muted film palette"})
+    setup.consistency.add_image("style", "retro", data_url)
+    setup.consistency.save_character(
+        {"id": "ax", "name": "Ax", "description": "fallback look", "profile": {"identity": "a robot", "style_id": "retro"}}
+    )
+    await generate_views(setup.image_service, "ax", base_index=0, seeds=1, **_opts())
+    calls = fake_image_provider.submitted
+    assert len(calls) == 5
+    for call in calls:
+        assert "cel shading, muted film palette" in call.prompt and "Retro anime" in call.prompt
+        assert len(call.input_images) == 1
+        assert call.style_id is None
+
+
+@pytest.mark.asyncio
+async def test_a_character_without_style_keeps_plain_prompts(setup, fake_image_provider):
+    await generate_views(setup.image_service, "ax", base_index=0, seeds=1, views=["front"], **_opts())
+    assert "[Style" not in fake_image_provider.submitted[0].prompt

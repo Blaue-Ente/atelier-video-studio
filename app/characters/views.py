@@ -4,6 +4,7 @@ import random
 from pathlib import Path
 from typing import Any
 
+from app.compose import compose_prompt
 from app.character_views import DEFAULT_OUTFIT, identity_text, outfit_text
 from app.errors import ProviderError, ValidationFailed
 from app.images import file_to_data_url
@@ -56,6 +57,10 @@ async def generate_views(
         raise ValidationFailed("Изгледите се правят само с безплатния локален модел.")
     base = file_to_data_url(Path(entity.image_paths[base_index]))
     prompts = view_prompts(identity_text(entity), outfit_text(entity, outfit))
+    # The character's fixed style as TEXT only: passing style_id would add the style's photos as references.
+    style_block = compose_prompt("", style=images.consistency.resolve_style_for(entity, None))
+    if style_block:
+        prompts = {view: f"{text}\n\n{style_block}" for view, text in prompts.items()}
     seeds = max(1, int(seeds))
     start = random.randint(0, 2**31 - 1 - 2 * seeds * len(VIEW_ORDER))
     result: dict[str, list[str]] = {}
