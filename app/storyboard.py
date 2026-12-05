@@ -175,9 +175,9 @@ async def build_storyboard(
 
 
 def cast_block(project: MontageProject, consistency: Any) -> str:
-    """One line per project cast member for the storyboard prompt; empty without a cast."""
+    """One line per cast member (the project cast, else its hero) for the storyboard prompt; empty without either."""
     lines = []
-    for character_id in project.cast:
+    for character_id in project.cast or ([project.character_id] if project.character_id else []):
         try:
             entity = consistency.resolve_character(character_id, project.name)
         except Exception:

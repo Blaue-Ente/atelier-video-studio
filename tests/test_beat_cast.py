@@ -204,8 +204,15 @@ def test_cast_block_lists_members(cast_runtime):
     assert "- axiom (Axiom): a tall silver robot; outfits: default, coat" in block
 
 
-def test_cast_block_is_empty_without_cast(cast_runtime):
-    assert cast_block(_make_project(cast_runtime, "cb2", hero="axiom"), cast_runtime.consistency) == ""
+def test_cast_block_is_empty_without_cast_or_hero(cast_runtime):
+    assert cast_block(_make_project(cast_runtime, "cb2"), cast_runtime.consistency) == ""
+
+
+def test_cast_block_lists_the_hero_of_a_hero_only_project(cast_runtime):
+    project = _make_project(cast_runtime, "cb3", hero="axiom")
+    assert cast_block(project, cast_runtime.consistency) == (
+        "- axiom (Axiom): a tall silver robot; outfits: default, coat"
+    )
 
 
 def _run(rt, name, answer):
@@ -237,8 +244,9 @@ def test_storyboard_prompt_lists_the_cast(cast_runtime):
     assert "`cast`" in captured["system"] and "bible.wardrobe" in captured["system"]
 
 
-def test_storyboard_prompt_unchanged_without_cast(cast_runtime):
-    _make_project(cast_runtime, "sb2", hero="axiom")
+def test_storyboard_prompt_unchanged_without_cast_or_hero(cast_runtime):
+    # Deliberately changed from "hero-only": a hero-only project now lists its hero (see the next test).
+    _make_project(cast_runtime, "sb2")
     captured = {}
 
     async def chat(**kwargs):
@@ -249,6 +257,20 @@ def test_storyboard_prompt_unchanged_without_cast(cast_runtime):
     project = cast_runtime.montage.get_project("sb2")
     asyncio.run(build_storyboard(project, cast_runtime.montage.llm, regenerate=True, consistency=cast_runtime.consistency))
     assert "Cast:" not in captured["user"]
+
+
+def test_storyboard_prompt_lists_the_hero_of_a_hero_only_project(cast_runtime):
+    _make_project(cast_runtime, "sb2h", hero="axiom")
+    captured = {}
+
+    async def chat(**kwargs):
+        captured.update(kwargs)
+        return "not json"
+
+    cast_runtime.montage.llm.chat_fn = chat
+    project = cast_runtime.montage.get_project("sb2h")
+    asyncio.run(build_storyboard(project, cast_runtime.montage.llm, regenerate=True, consistency=cast_runtime.consistency))
+    assert "Cast:" + chr(10) + "- axiom (Axiom):" in captured["user"]
 
 
 def test_storyboard_keeps_and_normalizes_llm_beat_cast(cast_runtime):
