@@ -32,7 +32,7 @@ _SHOT = {
         f"cropped at the upper chest, {_TURN}"
     ),
 }
-_BACKGROUND = "plain light grey background, even studio light, no props, no text"
+_BACKGROUND = "plain flat light grey studio background with nothing else in it, no scenery, no sky, no buildings, even studio light, no props, no text"
 
 
 def view_prompts(identity: str, outfit_text: str) -> dict[str, str]:

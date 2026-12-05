@@ -6,7 +6,7 @@ from app.characters.views import generate_views, view_prompts
 from app.errors import ProviderError, ValidationFailed
 from tests.conftest import TINY_PNG
 
-BG = "plain light grey background, even studio light, no props, no text"
+BG = "plain flat light grey studio background with nothing else in it, no scenery, no sky, no buildings, even studio light, no props, no text"
 VIEWS5 = ["front", "three_quarter", "side", "back", "closeup"]
 
 
