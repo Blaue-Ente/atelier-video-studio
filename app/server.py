@@ -15,6 +15,7 @@ from app.folder import open_folder
 from app.storyboard import follow_reuse
 from app.assist.client import require_assist, suggest
 from app.characters.generator import generate_portraits, generate_profile
+from app.characters.views import VIEW_MODEL, VIEW_PROVIDER, generate_views
 from app.image_capabilities import reference_note
 from app.images import sniff_image_mime
 from app.providers.registry import delete_manual_model, save_manual_model
@@ -488,6 +489,29 @@ def create_app(
         )
         entity = current.consistency.get_character(entity_id)
         return {**result, "character": entity.to_public_dict()}
+
+    @app.post("/api/characters/{entity_id}/views/generate")
+    async def character_views_generate(request: Request, entity_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        try:
+            base_index = int(payload.get("base_index") or 0)
+            seeds = int(payload.get("seeds") or 2)
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailed("Номерът на снимката и броят варианти трябва да са числа.") from exc
+        errors: list[str] = []
+        views = await generate_views(
+            current.image_service,
+            entity_id,
+            base_index=base_index,
+            outfit=str(payload.get("outfit") or "default"),
+            views=payload.get("views") or None,
+            seeds=max(1, min(seeds, 3)),
+            provider=str(payload.get("provider") or VIEW_PROVIDER),
+            model=str(payload.get("model") or VIEW_MODEL),
+            errors=errors,
+        )
+        return {"views": views, "errors": errors}
 
     @app.delete("/api/characters/{entity_id}")
     async def delete_character(request: Request, entity_id: str) -> dict[str, Any]:

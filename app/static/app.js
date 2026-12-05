@@ -950,6 +950,7 @@ function renderEntities(listId, items, kind) {
     const actions = card.querySelector(".thumb-actions");
     if (kind === "character") {
       actions.append(actionButton("Портрети", () => generatePortraitCandidates(item.id, card.querySelector(".portrait-status"))));
+      actions.append(actionButton("Направи изгледи", () => openViewMaker(item, card.querySelector(".portrait-status"))));
       actions.append(actionButton(singerButtonLabel(profile), () => cycleSinger(item)));
     }
     actions.append(actionButton("Add photo", () => addEntityImage(kind, item.id)));
@@ -1149,6 +1150,80 @@ function showPortraitChoices(characterId, assetIds, status) {
     }
   });
   status.append(save);
+}
+
+// Views from one base image: the free local model makes candidates, the owner takes the good ones as tagged views.
+function openViewMaker(item, status) {
+  const count = (item.image_urls || []).length;
+  if (!count) {
+    status.textContent = "Първо добави поне една снимка на героя.";
+    return;
+  }
+  const profile = item.profile || {};
+  const base = document.createElement("select");
+  for (let i = 0; i < count; i += 1) base.append(new Option(`Снимка ${i + 1}`, String(i)));
+  const outfit = document.createElement("select");
+  for (const name of ["default", ...Object.keys(profile.outfits || {}).filter((n) => n !== "default")]) outfit.append(new Option(name, name));
+  const go = document.createElement("button");
+  go.type = "button";
+  go.textContent = "Направи";
+  go.addEventListener("click", () => generateViewCandidates(item, Number(base.value), outfit.value, status));
+  status.replaceChildren(document.createTextNode("Изгледи от: "), base, document.createTextNode(" облекло: "), outfit, go);
+}
+
+async function generateViewCandidates(item, baseIndex, outfit, status) {
+  status.textContent = "Генерирам изгледи… (10 картинки, безплатно, локално — няколко минути)";
+  try {
+    const r = await api(`/api/characters/${item.id}/views/generate`, {
+      method: "POST",
+      body: JSON.stringify({ base_index: baseIndex, outfit, seeds: 2 }),
+    });
+    showViewChoices(item.id, outfit, r.views || {}, r.errors || [], status);
+  } catch (err) {
+    status.textContent = `Грешка: ${err.message}`;
+  }
+}
+
+function showViewChoices(characterId, outfit, views, errors, status) {
+  status.replaceChildren();
+  for (const [view, ids] of Object.entries(views)) {
+    const row = document.createElement("div");
+    row.append(document.createTextNode(`${VIEW_LABELS[view] || view}: `));
+    for (const id of ids) {
+      const img = document.createElement("img");
+      img.src = `/api/assets/${id}/file`;
+      img.alt = "";
+      img.width = 96;
+      const take = document.createElement("button");
+      take.type = "button";
+      take.textContent = "Вземи";
+      take.addEventListener("click", async () => {
+        take.disabled = true;
+        try {
+          await api(`/api/characters/${characterId}/references`, {
+            method: "POST",
+            body: JSON.stringify({ asset_ids: [id], view, outfit }),
+          });
+          take.textContent = "Взето"; // the list reloads on "Готово", so the other candidates stay on screen
+        } catch (err) {
+          take.disabled = false;
+          alert(`Грешка: ${err.message}`);
+        }
+      });
+      row.append(img, take);
+    }
+    status.append(row);
+  }
+  const done = document.createElement("button");
+  done.type = "button";
+  done.textContent = "Готово";
+  done.addEventListener("click", () => loadConsistency());
+  status.append(done);
+  if (errors.length) {
+    const note = document.createElement("div");
+    note.textContent = `Пропуснати: ${errors.length} (${errors[0]})`;
+    status.append(note);
+  }
 }
 
 function mountCharacterGenerator() {

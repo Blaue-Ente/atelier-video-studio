@@ -121,6 +121,12 @@ def main(argv: list[str] | None = None) -> int:
     cimp.add_argument("--outfit", help="Outfit name (default: default)")
     cviews = char_sub.add_parser("views", help="List the tagged reference images of a character")
     cviews.add_argument("character")
+    cmake = char_sub.add_parser("make-views", help="Make candidate views from one image (free, local ComfyUI); pick with the UI")
+    cmake.add_argument("character")
+    cmake.add_argument("--base", type=int, default=0, help="Index of the base image (see `character views`)")
+    cmake.add_argument("--outfit", default="default", help="Outfit name from the character's outfits")
+    cmake.add_argument("--view", action="append", dest="only_views", help="Only this view (repeatable)")
+    cmake.add_argument("--seeds", type=int, default=2)
 
     join = sub.add_parser("join", help="Join clips and photos into one video (in the order given)")
     join.add_argument("--asset", action="append", default=[], dest="pieces", type=lambda v: ("asset", v),
@@ -503,7 +509,7 @@ def _import_file(rt, path_text: str, tags: list[str]):
     return rt.gallery.ingest_path(path, kind=kind, title=path.stem, tags=tags or ["upload"], source="upload")
 
 
-def _character_cmd(rt, args: argparse.Namespace) -> int:
+async def _character_cmd(rt, args: argparse.Namespace) -> int:
     from app.character_views import DEFAULT_OUTFIT, DEFAULT_VIEW, view_entries, view_from_filename
     from app.errors import AtelierError
     from app.images import file_to_data_url
@@ -516,6 +522,19 @@ def _character_cmd(rt, args: argparse.Namespace) -> int:
         if args.character_command == "views":
             for entry in view_entries(store.get_character(args.character)):
                 print(f"{entry['index']}  {entry['view']}/{entry['outfit']}")
+            return 0
+        if args.character_command == "make-views":
+            from app.characters.views import generate_views
+
+            errors: list[str] = []
+            made = await generate_views(
+                rt.image_service, args.character, base_index=args.base, outfit=args.outfit,
+                views=args.only_views, seeds=max(1, min(args.seeds, 3)), errors=errors,
+            )
+            for view, ids in made.items():
+                print(f"{view}: {' '.join(ids) or '-'}")
+            for line in errors:
+                print(f"skipped {line}", file=sys.stderr)
             return 0
         for text in args.files:
             path = Path(text).expanduser()
@@ -795,7 +814,7 @@ async def _async_cmd(args: argparse.Namespace) -> int:
 
             return await run_musicvideo_command(rt, args)
         if args.command == "character":
-            return _character_cmd(rt, args)
+            return await _character_cmd(rt, args)
         if args.command == "gallery":
             items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
             if args.as_json:
