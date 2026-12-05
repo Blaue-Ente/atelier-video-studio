@@ -7,6 +7,9 @@ from app.character_views import identity_text, outfit_text, view_entries
 from app.images import file_to_data_url
 from app.schemas import ConsistencyEntity, ImageModel
 
+# Used when a model does not declare `max_input_images`. A model entry can declare it: in a generic HTTP image
+# provider YAML (config/providers/*.yaml, under the model) as `max_input_images: 1`, or in code on the ImageModel
+# (ComfyUI klein declares 2). Provider values are not guessed here.
 DEFAULT_MAX_INPUT_IMAGES = 4
 
 _POSITION_PHRASES = {

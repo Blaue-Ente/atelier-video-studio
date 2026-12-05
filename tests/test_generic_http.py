@@ -185,3 +185,16 @@ def test_bundled_novita_is_verified_h3():
     assert spec["download"]["send_auth"] is False
     retired = Path("config/providers/novita.example.yaml").read_text(encoding="utf-8")
     assert "RETIRED" in retired
+
+
+def test_image_model_entry_declares_max_input_images():
+    from app.cast_refs import effective_limit
+    from app.providers.generic_http_image import _to_image_model
+    from app.schemas import VideoModel
+
+    declared = _to_image_model(VideoModel(id="m", name="M", provider="p", extra={"input_images": True, "max_input_images": 1}))
+    assert declared.max_input_images == 1 and effective_limit(declared) == 1
+    assert _to_image_model(VideoModel(id="m", name="M", provider="p", extra={"max_input_images": "3"})).max_input_images == 3
+    for bad in ("many", True, None):
+        silent = _to_image_model(VideoModel(id="m", name="M", provider="p", extra={"max_input_images": bad}))
+        assert silent.max_input_images is None and effective_limit(silent) == 4

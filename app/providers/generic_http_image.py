@@ -167,6 +167,13 @@ def _to_image_model(model: VideoModel) -> ImageModel:
         max_n_i = int(max_n)
     except (TypeError, ValueError):
         max_n_i = 4
+    max_refs = extra.get("max_input_images")
+    if isinstance(max_refs, bool) or not isinstance(max_refs, (int, str)):
+        max_refs = None
+    try:
+        max_refs_i = int(max_refs) if max_refs is not None else None
+    except ValueError:
+        max_refs_i = None  # unreadable: the default limit applies (app/cast_refs.py)
     return ImageModel(
         id=model.id,
         name=model.name,
@@ -179,6 +186,7 @@ def _to_image_model(model: VideoModel) -> ImageModel:
         negative_prompt=extra.get("negative_prompt") if isinstance(extra.get("negative_prompt"), bool) else None,
         seed=model.seed,
         input_images=extra.get("input_images") if isinstance(extra.get("input_images"), bool) else None,
+        max_input_images=max_refs_i,
         pricing_skus=model.pricing_skus,
         source=model.source,
         extra=extra,
