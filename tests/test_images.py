@@ -250,7 +250,8 @@ async def test_prepare_with_cast_accepts_a_non_string_id(montage_runtime, tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_prepare_with_three_cast_and_location_on_klein_keeps_two_images(montage_runtime, tmp_path):
+async def test_prepare_with_three_cast_and_location_on_klein_drops_the_location(montage_runtime, tmp_path):
+    # Measured on the RTX 2050 (Dec 2026): klein holds three references in about 55 s per still.
     images = await _cast_runtime(montage_runtime, tmp_path)
     store = montage_runtime.consistency
     store.save_character({"id": "bolt", "name": "Bolt", "description": "d", "seed": 33,
@@ -261,11 +262,22 @@ async def test_prepare_with_three_cast_and_location_on_klein_keeps_two_images(mo
                "cast": [{"id": "axiom"}, {"id": "wren"}, {"id": "bolt"}],
                "reference_asset_ids": [asset.id]}
     request, model, _est = await images.prepare(payload)
-    assert model.max_input_images == 2
-    assert len(request.input_images) == 2 and request.refs_trimmed is True
+    assert model.max_input_images == 3
+    assert len(request.input_images) == 3 and request.refs_trimmed is True
     assert "Background and light" not in request.prompt
     assert "AXIOM from image 1" in request.prompt and "WREN from image 2" in request.prompt
-    assert "Bolt (stray dog)" in request.prompt and "Bolt from image" not in request.prompt
+    assert "Bolt from image 3" in request.prompt
+
+
+@pytest.mark.asyncio
+async def test_prepare_with_two_cast_and_location_on_klein_keeps_the_location(montage_runtime, tmp_path):
+    images = await _cast_runtime(montage_runtime, tmp_path)
+    asset = montage_runtime.gallery.ingest_bytes(TINY_PNG, kind="image", mime="image/png")
+    payload = {"provider": "comfyui", "model": "flux2-klein-4b", "prompt": "in a garage",
+               "cast": [{"id": "axiom"}, {"id": "wren"}], "reference_asset_ids": [asset.id]}
+    request, _model, _est = await images.prepare(payload)
+    assert len(request.input_images) == 3 and request.refs_trimmed is False
+    assert "Background and light as in image 3" in request.prompt
 
 
 @pytest.mark.asyncio

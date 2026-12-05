@@ -63,7 +63,9 @@ LOCAL_MODELS: dict[str, LocalImageSpec] = {
         scheduler="simple",
         negative_prompt=False,
         reference_images=True,
-        max_references=2,
+        # Measured on an RTX 2050 4 GB (Dec 2026): three references (two characters + a location still) at
+        # 0.5 MP each take about 55 s per 1280x720 still with ~3 GB VRAM free; characters stay apart.
+        max_references=3,
     ),
     "realvisxl-lightning": LocalImageSpec(
         id="realvisxl-lightning",

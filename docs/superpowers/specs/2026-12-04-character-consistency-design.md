@@ -34,6 +34,11 @@ not blended. Without references AXIOM was a different robot. About 50 s per 1280
 Weak points: AXIOM's head drawn a little large in places; seated poses behind a table sometimes confuse the legs.
 Script: scratchpad `spike_two_refs.py` (throwaway).
 
+Three references (2026-12-05, after the feature landed): AXIOM, WREN and a location still, 0.5 MP each, on the same
+laptop: 51–59 s per still, about 3 GB VRAM left free, both characters recognisable and apart, background kept. klein's
+limit was raised to 3. Use a location still without people: given an earlier shot as the location, the model also
+copied that shot's action.
+
 ## Goals
 
 1. A character has a fixed **identity** (face and body, never changes) and named **outfits** (clothing, carried
