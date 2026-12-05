@@ -290,7 +290,9 @@ class ComfyUIImageProvider:
 
         async with self._client(60.0) as client:
             if request.input_images and spec.reference_images:
-                reference_pngs = [decode_data_url(url)[0] for url in request.input_images[: spec.max_references]]
+                # Only a cast still sends several references (one per character); legacy requests use index 0.
+                keep = spec.max_references if request.multi_reference else 1
+                reference_pngs = [decode_data_url(url)[0] for url in request.input_images[:keep]]
                 for reference_png in reference_pngs:
                     await upload_reference(client, self.base_url, reference_png)
                 workflow = reference_workflow(spec, request, seed, reference_pngs)

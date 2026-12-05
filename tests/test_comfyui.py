@@ -230,7 +230,27 @@ async def test_generate_one_uploads_every_reference(monkeypatch, given, expected
     urls = [
         "data:image/png;base64," + base64.b64encode(PNG + bytes([i])).decode("ascii") for i in range(given)
     ]
-    await provider.generate(_request("flux2-klein-4b", seed=3, input_images=urls))
+    await provider.generate(_request("flux2-klein-4b", seed=3, input_images=urls, multi_reference=True))
     assert len(uploads) == expected
     graph = seen[0]["prompt"]
     assert len([n for n in graph.values() if n["class_type"] == "LoadImage"]) == expected
+
+
+@pytest.mark.asyncio
+async def test_legacy_request_uploads_only_the_first_reference(monkeypatch):
+    """A legacy request (no cast) carries hero images plus a location: klein still gets only index 0 at 1.0 MP."""
+    import base64
+
+    monkeypatch.setattr(comfyui, "POLL_INTERVAL_SECONDS", 0)
+    seen: list[dict] = []
+    uploads: list[str] = []
+    provider = ComfyUIImageProvider(base_url="http://comfy.test", transport=_upload_server(seen, uploads))
+    urls = ["data:image/png;base64," + base64.b64encode(PNG + bytes([i])).decode("ascii") for i in range(3)]
+    legacy = _request("flux2-klein-4b", seed=3, input_images=urls)
+    await provider.generate(legacy)
+    assert len(uploads) == 1
+    graph = seen[0]["prompt"]
+    assert len([n for n in graph.values() if n["class_type"] == "LoadImage"]) == 1
+    scales = [n for n in graph.values() if n["class_type"] == "ImageScaleToTotalPixels"]
+    assert [s["inputs"]["megapixels"] for s in scales] == [1.0]
+    assert graph["4"]["inputs"]["text"] == legacy.prompt

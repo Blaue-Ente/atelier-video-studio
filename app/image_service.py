@@ -137,6 +137,7 @@ class ImageService:
             height=height,
             project=project,
             refs_trimmed=refs_trimmed,
+            multi_reference=has_cast,
         )
         validate_image_request(model, request)
         provider = self.registry.get(provider_id)

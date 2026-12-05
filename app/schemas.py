@@ -263,6 +263,9 @@ class ImageGenerateRequest:
     height: int | None = None
     project: str | None = None
     refs_trimmed: bool = False
+    # True only for a cast still: each reference is a different character or the location. Legacy requests
+    # keep their old behaviour (a local model uses the first image only).
+    multi_reference: bool = False
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
