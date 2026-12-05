@@ -199,10 +199,10 @@ async def test_ensure_running_explains_missing_install(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_klein_declares_two_references():
+async def test_klein_declares_three_references():
     provider = ComfyUIImageProvider(base_url="http://comfy.test", transport=_fake_server([]))
     models = {m.id: m for m in await provider.list_models()}
-    assert models["flux2-klein-4b"].max_input_images == 2
+    assert models["flux2-klein-4b"].max_input_images == 3
     assert models["realvisxl-lightning"].max_input_images is None
 
 
@@ -219,7 +219,7 @@ def _upload_server(seen: list[dict], uploads: list[str]):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("given,expected", [(2, 2), (3, 2)])
+@pytest.mark.parametrize("given,expected", [(2, 2), (3, 3), (4, 3)])
 async def test_generate_one_uploads_every_reference(monkeypatch, given, expected):
     import base64
 

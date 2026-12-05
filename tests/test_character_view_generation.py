@@ -20,6 +20,19 @@ def test_prompts_carry_identity_outfit_and_background_for_every_view():
     assert "full body" in prompts["front"] and "full body" not in prompts["closeup"]
 
 
+def test_prompts_name_the_angle_first_and_firmly():
+    # Live run (Dec 2026): from a front base image, klein drew "three_quarter" almost frontal, "side" as a
+    # three-quarter and "closeup" down to the waist. The angle goes first and is spelled out in degrees.
+    prompts = view_prompts("a tired courier", "")
+    for view, text in prompts.items():
+        assert text.index("a tired courier") > 0, view  # the angle comes before the look
+    assert "45 degrees" in prompts["three_quarter"]
+    assert "90 degrees" in prompts["side"] and "profile" in prompts["side"]
+    assert "face is not visible" in prompts["back"]
+    assert "head and shoulders only" in prompts["closeup"] and "fills" in prompts["closeup"]
+    assert all("different angle" in text for view, text in prompts.items() if view != "front")
+
+
 def test_prompts_without_outfit_have_no_dangling_separator():
     assert ", ," not in view_prompts("a courier", "")["front"]
 

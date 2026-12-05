@@ -13,20 +13,32 @@ VIEW_PROVIDER = "comfyui"
 VIEW_MODEL = "flux2-klein-4b"
 VIEW_ORDER: tuple[str, ...] = ("front", "three_quarter", "side", "back", "closeup")
 
+# The angle goes first and is spelled out: klein follows the base image's pose strongly, and a soft
+# "three-quarter view" or "side view" at the end of the prompt came out almost frontal (Dec 2026 live run).
+_TURN = "the same character as in the reference image, shown from a different angle"
 _SHOT = {
-    "front": "full body, standing, front view, facing the camera",
-    "three_quarter": "full body, standing, three-quarter view",
-    "side": "full body, standing, side view, profile",
-    "back": "full body, standing, back view, seen from behind",
-    "closeup": "head and shoulders close-up, facing the camera",
+    "front": "full body front view, standing straight and facing the camera directly",
+    "three_quarter": (
+        f"full body three-quarter view, body and head turned 45 degrees to the left, "
+        f"one shoulder clearly closer to the camera, {_TURN}"
+    ),
+    "side": (
+        f"full body exact side profile view, body and head turned 90 degrees to the left, "
+        f"only one side of the head and body visible, {_TURN}"
+    ),
+    "back": f"full body back view, seen from directly behind, the face is not visible, {_TURN}",
+    "closeup": (
+        f"close-up portrait of the head and shoulders only, the head fills most of the frame, "
+        f"cropped at the upper chest, {_TURN}"
+    ),
 }
 _BACKGROUND = "plain light grey background, even studio light, no props, no text"
 
 
 def view_prompts(identity: str, outfit_text: str) -> dict[str, str]:
-    """One English prompt per view; the look comes from the identity (and outfit) text only."""
+    """One English prompt per view: the angle first, then the look (identity and outfit), then the background."""
     look = ", ".join(part.strip() for part in (identity, outfit_text) if part and part.strip())
-    return {view: ", ".join(part for part in (look, shot, _BACKGROUND) if part) for view, shot in _SHOT.items()}
+    return {view: ", ".join(part for part in (shot, look, _BACKGROUND) if part) for view, shot in _SHOT.items()}
 
 
 async def generate_views(
