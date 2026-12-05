@@ -203,7 +203,11 @@ class MontageService:
                 self.store.unlock_cast_member(project.name, character_id)
         for character_id in wanted:
             if not (self.store.cast_dir(project.name, character_id) / "meta.yaml").is_file():
-                self.store.lock_cast_member(project.name, character_id, self.paths.characters_dir / character_id)
+                source = self.paths.characters_dir / character_id
+                hero_copy = self.store.hero_dir(project.name)
+                if character_id == project.character_id and (hero_copy / "meta.yaml").is_file():
+                    source = hero_copy  # the hero is already frozen: the series keeps that version, not today's catalog
+                self.store.lock_cast_member(project.name, character_id, source)
         project.cast = wanted
         return self.store.save(project)
 

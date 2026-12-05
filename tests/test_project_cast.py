@@ -170,3 +170,18 @@ def test_export_passes_the_whole_series_cast(montage_runtime):
     assert project.cast == ["axiom", "wren"]
     assert project.character_id == "axiom"
     assert (rt.montage.store.cast_dir("s-e01", "wren") / "meta.yaml").is_file()
+
+
+def test_cast_copy_of_the_locked_hero_comes_from_the_frozen_hero(two_characters):
+    rt = two_characters
+    rt.montage.lock_hero("ep1", "axiom")
+    rt.consistency.save_character({"id": "axiom", "name": "Axiom", "description": "rebuilt"})
+    rt.montage.set_cast("ep1", ["axiom", "wren"])
+    assert rt.consistency.resolve_character("axiom", "ep1").description == "tall robot"
+    meta = (rt.montage.store.cast_dir("ep1", "axiom") / "meta.yaml").read_text(encoding="utf-8")
+    assert "rebuilt" not in meta
+    # A member that is not the hero still comes from the live catalog.
+    rt.consistency.save_character({"id": "wren", "name": "Wren", "description": "an old sailor"})
+    rt.montage.store.unlock_cast_member("ep1", "wren")
+    rt.montage.set_cast("ep1", ["axiom", "wren"])
+    assert rt.consistency.resolve_character("wren", "ep1").description == "an old sailor"
