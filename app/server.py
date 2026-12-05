@@ -1059,7 +1059,8 @@ def create_app(
         if refresh:
             await asyncio.to_thread(refresh_prices, current.paths)
         gpu = await asyncio.to_thread(gpu_memory_gb)
-        return {"gpu_gb": gpu, "models": catalog(current.paths, gpu_gb=gpu, has_fal_key=bool(current.secrets.get("fal")))}
+        return {"gpu_gb": gpu, "models": catalog(current.paths, gpu_gb=gpu, has_fal_key=bool(current.secrets.get("fal")),
+                                                          has_modal_lipsync_key=bool(current.secrets.get("modal-lipsync")))}
 
     # ---- publish folders (Видеа\Atelier\...) ----
     def _publish_info(folder: Path) -> dict[str, Any]:

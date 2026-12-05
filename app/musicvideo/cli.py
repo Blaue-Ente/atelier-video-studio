@@ -135,7 +135,8 @@ async def run_musicvideo_command(rt: Any, args: Any) -> int:
             if args.refresh:
                 refresh_prices(rt.paths)
             gpu = gpu_memory_gb()
-            models = catalog(rt.paths, gpu_gb=gpu, has_fal_key=bool(rt.secrets.get("fal")))
+            models = catalog(rt.paths, gpu_gb=gpu, has_fal_key=bool(rt.secrets.get("fal")),
+                             has_modal_lipsync_key=bool(rt.secrets.get("modal-lipsync")))
             if args.as_json:
                 print(json.dumps({"gpu_gb": gpu, "models": models}, ensure_ascii=False, indent=2))
                 return 0

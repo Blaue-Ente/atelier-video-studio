@@ -1442,6 +1442,7 @@ function renderKeys(data) {
     "fal",
     "novita",
     "elevenlabs",
+    "modal-lipsync",
   ]);
   box.innerHTML = "";
   for (const id of [...ids].sort()) {

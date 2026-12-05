@@ -23,7 +23,8 @@ from app.musicvideo.analysis import (
     shift_lines,
     whisper_recogniser,
 )
-from app.musicvideo.lipsync import FalLipsync, get_model as get_lipsync_model, mark_singing, prepare_inputs
+from app.musicvideo.lipsync import (FalLipsync, ModalLipsync, get_model as get_lipsync_model, lipsync_total,
+                                    mark_singing, prepare_inputs)
 from app.musicvideo.package import load_package
 from app.musicvideo.render import render_clip, sync_report
 from app.musicvideo.script import full_prompt, motion_prompt, write_script
@@ -171,7 +172,7 @@ class MusicVideoService:
         self.root.mkdir(parents=True, exist_ok=True)
         self._tasks: dict[str, asyncio.Task] = {}
         self.recogniser = None  # set by tests; None = faster-whisper when a vocal stem exists
-        self.lipsync_runner = None  # set by tests; None = fal.ai
+        self.lipsync_runner = None  # set by tests; None = by the model (fal.ai or own Modal server)
         self.depth_fn = None  # set by tests; None = Depth Anything V2 Small on the CPU
         self.vork = None  # set by tests; None = the Vork binary of the kit
 
@@ -520,7 +521,7 @@ class MusicVideoService:
         lip_cost = 0.0
         if singing and options.get("lipsync_model"):
             model = get_lipsync_model(self.rt.paths, options["lipsync_model"])
-            lip_cost = sum(model.cost(s.duration) for s in singing)
+            lip_cost = lipsync_total(model, [s.duration for s in singing])
         extra_pictures = sum(1 for s in shots if s.pick) * still_cost
         total, downgraded = fit_budget(shots, still_cost=still_cost, video_cost_per_second=per_second,
                                        fixed_cost=writer + lip_cost + extra_pictures, budget=options["budget_usd"])
@@ -611,6 +612,14 @@ class MusicVideoService:
             self.save(data)
             self._tasks.pop(name, None)
 
+    def _lipsync_runner_for(self, model, aspect: str):
+        """The engine for a lip-sync model: a test double when set, else fal.ai or the own Modal server."""
+        if self.lipsync_runner is not None:
+            return self.lipsync_runner
+        if model.provider == "modal":
+            return ModalLipsync(self.rt.secrets.get("modal-lipsync") or "", aspect=aspect)
+        return FalLipsync(self.rt.secrets.get("fal") or "")
+
     async def _lipsync(self, data: dict[str, Any], shots: list[Shot], package) -> None:
         """Singing close-ups: each sing shot's picture moved to its line of the vocal stem."""
         options = data["options"]
@@ -618,10 +627,10 @@ class MusicVideoService:
         if not singing or not options.get("lipsync_model"):
             return
         model = get_lipsync_model(self.rt.paths, options["lipsync_model"])
-        runner = self.lipsync_runner or FalLipsync(self.rt.secrets.get("fal") or "")
+        runner = self._lipsync_runner_for(model, options["aspect"])
         voice = package.vocals or package.audio
         for index, shot in enumerate(singing):
-            cost = model.cost(shot.duration)
+            cost = model.cost(shot.duration) + (model.startup_usd if index == 0 else 0.0)
             left = self._budget_left(data)
             if left is not None and cost > left + 1e-9:
                 shot.error = "бюджетът свърши; кадърът остава без синхрон на устните"
@@ -640,7 +649,7 @@ class MusicVideoService:
                 continue
             shot.lipsync_path = str(result)
             data["spent_usd"] = round(float(data.get("spent_usd") or 0) + cost, 5)
-            self._record_spend(provider="fal", model=model.id, cost=cost, what=f"lip-sync {data['name']} {shot.id}",
+            self._record_spend(provider=model.provider, model=model.id, cost=cost, what=f"lip-sync {data['name']} {shot.id}",
                                output=str(result))
             data["shots"] = [s.to_dict() for s in shots]
             self.save(data)
@@ -706,7 +715,7 @@ class MusicVideoService:
             parts.append({"item": "video clips", "count": 1, "usd": round(per_second * shot.video_seconds, 4)})
             cost += per_second * shot.video_seconds
         if shot.sing and options.get("lipsync_model"):
-            lip = get_lipsync_model(self.rt.paths, options["lipsync_model"]).cost(shot.duration)
+            lip = lipsync_total(get_lipsync_model(self.rt.paths, options["lipsync_model"]), [shot.duration])
             parts.append({"item": "lip-sync", "count": 1, "usd": round(lip, 4)})
             cost += lip
         return {"shot": shot_id, "amount_usd": round(cost, 4), "breakdown": parts,
