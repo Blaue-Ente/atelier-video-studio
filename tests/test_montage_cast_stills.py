@@ -108,3 +108,32 @@ async def test_trimmed_refs_flag_the_beat(cast_runtime, monkeypatch):
     saved = [b for s in m.store.load("trim").scenes for b in s.beats]
     assert saved[0].flags.count("refs_trimmed") == 1
     assert "refs_trimmed" not in saved[1].flags
+
+
+async def test_stale_refs_trimmed_flag_clears_when_stills_are_made_without_trimming(cast_runtime, monkeypatch):
+    m = cast_runtime.montage
+    project = _make_project(cast_runtime, "stale", cast=["axiom", "wren"])
+    project.image_provider, project.image_model = "fake-image", "fake/image"
+    _with_beats(m, project, [
+        Beat(id="b1", text="one", prompt="first still", cast=[_entry("axiom"), _entry("wren")], flags=["refs_trimmed", "cast_unknown"]),
+    ])
+
+    async def fake_generate(payload):
+        return {"assets": [{"id": "fresh"}], "actual_cost": 0.0, "refs_trimmed": False}
+
+    monkeypatch.setattr(m.images, "generate", fake_generate)
+    await m.generate_beat_frames("stale", confirm=True)
+    beat = m.store.load("stale").scenes[0].beats[0]
+    assert beat.asset_id == "fresh" and beat.flags == ["cast_unknown"]
+    project = m.store.load("stale")
+    project.scenes[0].beats[0].flags = ["refs_trimmed"]
+    m.store.save(project)
+    result = await m.generate_beat_still("stale", "b1", provider="fake-image", model="fake/image", confirm=True)
+    assert result["asset_id"] == "fresh"
+    assert "refs_trimmed" not in m.store.load("stale").scenes[0].beats[0].flags
+
+
+def test_ui_shows_a_note_for_trimmed_and_unknown_cast_flags(montage_client):
+    js = montage_client.get("/static/app.js").text
+    assert "Не всички герои/фонът са подадени като снимка (лимит на модела)." in js
+    assert "Сценарият посочи непознат герой." in js

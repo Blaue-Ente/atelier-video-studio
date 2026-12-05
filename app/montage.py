@@ -39,6 +39,14 @@ from app.tts.defaults import tts_defaults_public
 from app.tts.registry import TTSRegistry
 
 
+def _set_refs_trimmed(beat, trimmed: bool) -> None:
+    """The flag describes the latest stills: set it when this run trimmed references, clear a stale one otherwise."""
+    if trimmed and "refs_trimmed" not in beat.flags:
+        beat.flags.append("refs_trimmed")
+    elif not trimmed and "refs_trimmed" in beat.flags:
+        beat.flags = [flag for flag in beat.flags if flag != "refs_trimmed"]
+
+
 def parse_candidates(value: Any) -> int | None:
     """The candidates count from a request: None when absent, an int otherwise; anything non-numeric is a 4xx."""
     if value is None or value == "":
@@ -526,8 +534,6 @@ class MontageService:
                 payload, candidates_for(beat, candidates)
             )
             spent += cost
-            if trimmed and "refs_trimmed" not in beat.flags:
-                beat.flags.append("refs_trimmed")
             if not made:
                 if stopped is not None:
                     apply_reuse_assets(beats)
@@ -535,6 +541,7 @@ class MontageService:
                     raise stopped
                 failed.append({"beat_id": beat.id, "error": last_error or "The image model returned no image."})
                 continue
+            _set_refs_trimmed(beat, trimmed)
             beat.candidates = made  # a re-run replaces the earlier set
             beat.asset_id = made[0]
             assets = [{"id": made[0]}]
@@ -645,8 +652,7 @@ class MontageService:
             if stopped is not None:
                 raise stopped
             raise ProviderError(last_error or "The image model returned no image.")
-        if trimmed and "refs_trimmed" not in beat.flags:
-            beat.flags.append("refs_trimmed")
+        _set_refs_trimmed(beat, trimmed)
         old_asset_id = beat.asset_id
         beat.candidates = [*beat.candidates, *made]
         beat.asset_id = made[0]

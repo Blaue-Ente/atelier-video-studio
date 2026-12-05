@@ -1734,6 +1734,20 @@ function renderScenes(scenes) {
 }
 
 // Several candidate stills per beat: a row of thumbnails, the chosen one bordered; a click picks it.
+const BEAT_FLAG_NOTES = {
+  refs_trimmed: "Не всички герои/фонът са подадени като снимка (лимит на модела).",
+  cast_unknown: "Сценарият посочи непознат герой.",
+};
+
+function beatFlagNote(beat) {
+  const notes = (beat.flags || []).map((flag) => BEAT_FLAG_NOTES[flag]).filter(Boolean);
+  if (!notes.length) return null;
+  const note = document.createElement("div");
+  note.className = "hint beat-flag-note";
+  note.textContent = notes.join(" ");
+  return note;
+}
+
 function candidatePicker(beat, candidates) {
   const wrap = document.createElement("div");
   wrap.className = "beat-candidates";
@@ -1889,6 +1903,8 @@ function renderBeats(beats) {
     const candidates = beat.candidates || [];
     if (candidates.length > 1) tr.querySelector(".beat-media").parentElement.appendChild(candidatePicker(beat, candidates));
     tr.querySelector(".beat-media").parentElement.appendChild(cloudStillPicker(beat));
+    const flagNote = beatFlagNote(beat);
+    if (flagNote) tr.querySelector(".beat-media").parentElement.appendChild(flagNote);
     body.appendChild(tr);
   }
   table.appendChild(body);
