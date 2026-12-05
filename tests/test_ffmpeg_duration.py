@@ -53,3 +53,19 @@ def test_cover_art_is_not_taken_for_the_picture():
         ],
     }))
     assert ff.probe_duration(Path("song.mp3")) == 200.0
+
+
+def test_non_numeric_stream_length_falls_back_to_the_file_length():
+    ff = Ffmpeg(runner=_probe_runner({
+        "format": {"duration": "7.5"},
+        "streams": [{"codec_type": "video", "duration": "N/A"}, {"codec_type": "audio", "duration": "7.5"}],
+    }))
+    assert ff.probe_duration(Path("clip.webm")) == 7.5
+
+
+def test_a_later_video_stream_is_used_when_the_first_has_no_number():
+    ff = Ffmpeg(runner=_probe_runner({
+        "format": {"duration": "9.0"},
+        "streams": [{"codec_type": "video", "duration": "N/A"}, {"codec_type": "video", "duration": "3.25"}],
+    }))
+    assert ff.probe_duration(Path("clip.mkv")) == 3.25

@@ -105,8 +105,11 @@ class Ffmpeg:
             for stream in payload.get("streams") or []:
                 if stream.get("codec_type") != "video" or (stream.get("disposition") or {}).get("attached_pic"):
                     continue
-                if stream.get("duration"):
-                    return float(stream["duration"])
+                try:
+                    if stream.get("duration"):
+                        return float(stream["duration"])
+                except (TypeError, ValueError):
+                    continue  # "N/A" or similar: this stream says nothing, so the next one (or the file) decides
             return float(payload.get("format", {}).get("duration") or 0)
         except (json.JSONDecodeError, TypeError, ValueError):
             return 0.0
