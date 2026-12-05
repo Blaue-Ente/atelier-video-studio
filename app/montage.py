@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import json
+import random
 import re
 import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from app.beat_cast import beat_cast, camera_anchor, camera_first_order, hero_name_set, legacy_cast
 from app.beats import flatten_beats
 from app.db import Database, dump_params, utcnow
-from app.errors import ProviderError, ValidationFailed
+from app.errors import AtelierError, ProviderError, ValidationFailed
 from app.ffmpeg_util import Ffmpeg, GRADE_PRESETS
 from app.gallery import Gallery
 from app.hook import apply_hook, propose_hooks
@@ -30,10 +32,38 @@ from app.storyboard import (
     beats_to_csv,
     beats_to_markdown,
     build_storyboard,
+    follow_reuse,
     unique_image_beats,
 )
 from app.tts.defaults import tts_defaults_public
 from app.tts.registry import TTSRegistry
+
+
+def _set_refs_trimmed(beat, trimmed: bool) -> None:
+    """The flag describes the latest stills: set it when this run trimmed references, clear a stale one otherwise."""
+    if trimmed and "refs_trimmed" not in beat.flags:
+        beat.flags.append("refs_trimmed")
+    elif not trimmed and "refs_trimmed" in beat.flags:
+        beat.flags = [flag for flag in beat.flags if flag != "refs_trimmed"]
+
+
+def parse_candidates(value: Any) -> int | None:
+    """The candidates count from a request: None when absent, an int otherwise; anything non-numeric is a 4xx."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValidationFailed("Броят кандидати трябва да е число от 1 до 3.")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationFailed("Броят кандидати трябва да е число от 1 до 3.") from exc
+
+
+def candidates_for(beat, requested: int | None) -> int:
+    """How many candidate stills a beat gets: the request clamped to 1-3, else 2 for cast beats, 1 otherwise."""
+    if requested is None:
+        return 2 if beat.cast else 1
+    return max(1, min(3, int(requested)))
 
 
 class MontageService:
@@ -76,19 +106,18 @@ class MontageService:
     def _hero_for_beat(self, project: MontageProject, beat) -> str | None:
         """The locked hero, only for beats that show them, so other people do not get the hero's face."""
         hero = self._character_id(project)
-        if not hero or not beat.subject:
+        if not hero:
             return None
-        names = {hero.lower()}
         try:
-            full = (self.images.consistency.get_character(hero).name or "").lower()
+            full = self.images.consistency.get_character(hero).name or ""
         except Exception:
             full = ""
-        names |= {full, *full.split()} - {""}
-        if any(str(item).strip().lower() in names for item in beat.subject):
-            return hero
-        # Deterministic beats only know that *someone* is on screen; trust the line naming the hero.
-        words = set(re.findall(r"[\w'-]+", (beat.text or "").lower()))
-        return hero if words & names else None
+        return hero if legacy_cast(beat, hero, hero_name_set(hero, full)) else None
+
+    def _video_character_id(self, project: MontageProject, beat) -> str | None:
+        """i2v takes one character: the first visible cast member of the beat."""
+        cast = beat_cast(project, beat, self.images.consistency)
+        return cast[0]["id"] if cast else None
 
     def capabilities(self) -> dict[str, Any]:
         return {
@@ -115,7 +144,7 @@ class MontageService:
         return self.store.load(name)
 
     def save_project(self, payload: dict[str, Any]) -> MontageProject:
-        payload = dict(payload)
+        payload = {k: v for k, v in payload.items() if k != "cast"}  # the cast changes only through set_cast
         is_new = not self.store.path_for(str(payload.get("name") or "")).is_file()
         if is_new:
             # A new project starts from the app's current defaults (local ComfyUI unless changed).
@@ -146,6 +175,48 @@ class MontageService:
         project.character_id = hero.id
         if hero.profile.get("style_id"):
             project.style_id = hero.profile["style_id"]
+        return self.store.save(project)
+
+    def effective_cast(self, project: MontageProject) -> list[str]:
+        """The project's cast, or just its hero when no cast was set (older projects)."""
+        if project.cast:
+            return list(project.cast)
+        hero = self._character_id(project)
+        return [hero] if hero else []
+
+    def _cast_ids(self, ids: list[str]) -> list[str]:
+        unique = list(dict.fromkeys(str(item).strip() for item in ids if str(item).strip()))
+        for character_id in unique:
+            if not self.images.consistency.has_character(character_id):
+                raise ValidationFailed(f"Няма такъв герой: {character_id}")
+        return unique
+
+    def cast_preview(self, name: str, ids: list[str]) -> dict[str, Any]:
+        self.store.load(name)
+        members = []
+        warnings = []
+        for character_id in self._cast_ids(ids):
+            character = self.images.consistency.get_character(character_id)
+            members.append(character.to_public_dict())
+            if not character.image_paths:
+                warnings.append(f"{character.name} няма портрети.")
+        return {"confirm_required": True, "cast": members, "warnings": warnings}
+
+    def set_cast(self, name: str, ids: list[str]) -> MontageProject:
+        """Freeze each new member into the project, unfreeze the removed ones. The hero is not changed."""
+        project = self.store.load(name)
+        wanted = self._cast_ids(ids)
+        for character_id in project.cast:
+            if character_id not in wanted:
+                self.store.unlock_cast_member(project.name, character_id)
+        for character_id in wanted:
+            if not (self.store.cast_dir(project.name, character_id) / "meta.yaml").is_file():
+                source = self.paths.characters_dir / character_id
+                hero_copy = self.store.hero_dir(project.name)
+                if character_id == project.character_id and (hero_copy / "meta.yaml").is_file():
+                    source = hero_copy  # the hero is already frozen: the series keeps that version, not today's catalog
+                self.store.lock_cast_member(project.name, character_id, source)
+        project.cast = wanted
         return self.store.save(project)
 
     def unlock_hero(self, name: str) -> MontageProject:
@@ -344,7 +415,9 @@ class MontageService:
 
     async def storyboard(self, name: str, *, model: str | None = None, regenerate: bool = False) -> dict[str, Any]:
         project = self.store.load(name)
-        project, meta = await build_storyboard(project, self.llm, model=model, regenerate=regenerate)
+        project, meta = await build_storyboard(
+            project, self.llm, model=model, regenerate=regenerate, consistency=self.images.consistency
+        )
         self.store.save(project)
         beats = flatten_beats(project.scenes)
         return {
@@ -372,7 +445,9 @@ class MontageService:
             raise ValidationFailed(str(exc)) from exc
         return self.store.save(project)
 
-    async def estimate_beat_frames(self, name: str, *, animate: bool = False) -> dict[str, Any]:
+    async def estimate_beat_frames(
+        self, name: str, *, animate: bool = False, candidates: int | None = None
+    ) -> dict[str, Any]:
         project = self.store.load(name)
         beats = unique_image_beats(flatten_beats(project.scenes))
         needed = [b for b in beats if not b.asset_id]
@@ -392,12 +467,16 @@ class MontageService:
         for beat in needed:
             payload = self._beat_image_payload(project, beat)
             _req, _model, cost = await self.images.prepare(payload)
+            count = candidates_for(beat, candidates)
             amount = cost.amount_usd if cost.known and cost.amount_usd is not None else None
+            cost_dict = cost.to_dict()
             if amount is None:
                 known = False
             else:
-                total += amount
-            item: dict[str, Any] = {"beat_id": beat.id, "kind": "image", "prompt": payload["prompt"], "estimate": cost.to_dict()}
+                total += amount * count
+                cost_dict["amount_usd"] = round(amount * count, 4)
+            item: dict[str, Any] = {"beat_id": beat.id, "kind": "image", "prompt": payload["prompt"],
+                                    "candidates": count, "estimate": cost_dict}
             if animate or beat.motion == "i2v" or "hero" in (beat.flags or []):
                 if not project.video_model:
                     raise ValidationFailed("Pick a video model to animate hero beats.")
@@ -409,7 +488,7 @@ class MontageService:
                     "duration": duration,
                     "aspect_ratio": project.aspect or "16:9",
                     "project": project.name,
-                    "character_id": self._character_id(project) if beat.subject else None,
+                    "character_id": self._video_character_id(project, beat),
                     "style_id": project.style_id,
                 }
                 _vreq, _vmodel, vcost = await self.jobs.prepare_request(video_payload)
@@ -433,8 +512,10 @@ class MontageService:
             "note": "Cheap stills first. Confirm before any paid image or i2v call.",
         }
 
-    async def generate_beat_frames(self, name: str, *, confirm: bool = False, animate: bool = False) -> dict[str, Any]:
-        preview = await self.estimate_beat_frames(name, animate=animate)
+    async def generate_beat_frames(
+        self, name: str, *, confirm: bool = False, animate: bool = False, candidates: int | None = None
+    ) -> dict[str, Any]:
+        preview = await self.estimate_beat_frames(name, animate=animate, candidates=candidates)
         if not confirm:
             raise ValidationFailed(
                 "Beat stills can spend money. Review the estimate and call again with confirm=true.",
@@ -445,20 +526,31 @@ class MontageService:
         filled = []
         failed = []
         spent = 0.0
-        for beat in unique_image_beats(beats):
+        for beat in camera_first_order(unique_image_beats(beats)):
             if beat.asset_id:
                 continue
-            try:
-                image = await self.images.generate(self._beat_image_payload(project, beat))
-            except ProviderError as exc:
-                # One refused still (a content filter, a provider hiccup) must not cost the ones already made.
-                failed.append({"beat_id": beat.id, "error": getattr(exc, "message", None) or str(exc)})
+            payload = self._beat_image_payload(project, beat, beats)
+            made, last_error, trimmed, cost, stopped = await self._make_candidates(
+                payload, candidates_for(beat, candidates)
+            )
+            spent += cost
+            if not made:
+                if stopped is not None:
+                    apply_reuse_assets(beats)
+                    self.store.save(project)
+                    raise stopped
+                failed.append({"beat_id": beat.id, "error": last_error or "The image model returned no image."})
                 continue
-            assets = image.get("assets") or []
-            if assets:
-                beat.asset_id = assets[0]["id"]
-                self.store.save(project)  # keep paid stills even if a later step stops the run
-            spent += float(image.get("actual_cost") or 0)
+            _set_refs_trimmed(beat, trimmed)
+            beat.candidates = made  # a re-run replaces the earlier set
+            beat.asset_id = made[0]
+            assets = [{"id": made[0]}]
+            self.store.save(project)  # keep paid stills even if a later step stops the run
+            if stopped is not None:
+                # A spend cap (or similar) stopped the beat after some candidates were paid: keep them, then stop.
+                apply_reuse_assets(beats)
+                self.store.save(project)
+                raise stopped
             hero = animate or beat.motion == "i2v" or "hero" in (beat.flags or [])
             if hero and project.video_model and assets:
                 duration = int(max(4, min(8, round(beat.duration or 5))))
@@ -470,7 +562,7 @@ class MontageService:
                         "duration": duration,
                         "aspect_ratio": project.aspect or "16:9",
                         "project": project.name,
-                        "character_id": self._character_id(project) if beat.subject else None,
+                        "character_id": self._video_character_id(project, beat),
                         "style_id": project.style_id,
                         "first_frame_asset_id": assets[0]["id"],
                     }
@@ -486,13 +578,102 @@ class MontageService:
         return {"project": project.to_dict(), "filled": filled, "failed": failed, "spent_usd": spent,
                 "estimate": preview["estimate"]}
 
-    def _beat_image_payload(self, project: MontageProject, beat) -> dict[str, Any]:
+    async def _make_candidates(
+        self, payload: dict[str, Any], count: int
+    ) -> tuple[list[str], str, bool, float, AtelierError | None]:
+        """Generate `count` candidate stills: (asset ids made, last error, refs trimmed, spent USD, stopped).
+
+        Candidate k uses a random base seed + k (never the character seed). A refused candidate is skipped so it
+        cannot cost the ones already made. Any other AtelierError (a spend cap, say) stops the beat: no more
+        candidates are made and the error comes back as `stopped` so the caller can link what was paid, then raise.
+        """
+        base_seed = random.randrange(1, 2**31 - 1)
+        made: list[str] = []
+        last_error = ""
+        trimmed = False
+        spent = 0.0
+        stopped: AtelierError | None = None
+        for k in range(count):
+            try:
+                image = await self.images.generate({**payload, "seed": base_seed + k})
+            except ProviderError as exc:
+                last_error = getattr(exc, "message", None) or str(exc)
+                continue
+            except AtelierError as exc:
+                stopped = exc
+                break
+            trimmed = trimmed or bool(image.get("refs_trimmed"))
+            spent += float(image.get("actual_cost") or 0)
+            made.extend(a["id"] for a in (image.get("assets") or [])[:1])
+        return made, last_error, trimmed, spent, stopped
+
+    async def _cloud_still_request(
+        self, name: str, beat_id: str, provider: str | None, model: str | None, candidates: int | None
+    ) -> tuple[MontageProject, Any, dict[str, Any], int, dict[str, Any]]:
+        project = self.store.load(name)
+        beat = next((b for scene in project.scenes for b in scene.beats if b.id == beat_id), None)
+        if beat is None:
+            raise AtelierError("Няма такъв кадър.", code="not_found", status_code=404)
+        if not provider or not model:
+            raise ValidationFailed("Избери облачен модел.")
+        payload = {**self._beat_image_payload(project, beat), "provider": provider, "model": model}
+        _request, image_model, cost = await self.images.prepare(payload)
+        if image_model.source == "local":
+            raise ValidationFailed("Избери облачен модел.")
+        count = max(1, min(3, int(candidates))) if candidates is not None else 1
+        cost_dict = cost.to_dict()
+        if cost.known and cost.amount_usd is not None:
+            cost_dict["amount_usd"] = round(cost.amount_usd * count, 4)
+        return project, beat, payload, count, cost_dict
+
+    async def estimate_beat_still(
+        self, name: str, beat_id: str, *, provider: str | None, model: str | None, candidates: int | None = None
+    ) -> dict[str, Any]:
+        _project, beat, _payload, count, cost = await self._cloud_still_request(name, beat_id, provider, model, candidates)
+        return {"beat_id": beat.id, "provider": provider, "model": model, "candidates": count,
+                "estimate": cost, "confirm_required": True}
+
+    async def generate_beat_still(
+        self,
+        name: str,
+        beat_id: str,
+        *,
+        provider: str | None,
+        model: str | None,
+        candidates: int | None = None,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Make one beat's still on a cloud model. Without `confirm` this only returns the estimate."""
+        if not confirm:
+            return await self.estimate_beat_still(name, beat_id, provider=provider, model=model, candidates=candidates)
+        project, beat, payload, count, cost = await self._cloud_still_request(name, beat_id, provider, model, candidates)
+        made, last_error, trimmed, spent, stopped = await self._make_candidates(payload, count)
+        if not made:
+            if stopped is not None:
+                raise stopped
+            raise ProviderError(last_error or "The image model returned no image.")
+        _set_refs_trimmed(beat, trimmed)
+        old_asset_id = beat.asset_id
+        beat.candidates = [*beat.candidates, *made]
+        beat.asset_id = made[0]
+        beat.reuse_of = None
+        follow_reuse(flatten_beats(project.scenes), beat.id, old_asset_id, beat.asset_id)
+        extra = dict(project.extra or {})
+        extra["cloud_image"] = {"provider": provider, "model": model}
+        project.extra = extra
+        self.store.save(project)
+        if stopped is not None:
+            raise stopped  # what was made is linked and saved above
+        return {"project": self.store.load(name).to_dict(), "beat_id": beat.id, "asset_id": beat.asset_id,
+                "candidates": beat.candidates, "spent_usd": spent, "estimate": cost}
+
+    def _beat_image_payload(self, project: MontageProject, beat, beats: list | None = None) -> dict[str, Any]:
         refs = []
         bible = (project.extra or {}).get("bible") or {}
         loc = (bible.get("locations") or {}).get(beat.location_id or "")
         if isinstance(loc, dict) and loc.get("asset_id"):
             refs.append(loc["asset_id"])
-        return {
+        payload = {
             "provider": project.image_provider,
             "model": project.image_model,
             "prompt": beat.prompt or beat.text,
@@ -501,10 +682,21 @@ class MontageService:
             "n": 1,
             "aspect_ratio": project.aspect or "16:9",
             "project": project.name,
-            "character_id": self._hero_for_beat(project, beat),
+            "character_id": None,
             "style_id": project.style_id,
             "reference_asset_ids": refs,
         }
+        if not project.cast and not beat.cast:
+            # Hero-only project: the locked hero, only in beats that show them (as before the beat cast).
+            payload["character_id"] = self._hero_for_beat(project, beat)
+            return payload
+        cast = beat_cast(project, beat, self.images.consistency)
+        if cast:
+            payload["cast"] = cast
+            anchor = camera_anchor(beats if beats is not None else flatten_beats(project.scenes), beat)
+            if anchor is not None and anchor.asset_id:
+                payload["camera_asset_id"] = anchor.asset_id
+        return payload
 
     async def review(self, name: str, *, model: str | None = None, confirm: bool = False, lint_only: bool = False) -> dict[str, Any]:
         project = self.store.load(name)

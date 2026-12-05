@@ -4,6 +4,7 @@ import json
 import uuid
 from typing import Any
 
+from app.cast_refs import build_cast_references, effective_limit
 from app.compose import collect_reference_images, compose_prompt, parse_size, pick_seed, size_from_aspect
 from app.consistency import ConsistencyStore
 from app.db import Database, dump_params, utcnow
@@ -47,7 +48,10 @@ class ImageService:
             raise ValidationFailed("Choose an image model.")
         character = None
         project = slugify(str(payload["project"])) if payload.get("project") else None
-        if payload.get("character_id"):
+        cast = payload.get("cast")
+        has_cast = isinstance(cast, list) and bool(cast)
+        # With a cast, each visible character brings their own reference; there is no single hero.
+        if payload.get("character_id") and not has_cast:
             character = self.consistency.resolve_character(str(payload["character_id"]), project)
         style = self.consistency.resolve_style_for(character, payload.get("style_id"))
         prompt = compose_prompt(str(payload.get("prompt") or ""), character=character, style=style)
@@ -56,17 +60,49 @@ class ImageService:
             extras = [extras]
         extras = [normalize_image_ref(item) for item in extras]
         extras = [item for item in extras if item]
-        for asset_id in payload.get("reference_asset_ids") or []:
-            extras.append(self.gallery.data_url(self.gallery.get(str(asset_id))))
+        asset_urls = [self.gallery.data_url(self.gallery.get(str(a))) for a in payload.get("reference_asset_ids") or []]
         model = await self.registry.resolve_model(provider_id, model_id)
+        refs_trimmed = False
+        cast_seed = None
+        if has_cast:
+            characters = {}
+            for entry in cast:
+                cid = str(entry.get("id") or "") if isinstance(entry, dict) else ""
+                if cid and cid not in characters:
+                    try:
+                        characters[cid] = self.consistency.resolve_character(cid, project)
+                    except Exception:
+                        continue  # a deleted character: Task 4 already flagged it on the beat
+            entries = [e for e in cast if isinstance(e, dict) and str(e.get("id") or "") in characters]
+            limit = effective_limit(model)
+            camera_image = None
+            if payload.get("camera_asset_id"):
+                try:
+                    camera_image = self.gallery.data_url(self.gallery.get(str(payload["camera_asset_id"])))
+                except Exception:
+                    camera_image = None  # a deleted still: the beat is made without the camera reference
+            refs = build_cast_references(
+                entries,
+                characters,
+                location_image=asset_urls[0] if asset_urls else None,
+                limit=limit,
+                camera_image=camera_image,
+            )
+            beat_prompt = str(payload.get("prompt") or "").strip()
+            style_block = compose_prompt("", style=style)
+            prompt = "\n\n".join(part for part in (f"{refs.prompt} {beat_prompt}".strip(), style_block) if part)
+            # Anything the person attached on purpose rides after the numbered references, within the limit.
+            input_images = refs.images + (extras + asset_urls[1:])[: max(0, limit - len(refs.images))]
+            refs_trimmed = refs.trimmed
+            cast_seed = characters[str(entries[0]["id"])].seed if entries else None
         # A model that cannot take reference photos ignores the character's photos (the UI explains this)
         # instead of rejecting the request; photos the user attached explicitly still fail validation.
-        if model.input_images is False:
-            input_images = list(extras)
+        elif model.input_images is False:
+            input_images = extras + asset_urls
         else:
             # Models whose reference is the character's face do not take style photos as references.
             ref_style = None if model.extra.get("reference_scope") == "character" else style
-            input_images = collect_reference_images(character=character, style=ref_style, extra=extras)
+            input_images = collect_reference_images(character=character, style=ref_style, extra=extras + asset_urls)
         negative = _clean(payload.get("negative_prompt"))
         if negative and model.negative_prompt is False and payload.get("negative_prompt_optional"):
             # A built-in default (Montage's), not the person's own words: the model goes without the field.
@@ -88,7 +124,11 @@ class ImageService:
             aspect_ratio=_clean(payload.get("aspect_ratio")),
             size=_clean(payload.get("size")),
             resolution=_clean(payload.get("resolution")),
-            seed=pick_seed(payload.get("seed"), character.seed if character else None, style.seed if style else None),
+            seed=pick_seed(
+                payload.get("seed"),
+                cast_seed if has_cast else (character.seed if character else None),
+                style.seed if style else None,
+            ),
             input_images=input_images,
             provider_options=payload.get("provider_options") if isinstance(payload.get("provider_options"), dict) else None,
             character_id=character.id if character else None,
@@ -96,6 +136,8 @@ class ImageService:
             width=width,
             height=height,
             project=project,
+            refs_trimmed=refs_trimmed,
+            multi_reference=has_cast,
         )
         validate_image_request(model, request)
         provider = self.registry.get(provider_id)
@@ -170,6 +212,7 @@ class ImageService:
             "assets": [a.to_public_dict() for a in assets],
             "estimate": estimate.to_dict(),
             "actual_cost": result.cost_usd,
+            "refs_trimmed": request.refs_trimmed,
         }
 
 

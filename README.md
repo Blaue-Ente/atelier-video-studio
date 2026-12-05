@@ -132,6 +132,8 @@ The **Images** tab and `python -m app image` generate stills.
 
 Pluggable image backends use the same YAML generic-HTTP idea as video (`kind: generic_http_image`). Copy `config/providers/novita-image.example.yaml` to `data/providers/novita-image.yaml` after you confirm the Novita image fields. Image provider keys are per id (Novita image reuses `NOVITA_API_KEY`).
 
+How many reference photos a still may carry: a model entry can declare `max_input_images` (for example `max_input_images: 1` next to `input_images: true` in the YAML). Without it Atelier assumes 4; with a cast, the location picture is dropped first when the limit is smaller than the number of characters.
+
 ## Consistency (Постоянство)
 
 Reusable **Characters** and **Styles**: name, description, optional fixed seed, and 1…N reference photos. Stored under `data/characters/` and `data/styles/` (YAML + files).

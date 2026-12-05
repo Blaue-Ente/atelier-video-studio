@@ -12,8 +12,11 @@ from fastapi.staticfiles import StaticFiles
 
 from app.errors import AtelierError, ValidationFailed
 from app.folder import open_folder
+from app.montage import parse_candidates
+from app.storyboard import follow_reuse
 from app.assist.client import require_assist, suggest
 from app.characters.generator import generate_portraits, generate_profile
+from app.characters.views import VIEW_MODEL, VIEW_PROVIDER, generate_views
 from app.image_capabilities import reference_note
 from app.images import sniff_image_mime
 from app.providers.registry import delete_manual_model, save_manual_model
@@ -488,6 +491,29 @@ def create_app(
         entity = current.consistency.get_character(entity_id)
         return {**result, "character": entity.to_public_dict()}
 
+    @app.post("/api/characters/{entity_id}/views/generate")
+    async def character_views_generate(request: Request, entity_id: str) -> dict[str, Any]:
+        current = _rt(request)
+        payload = await request.json()
+        try:
+            base_index = int(payload.get("base_index") or 0)
+            seeds = int(payload.get("seeds") or 2)
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailed("Номерът на снимката и броят варианти трябва да са числа.") from exc
+        errors: list[str] = []
+        views = await generate_views(
+            current.image_service,
+            entity_id,
+            base_index=base_index,
+            outfit=str(payload.get("outfit") or "default"),
+            views=payload.get("views") or None,
+            seeds=max(1, min(seeds, 3)),
+            provider=str(payload.get("provider") or VIEW_PROVIDER),
+            model=str(payload.get("model") or VIEW_MODEL),
+            errors=errors,
+        )
+        return {"views": views, "errors": errors}
+
     @app.delete("/api/characters/{entity_id}")
     async def delete_character(request: Request, entity_id: str) -> dict[str, Any]:
         current = _rt(request)
@@ -525,8 +551,21 @@ def create_app(
         payload = await request.json()
         gallery = current.image_service.gallery
         entity = current.consistency.get_character(entity_id)
+        view = payload.get("view") or None
+        outfit = payload.get("outfit") or None
         for asset_id in payload.get("asset_ids") or []:
-            entity = current.consistency.add_image("character", entity_id, gallery.data_url(gallery.get(str(asset_id))))
+            entity = current.consistency.add_image(
+                "character", entity_id, gallery.data_url(gallery.get(str(asset_id))), view=view, outfit=outfit
+            )
+        return {"character": entity.to_public_dict()}
+
+    @app.patch("/api/characters/{entity_id}/images/{index}")
+    async def tag_character_image(request: Request, entity_id: str, index: int) -> dict[str, Any]:
+        payload = await request.json()
+        entity = _rt(request).consistency.tag_image(
+            "character", entity_id, index,
+            view=str(payload.get("view") or ""), outfit=str(payload.get("outfit") or ""),
+        )
         return {"character": entity.to_public_dict()}
 
     @app.delete("/api/characters/{entity_id}/images/{index}")
@@ -765,6 +804,37 @@ def create_app(
         path = Path(entity.image_paths[index])
         return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
 
+    @app.get("/api/projects/{name}/cast")
+    async def project_cast(request: Request, name: str) -> dict[str, Any]:
+        montage = _rt(request).montage
+        project = montage.get_project(name)
+        return {"cast": montage.store.cast_summary(name), "effective": montage.effective_cast(project)}
+
+    @app.put("/api/projects/{name}/cast")
+    async def project_cast_set(request: Request, name: str) -> dict[str, Any]:
+        montage = _rt(request).montage
+        payload = await _json_or_empty(request)
+        ids = payload.get("cast")
+        if not isinstance(ids, list):
+            raise ValidationFailed("Подай списък с герои.")
+        if not payload.get("confirm"):
+            return montage.cast_preview(name, ids)
+        project = montage.set_cast(name, ids)
+        return {"project": project.to_dict(), "cast": montage.store.cast_summary(project.name)}
+
+    @app.get("/api/projects/{name}/cast/{character_id}/images/{index}")
+    async def project_cast_image(request: Request, name: str, character_id: str, index: int):
+        current = _rt(request)
+        try:
+            folder = current.montage.store.cast_dir(name, character_id)
+        except ValidationFailed:
+            raise HTTPException(status_code=404, detail="Cast image not found")
+        entity = current.consistency.read_folder(folder)
+        if entity is None or not 0 <= index < len(entity.image_paths):
+            raise HTTPException(status_code=404, detail="Cast image not found")
+        path = Path(entity.image_paths[index])
+        return FileResponse(path, media_type=sniff_image_mime(path.read_bytes()))
+
     @app.put("/api/projects/{name}")
     async def put_project(request: Request, name: str) -> dict[str, Any]:
         payload = await request.json()
@@ -787,10 +857,26 @@ def create_app(
         beat = next((b for scene in project.scenes for b in scene.beats if b.id == beat_id), None)
         if beat is None:
             raise AtelierError("Няма такъв кадър.", code="not_found", status_code=404)
+        old_asset_id = beat.asset_id
         beat.asset_id = asset_id
         beat.reuse_of = None
+        follow_reuse([b for scene in project.scenes for b in scene.beats], beat.id, old_asset_id, asset_id)
         store.save(project)
         return {"project": store.load(name).to_dict()}
+
+    @app.post("/api/projects/{name}/beats/{beat_id}/still")
+    async def beat_cloud_still(request: Request, name: str, beat_id: str) -> dict[str, Any]:
+        """Make one beat's still on a cloud model. Without `confirm` it returns the estimate and spends nothing."""
+        current = _rt(request)
+        payload = await request.json()
+        return await current.montage.generate_beat_still(
+            name,
+            beat_id,
+            provider=payload.get("provider"),
+            model=payload.get("model"),
+            candidates=parse_candidates(payload.get("candidates")),
+            confirm=payload.get("confirm") is True,
+        )
 
     @app.post("/api/join")
     async def join_clips(request: Request) -> dict[str, Any]:
@@ -916,7 +1002,9 @@ def create_app(
     @app.post("/api/projects/{name}/frames/estimate")
     async def frames_estimate(request: Request, name: str) -> dict[str, Any]:
         payload = await _json_or_empty(request)
-        return await _rt(request).montage.estimate_beat_frames(name, animate=bool(payload.get("animate")))
+        return await _rt(request).montage.estimate_beat_frames(
+            name, animate=bool(payload.get("animate")), candidates=parse_candidates(payload.get("candidates"))
+        )
 
     @app.post("/api/montage/{name}/frames")
     @app.post("/api/projects/{name}/frames")
@@ -926,6 +1014,7 @@ def create_app(
             name,
             confirm=bool(payload.get("confirm")),
             animate=bool(payload.get("animate")),
+            candidates=parse_candidates(payload.get("candidates")),
         )
 
     @app.get("/api/montage/{name}/packaging")

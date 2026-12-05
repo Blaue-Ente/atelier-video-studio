@@ -17,9 +17,10 @@ def _export(montage: MontageService, series: SeriesSettings, name: str, script: 
         montage.store.delete(name)
     montage.save_project({"name": name, "aspect": series.aspect, "style_id": series.style_id})
     montage.split_into_project(name, script)
-    hero = next((cid for cid in series.cast if montage.images.consistency.has_character(cid)), None)
-    if hero:
-        montage.lock_hero(name, hero)
+    cast = [cid for cid in series.cast if montage.images.consistency.has_character(cid)]
+    if cast:
+        montage.set_cast(name, cast)
+        montage.lock_hero(name, cast[0])
     if series.style_id:
         # The series look wins over the hero's own style.
         project = montage.store.load(name)

@@ -4,6 +4,7 @@ import csv
 import io
 from typing import Any
 
+from app.beat_cast import normalize_beat_cast
 from app.beats import (
     Beat,
     apply_rules,
@@ -15,6 +16,7 @@ from app.beats import (
     split_text_with_stamps,
     stamps_from_scene,
 )
+from app.character_views import DEFAULT_OUTFIT, identity_text, view_entries
 from app.llm import DEFAULT_STORYBOARD_MODEL, JsonLLM, StoryboardLLM
 from app.projects import MontageProject, SceneState
 from app.tts.timestamps import offset_timestamps, tokenize_words
@@ -32,6 +34,8 @@ Hook beats (first 30s): 1.5–3s, punch_in or push_in.
 No two equal shot_type in a row. Character face in 30–50% of beats (subject list). About one new image per two beats (reuse_of).
 prompt describes only what the camera sees (people by appearance, place, light, action). Never copy narration sentences or quoted dialogue into it, and never name an art style: the project style sets the look.
 subject lists only who is visible in the shot. Use character_id for the hero only when the hero is on screen; anyone else by name.
+For each beat list the cast members visible on screen in `cast` with id, view (front|three_quarter|side|back|closeup), outfit and position. Never put someone in a beat they are not in. Put the outfit of each member per scene in `bible.wardrobe`.
+Within a scene give each beat an integer `camera` (1, 2, ...): beats filmed from the same spot, with the same background and layout, share a number. Use a new number when the camera moves to another side of the room or to another place.
 """
 
 NEGATIVE_STILL = "text, letters, watermark, logo, extra fingers"
@@ -95,6 +99,10 @@ def merge_llm_beats(base: list[Beat], patches: list[Any]) -> list[Beat]:
                 setattr(beat, field, patch[field])
         if patch.get("subject"):
             beat.subject = [str(x) for x in patch["subject"] if x]
+        if patch.get("cast"):
+            beat.cast = [dict(x) for x in patch["cast"] if isinstance(x, dict)]
+        if isinstance(patch.get("camera"), int) and not isinstance(patch["camera"], bool):
+            beat.camera = patch["camera"]
         if patch.get("overlay"):
             beat.overlay = patch["overlay"]
         if patch.get("sfx"):
@@ -118,6 +126,7 @@ async def build_storyboard(
     *,
     model: str | None = None,
     regenerate: bool = False,
+    consistency: Any = None,
 ) -> tuple[MontageProject, dict[str, Any]]:
     if regenerate or not flatten_beats(project.scenes):
         beats = split_project_beats(project)
@@ -128,6 +137,9 @@ async def build_storyboard(
     note = ""
     if used_model:
         user = json_payload(project, beats)
+        block = cast_block(project, consistency) if consistency is not None else ""
+        if block:
+            user = f"{user}\n\nCast:\n{block}"
         try:
             parsed, status = await llm.complete(
                 model=used_model,
@@ -144,6 +156,7 @@ async def build_storyboard(
                 extra = dict(project.extra or {})
                 extra["bible"] = parsed.bible
                 project.extra = extra
+            _normalize_cast(project, beats, parsed.bible, consistency)
             source = "llm"
         else:
             source = "fallback"
@@ -159,6 +172,43 @@ async def build_storyboard(
         extra["storyboard_note"] = note
     project.extra = extra
     return project, {"source": source, "note": note, "model": used_model, "beats": len(beats)}
+
+
+def cast_block(project: MontageProject, consistency: Any) -> str:
+    """One line per cast member (the project cast, else its hero) for the storyboard prompt; empty without either."""
+    lines = []
+    for character_id in project.cast or ([project.character_id] if project.character_id else []):
+        try:
+            entity = consistency.resolve_character(character_id, project.name)
+        except Exception:
+            continue
+        outfits = [DEFAULT_OUTFIT, *[str(k) for k in (entity.profile.get("outfits") or {}) if k != DEFAULT_OUTFIT]]
+        lines.append(f"- {entity.id} ({entity.name}): {identity_text(entity)}; outfits: {', '.join(outfits)}")
+    return "\n".join(lines)
+
+
+def _normalize_cast(project: MontageProject, beats: list[Beat], bible: dict | None, consistency: Any) -> None:
+    cast_ids = list(project.cast) or ([project.character_id] if project.character_id else [])
+    wardrobe = (bible or {}).get("wardrobe") if isinstance(bible, dict) else None
+    outfits_by_id: dict[str, set[str]] = {}
+    for character_id in cast_ids:
+        outfits = {DEFAULT_OUTFIT}
+        try:
+            entity = consistency.resolve_character(character_id, project.name) if consistency is not None else None
+        except Exception:
+            entity = None
+        if entity is not None:
+            outfits |= {str(k) for k in (entity.profile.get("outfits") or {})}
+            outfits |= {entry["outfit"] for entry in view_entries(entity)}
+        outfits_by_id[character_id] = outfits
+    for beat in beats:
+        normalize_beat_cast(
+            beat,
+            cast_ids=cast_ids,
+            wardrobe=wardrobe if isinstance(wardrobe, dict) else {},
+            outfits_by_id=outfits_by_id,
+            scene_id=scene_id_from_beat_id(beat.id),
+        )
 
 
 def json_payload(project: MontageProject, beats: list[Beat]) -> str:
@@ -243,6 +293,22 @@ def beats_to_markdown(beats: list[Beat]) -> str:
 
 def unique_image_beats(beats: list[Beat]) -> list[Beat]:
     return [beat for beat in beats if not beat.reuse_of]
+
+
+def follow_reuse(beats: list[Beat], source_id: str, old_asset_id: str | None, new_asset_id: str | None) -> None:
+    """Beats reusing `source_id` (directly or by a chain) take its new still, unless the owner gave them other media."""
+    by_id = {beat.id: beat for beat in beats}
+    for beat in beats:
+        if beat.id == source_id or beat.asset_id not in (None, "", old_asset_id):
+            continue
+        current, seen = beat.reuse_of, set()
+        while current and current not in seen:
+            if current == source_id:
+                beat.asset_id = new_asset_id
+                break
+            seen.add(current)
+            parent = by_id.get(current)
+            current = parent.reuse_of if parent else None
 
 
 def apply_reuse_assets(beats: list[Beat]) -> None:

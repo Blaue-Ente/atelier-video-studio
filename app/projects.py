@@ -79,6 +79,7 @@ class MontageProject:
     intro_text: str | None = None
     outro_text: str | None = None
     character_id: str | None = None
+    cast: list[str] = field(default_factory=list)
     style_id: str | None = None
     image_provider: str = "openrouter"
     image_model: str | None = None
@@ -124,6 +125,11 @@ class ProjectStore:
 
     def hero_dir(self, name: str) -> Path:
         return self.folder_for(name) / "hero"
+
+    def cast_dir(self, name: str, character_id: str) -> Path:
+        if not character_id or character_id in (".", "..") or re.search(r"[\\/]", character_id):
+            raise ValidationFailed("Невалиден герой.")
+        return self.folder_for(name) / "cast" / character_id
 
     def _migrate_legacy(self) -> None:
         """Older versions kept one <slug>.json per project; move each into its own folder."""
@@ -228,6 +234,49 @@ class ProjectStore:
         target = self.hero_dir(name)
         if target.exists():
             shutil.rmtree(target)
+
+    def lock_cast_member(self, name: str, character_id: str, source_folder: Path) -> None:
+        """Freeze a copy of one character into the project's cast (replaces an earlier copy)."""
+        import shutil
+
+        target = self.cast_dir(name, character_id)
+        if target.exists():
+            shutil.rmtree(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source_folder, target)
+
+    def unlock_cast_member(self, name: str, character_id: str) -> None:
+        import shutil
+
+        target = self.cast_dir(name, character_id)
+        if target.exists():
+            shutil.rmtree(target)
+
+    def cast_summary(self, name: str) -> list[dict[str, Any]]:
+        """The frozen cast members, in project order: id, name, image count, views and image urls."""
+        from app.character_views import view_entries
+        from app.consistency import ConsistencyStore
+
+        project = self.load(name)
+        reader = ConsistencyStore(self.paths)
+        slug = slugify(name)
+        items = []
+        for character_id in project.cast:
+            entity = reader.read_folder(self.cast_dir(name, character_id))
+            if entity is None:
+                continue
+            items.append(
+                {
+                    "id": entity.id,
+                    "name": entity.name,
+                    "image_count": len(entity.image_paths),
+                    "views": view_entries(entity),
+                    "image_urls": [
+                        f"/api/projects/{slug}/cast/{entity.id}/images/{i}" for i in range(len(entity.image_paths))
+                    ],
+                }
+            )
+        return items
 
     def upsert(self, payload: dict[str, Any]) -> MontageProject:
         name = slugify(str(payload.get("name") or ""))

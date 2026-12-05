@@ -194,3 +194,103 @@ def test_image_estimate_and_generate_http(client):
     gallery = client.get("/api/assets?kind=image")
     assert gallery.status_code == 200
     assert len(gallery.json()["assets"]) == 2
+
+
+async def _cast_runtime(montage_runtime, tmp_path):
+    store = montage_runtime.consistency
+    for cid, name, seed in (("axiom", "AXIOM", 11), ("wren", "WREN", 22)):
+        store.save_character({"id": cid, "name": name, "description": f"{name} desc", "seed": seed,
+                              "profile": {"identity": f"{name} identity"}})
+        store.add_image("character", cid, "data:image/png;base64," + TINY_B64, view="front")
+        store.add_image("character", cid, "data:image/png;base64," + TINY_B64, view="side")
+    return montage_runtime.image_service
+
+
+@pytest.mark.asyncio
+async def test_prepare_with_cast_numbers_images(montage_runtime, tmp_path):
+    images = await _cast_runtime(montage_runtime, tmp_path)
+    cast = [{"id": "axiom", "view": "side", "outfit": "default", "position": "left"},
+            {"id": "wren", "view": "front", "outfit": "default", "position": "right"}]
+    request, _model, _est = await images.prepare(
+        {"provider": "comfyui", "model": "flux2-klein-4b", "prompt": "in a garage", "cast": cast,
+         "character_id": "axiom"}
+    )
+    assert len(request.input_images) == 2
+    assert request.prompt.startswith("AXIOM from image 1 (AXIOM identity) on the left of the frame. WREN from image 2")
+    assert request.prompt.endswith("in a garage")
+    assert request.character_id is None and request.seed == 11 and request.refs_trimmed is False
+    assert request.to_public_dict()["refs_trimmed"] is False
+
+
+@pytest.mark.asyncio
+async def test_prepare_with_cast_trims_to_model_limit_and_skips_unknown_ids(montage_runtime, tmp_path):
+    images = await _cast_runtime(montage_runtime, tmp_path)
+    images.registry.get("fake-image").model.max_input_images = 1
+    cast = [{"id": "axiom"}, {"id": "gone-forever"}, {"id": "wren"}]
+    request, _model, _est = await images.prepare(
+        {"provider": "fake-image", "model": "fake/image", "prompt": "x", "cast": cast, "seed": 5}
+    )
+    assert len(request.input_images) == 1 and request.refs_trimmed is True
+    assert "AXIOM from image 1" in request.prompt and "WREN (WREN identity)" in request.prompt
+    assert "gone-forever" not in request.prompt and request.seed == 5
+
+
+@pytest.mark.asyncio
+async def test_prepare_with_cast_accepts_a_non_string_id(montage_runtime, tmp_path):
+    images = await _cast_runtime(montage_runtime, tmp_path)
+    store = montage_runtime.consistency
+    store.save_character({"id": "7", "name": "SEVEN", "description": "d", "seed": 77,
+                          "profile": {"identity": "SEVEN identity"}})
+    store.add_image("character", "7", "data:image/png;base64," + TINY_B64, view="front")
+    request, _model, _est = await images.prepare(
+        {"provider": "fake-image", "model": "fake/image", "prompt": "x", "cast": [{"id": 7}]}
+    )
+    assert len(request.input_images) == 1 and request.seed == 77
+    assert request.prompt.startswith("SEVEN from image 1")
+
+
+@pytest.mark.asyncio
+async def test_prepare_with_three_cast_and_location_on_klein_keeps_two_images(montage_runtime, tmp_path):
+    images = await _cast_runtime(montage_runtime, tmp_path)
+    store = montage_runtime.consistency
+    store.save_character({"id": "bolt", "name": "Bolt", "description": "d", "seed": 33,
+                          "profile": {"identity": "stray dog"}})
+    store.add_image("character", "bolt", "data:image/png;base64," + TINY_B64, view="front")
+    asset = montage_runtime.gallery.ingest_bytes(TINY_PNG, kind="image", mime="image/png")
+    payload = {"provider": "comfyui", "model": "flux2-klein-4b", "prompt": "in a garage",
+               "cast": [{"id": "axiom"}, {"id": "wren"}, {"id": "bolt"}],
+               "reference_asset_ids": [asset.id]}
+    request, model, _est = await images.prepare(payload)
+    assert model.max_input_images == 2
+    assert len(request.input_images) == 2 and request.refs_trimmed is True
+    assert "Background and light" not in request.prompt
+    assert "AXIOM from image 1" in request.prompt and "WREN from image 2" in request.prompt
+    assert "Bolt (stray dog)" in request.prompt and "Bolt from image" not in request.prompt
+
+
+@pytest.mark.asyncio
+async def test_prepare_with_cast_on_model_without_input_images_is_text_only(montage_runtime, tmp_path):
+    images = await _cast_runtime(montage_runtime, tmp_path)
+    images.registry.get("fake-image").model.input_images = False
+    request, _model, _est = await images.prepare(
+        {"provider": "fake-image", "model": "fake/image", "prompt": "x", "cast": [{"id": "axiom"}]}
+    )
+    assert request.input_images == [] and request.refs_trimmed is True
+    assert request.prompt.startswith("AXIOM (AXIOM identity)")
+
+
+@pytest.mark.asyncio
+async def test_prepare_without_cast_is_unchanged(montage_runtime, tmp_path):
+    images = await _cast_runtime(montage_runtime, tmp_path)
+    request, _model, _est = await images.prepare(
+        {"provider": "fake-image", "model": "fake/image", "prompt": "in a garage", "character_id": "axiom"}
+    )
+    assert request.prompt == "[Character: AXIOM] AXIOM desc\n\nin a garage"
+    assert len(request.input_images) == 2 and request.character_id == "axiom"
+    assert request.seed == 11 and request.refs_trimmed is False
+    for empty in (None, []):
+        again, _m, _e = await images.prepare(
+            {"provider": "fake-image", "model": "fake/image", "prompt": "in a garage", "character_id": "axiom",
+             "cast": empty}
+        )
+        assert again.prompt == request.prompt and again.input_images == request.input_images

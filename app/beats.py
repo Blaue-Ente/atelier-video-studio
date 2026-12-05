@@ -98,6 +98,9 @@ class Beat:
     match_score: float | None = None
     flags: list[str] = field(default_factory=list)
     is_hook: bool = False
+    cast: list[dict] = field(default_factory=list)
+    candidates: list[str] = field(default_factory=list)  # asset ids of the stills offered for this beat
+    camera: int | None = None  # beats of one scene with the same number are shot from the same camera
 
     @property
     def duration(self) -> float:
@@ -140,6 +143,13 @@ class Beat:
             match_score=(float(data["match_score"]) if data.get("match_score") is not None else None),
             flags=[str(x) for x in (data.get("flags") or []) if x],
             is_hook=bool(data.get("is_hook")),
+            cast=[dict(item) for item in (data.get("cast") or []) if isinstance(item, dict)]
+            if isinstance(data.get("cast"), list)
+            else [],
+            candidates=[str(x) for x in (data.get("candidates") or []) if x]
+            if isinstance(data.get("candidates"), list)
+            else [],
+            camera=(data["camera"] if isinstance(data.get("camera"), int) and not isinstance(data.get("camera"), bool) else None),
         )
 
 

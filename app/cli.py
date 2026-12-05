@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from app.montage import parse_candidates
 from app.redact import configure_logging
 from app.runtime import build_runtime
 
@@ -112,6 +113,22 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--tag", action="append", default=[], dest="tags")
     imp.add_argument("--json", action="store_true", dest="as_json")
 
+    char = sub.add_parser("character", help="Reference views of a character (import, list)")
+    char_sub = char.add_subparsers(dest="character_command", required=True)
+    cimp = char_sub.add_parser("import", help="Add reference images; the view is read from the file name")
+    cimp.add_argument("character")
+    cimp.add_argument("files", nargs="+")
+    cimp.add_argument("--view", help="front, three_quarter, side, back, closeup or any (wins over the file name)")
+    cimp.add_argument("--outfit", help="Outfit name (default: default)")
+    cviews = char_sub.add_parser("views", help="List the tagged reference images of a character")
+    cviews.add_argument("character")
+    cmake = char_sub.add_parser("make-views", help="Make candidate views from one image (free, local ComfyUI); pick with the UI")
+    cmake.add_argument("character")
+    cmake.add_argument("--base", type=int, default=0, help="Index of the base image (see `character views`)")
+    cmake.add_argument("--outfit", default="default", help="Outfit name from the character's outfits")
+    cmake.add_argument("--view", action="append", dest="only_views", help="Only this view (repeatable)")
+    cmake.add_argument("--seeds", type=int, default=2)
+
     join = sub.add_parser("join", help="Join clips and photos into one video (in the order given)")
     join.add_argument("--asset", action="append", default=[], dest="pieces", type=lambda v: ("asset", v),
                       help="Gallery asset id (repeatable)")
@@ -162,6 +179,13 @@ def main(argv: list[str] | None = None) -> int:
     review.add_argument("--confirm", action="store_true")
     review.add_argument("--model", default=None)
     review.add_argument("--json", action="store_true", dest="as_json")
+
+    stills = sub.add_parser("stills", help="Generate the beat stills (several candidates per beat; you pick one)")
+    stills.add_argument("project")
+    stills.add_argument("--candidates", type=int, default=None, help="Candidates per beat, 1-3 (default 2 for cast beats, else 1)")
+    stills.add_argument("--animate", action="store_true")
+    stills.add_argument("--confirm", action="store_true", help="Spend the money; without it only the estimate is printed")
+    stills.add_argument("--json", action="store_true", dest="as_json")
 
     bench = sub.add_parser(
         "bench-i2v",
@@ -486,6 +510,45 @@ def _import_file(rt, path_text: str, tags: list[str]):
     return rt.gallery.ingest_path(path, kind=kind, title=path.stem, tags=tags or ["upload"], source="upload")
 
 
+async def _character_cmd(rt, args: argparse.Namespace) -> int:
+    from app.character_views import DEFAULT_OUTFIT, DEFAULT_VIEW, view_entries, view_from_filename
+    from app.errors import AtelierError
+    from app.images import file_to_data_url
+
+    store = rt.consistency
+    if not store.has_character(args.character):
+        print(f"Няма такъв герой: {args.character}", file=sys.stderr)
+        return 2
+    try:
+        if args.character_command == "views":
+            for entry in view_entries(store.get_character(args.character)):
+                print(f"{entry['index']}  {entry['view']}/{entry['outfit']}")
+            return 0
+        if args.character_command == "make-views":
+            from app.characters.views import generate_views
+
+            errors: list[str] = []
+            made = await generate_views(
+                rt.image_service, args.character, base_index=args.base, outfit=args.outfit,
+                views=args.only_views, seeds=max(1, min(args.seeds, 3)), errors=errors,
+            )
+            for view, ids in made.items():
+                print(f"{view}: {' '.join(ids) or '-'}")
+            for line in errors:
+                print(f"skipped {line}", file=sys.stderr)
+            return 0
+        for text in args.files:
+            path = Path(text).expanduser()
+            view = args.view or view_from_filename(path.name) or DEFAULT_VIEW
+            outfit = args.outfit or DEFAULT_OUTFIT
+            store.add_image("character", args.character, file_to_data_url(path), view=view, outfit=outfit)
+            print(f"{path.name} → {view}/{outfit}")
+        return 0
+    except (AtelierError, OSError) as exc:
+        print(f"error: {getattr(exc, 'message', exc)}", file=sys.stderr)
+        return 1
+
+
 async def _media_cmd(rt, args: argparse.Namespace) -> int:
     from app.errors import AtelierError
 
@@ -689,6 +752,28 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                     est = (result.get("estimate") or {}).get("amount_usd")
                     print(f"vision    confirm required (estimate ${est})")
             return 0
+        if args.command == "stills":
+            args.candidates = parse_candidates(args.candidates)
+            if not args.confirm:
+                result = await rt.montage.estimate_beat_frames(
+                    args.project, animate=bool(args.animate), candidates=args.candidates
+                )
+            else:
+                result = await rt.montage.generate_beat_frames(
+                    args.project, confirm=True, animate=bool(args.animate), candidates=args.candidates
+                )
+            if args.as_json:
+                print(json.dumps({k: v for k, v in result.items() if k != "project"}, indent=2))
+            elif not args.confirm:
+                print(f"beats     {result.get('needed')}")
+                print(f"estimate  ${(result.get('estimate') or {}).get('amount_usd')}  (add --confirm to generate)")
+                for item in result.get("beats") or []:
+                    print(f"  {item['beat_id']}  x{item.get('candidates')}")
+            else:
+                print(f"filled    {len(result['filled'])}")
+                print(f"failed    {len(result['failed'])}")
+                print(f"spent     ${result['spent_usd']}")
+            return 0
         if args.command == "bench-i2v":
             from app.bench import run_bench_i2v
 
@@ -730,6 +815,8 @@ async def _async_cmd(args: argparse.Namespace) -> int:
             from app.musicvideo.cli import run_musicvideo_command
 
             return await run_musicvideo_command(rt, args)
+        if args.command == "character":
+            return await _character_cmd(rt, args)
         if args.command == "gallery":
             items = rt.gallery.list(kind=args.kind, tag=args.tag, limit=args.limit)
             if args.as_json:

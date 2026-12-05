@@ -221,6 +221,7 @@ class ImageModel:
     negative_prompt: bool | None = None
     seed: bool | None = None
     input_images: bool | None = None
+    max_input_images: int | None = None
     pricing_skus: dict[str, Any] = field(default_factory=dict)
     source: str = "live"
     extra: dict[str, Any] = field(default_factory=dict)
@@ -261,6 +262,10 @@ class ImageGenerateRequest:
     width: int | None = None
     height: int | None = None
     project: str | None = None
+    refs_trimmed: bool = False
+    # True only for a cast still: each reference is a different character or the location. Legacy requests
+    # keep their old behaviour (a local model uses the first image only).
+    multi_reference: bool = False
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
@@ -280,6 +285,7 @@ class ImageGenerateRequest:
             "style_id": self.style_id,
             "width": self.width,
             "height": self.height,
+            "refs_trimmed": self.refs_trimmed,
         }
 
 

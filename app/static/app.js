@@ -903,10 +903,13 @@ function renderEntities(listId, items, kind) {
   for (const item of items) {
     const card = document.createElement("article");
     card.className = "entity";
-    const refs = (item.image_urls || [])
-      .map((url, index) => `<span class="ref"><img src="${url}" alt="" /><button type="button" data-remove="${index}" title="Премахни снимката">✕</button></span>`)
-      .join("");
     const profile = item.profile || {};
+    const tags = kind === "character" ? viewTags(item) : [];
+    const refs = (item.image_urls || [])
+      .map((url, index) => `<span class="ref"><img src="${url}" alt="" /><button type="button" data-remove="${index}" title="Премахни снимката">✕</button>${
+        kind === "character" ? tagSelects(index, tags[index], profile) : ""
+      }</span>`)
+      .join("");
     const badge = kind === "character"
       ? (profile.style_id ? `<span class="badge">${escapeHtml(styleName(profile.style_id))}</span>` : `<span class="badge is-muted">без стил</span>`)
       : (profile.preset ? `<span class="badge is-muted">готов стил</span>` : "");
@@ -920,21 +923,113 @@ function renderEntities(listId, items, kind) {
       <div class="thumb-actions"></div>
       <div class="hint portrait-status"></div>
     `;
+    card.querySelectorAll("[data-tag]").forEach((sel) =>
+      sel.addEventListener("change", async () => {
+        const row = sel.closest(".ref");
+        try {
+          await api(`/api/characters/${item.id}/images/${sel.dataset.tag}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              view: row.querySelector("[data-field=view]").value,
+              outfit: row.querySelector("[data-field=outfit]").value,
+            }),
+          });
+          await loadConsistency();
+        } catch (err) {
+          card.querySelector(".portrait-status").textContent = `Грешка: ${err.message}`;
+        }
+      })
+    );
     card.querySelectorAll("[data-remove]").forEach((btn) =>
       btn.addEventListener("click", async () => {
         await api(`/api/${kind}s/${item.id}/images/${btn.dataset.remove}`, { method: "DELETE" });
         await loadConsistency();
       })
     );
+    if (kind === "character") card.querySelector(".refs").after(identityEditor(item));
     const actions = card.querySelector(".thumb-actions");
     if (kind === "character") {
       actions.append(actionButton("Портрети", () => generatePortraitCandidates(item.id, card.querySelector(".portrait-status"))));
+      actions.append(actionButton("Направи изгледи", () => openViewMaker(item, card.querySelector(".portrait-status"))));
       actions.append(actionButton(singerButtonLabel(profile), () => cycleSinger(item)));
     }
     actions.append(actionButton("Add photo", () => addEntityImage(kind, item.id)));
     actions.append(actionButton("Delete", () => deleteEntity(kind, item.id)));
     box.appendChild(card);
   }
+}
+
+const VIEW_LABELS = {
+  front: "Отпред",
+  three_quarter: "Три четвърти",
+  side: "Профил",
+  back: "Гръб",
+  closeup: "Отблизо",
+  any: "Без значение",
+};
+
+// Tag of each reference image: [{view, outfit}] by index; untagged images read as any/default.
+function viewTags(item) {
+  const tags = (item.image_urls || []).map(() => ({ view: "any", outfit: "default" }));
+  for (const v of (item.profile || {}).views || []) {
+    if (tags[v.index]) tags[v.index] = { view: VIEW_LABELS[v.view] ? v.view : "any", outfit: v.outfit || "default" };
+  }
+  return tags;
+}
+
+function tagSelects(index, tag, profile) {
+  const views = Object.entries(VIEW_LABELS)
+    .map(([value, label]) => `<option value="${value}"${value === tag.view ? " selected" : ""}>${label}</option>`)
+    .join("");
+  const names = ["default", ...Object.keys(profile.outfits || {}).filter((n) => n !== "default")];
+  if (!names.includes(tag.outfit)) names.push(tag.outfit);
+  const outfits = names
+    .map((n) => `<option value="${escapeHtml(n)}"${n === tag.outfit ? " selected" : ""}>${escapeHtml(n)}</option>`)
+    .join("");
+  return `<select data-tag="${index}" data-field="view" title="Изглед">${views}</select>`
+    + `<select data-tag="${index}" data-field="outfit" title="Облекло">${outfits}</select>`;
+}
+
+// "Идентичност (EN)" and "Облекла" editor, saved through the normal character save.
+function identityEditor(item) {
+  const profile = item.profile || {};
+  const box = document.createElement("details");
+  box.className = "identity-editor";
+  const rows = Object.entries(profile.outfits || {});
+  box.innerHTML = `
+    <summary>Идентичност и облекла</summary>
+    <label><span>Идентичност (EN)</span>
+      <textarea rows="3" data-identity placeholder="Fixed look in English: face, build, colours, marks…">${escapeHtml(profile.identity || "")}</textarea></label>
+    <div class="outfit-rows"></div>
+    <div class="thumb-actions"></div>`;
+  const list = box.querySelector(".outfit-rows");
+  const addRow = (name = "", text = "") => {
+    const row = document.createElement("div");
+    row.className = "row outfit-row";
+    row.innerHTML = `<input type="text" data-outfit-name placeholder="Облекло (име)" /><input type="text" data-outfit-text placeholder="Описание (EN)" />`;
+    row.querySelector("[data-outfit-name]").value = name;
+    row.querySelector("[data-outfit-text]").value = text;
+    list.append(row);
+  };
+  rows.forEach(([name, text]) => addRow(name, text));
+  const actions = box.querySelector(".thumb-actions");
+  actions.append(actionButton("Добави облекло", () => addRow()));
+  actions.append(actionButton("Запази", async () => {
+    const outfits = {};
+    list.querySelectorAll(".outfit-row").forEach((row) => {
+      const name = row.querySelector("[data-outfit-name]").value.trim();
+      if (name) outfits[name] = row.querySelector("[data-outfit-text]").value.trim();
+    });
+    await api("/api/characters", {
+      method: "POST",
+      body: JSON.stringify({
+        id: item.id, name: item.name, description: item.description, seed: item.seed,
+        profile: { ...profile, identity: box.querySelector("[data-identity]").value.trim(), outfits },
+      }),
+    });
+    await loadConsistency();
+  }));
+  return box;
 }
 
 // Singer library (music videos): not a singer -> female voice -> male voice -> not a singer.
@@ -1055,6 +1150,80 @@ function showPortraitChoices(characterId, assetIds, status) {
     }
   });
   status.append(save);
+}
+
+// Views from one base image: the free local model makes candidates, the owner takes the good ones as tagged views.
+function openViewMaker(item, status) {
+  const count = (item.image_urls || []).length;
+  if (!count) {
+    status.textContent = "Първо добави поне една снимка на героя.";
+    return;
+  }
+  const profile = item.profile || {};
+  const base = document.createElement("select");
+  for (let i = 0; i < count; i += 1) base.append(new Option(`Снимка ${i + 1}`, String(i)));
+  const outfit = document.createElement("select");
+  for (const name of ["default", ...Object.keys(profile.outfits || {}).filter((n) => n !== "default")]) outfit.append(new Option(name, name));
+  const go = document.createElement("button");
+  go.type = "button";
+  go.textContent = "Направи";
+  go.addEventListener("click", () => generateViewCandidates(item, Number(base.value), outfit.value, status));
+  status.replaceChildren(document.createTextNode("Изгледи от: "), base, document.createTextNode(" облекло: "), outfit, go);
+}
+
+async function generateViewCandidates(item, baseIndex, outfit, status) {
+  status.textContent = "Генерирам изгледи… (10 картинки, безплатно, локално — няколко минути)";
+  try {
+    const r = await api(`/api/characters/${item.id}/views/generate`, {
+      method: "POST",
+      body: JSON.stringify({ base_index: baseIndex, outfit, seeds: 2 }),
+    });
+    showViewChoices(item.id, outfit, r.views || {}, r.errors || [], status);
+  } catch (err) {
+    status.textContent = `Грешка: ${err.message}`;
+  }
+}
+
+function showViewChoices(characterId, outfit, views, errors, status) {
+  status.replaceChildren();
+  for (const [view, ids] of Object.entries(views)) {
+    const row = document.createElement("div");
+    row.append(document.createTextNode(`${VIEW_LABELS[view] || view}: `));
+    for (const id of ids) {
+      const img = document.createElement("img");
+      img.src = `/api/assets/${id}/file`;
+      img.alt = "";
+      img.width = 96;
+      const take = document.createElement("button");
+      take.type = "button";
+      take.textContent = "Вземи";
+      take.addEventListener("click", async () => {
+        take.disabled = true;
+        try {
+          await api(`/api/characters/${characterId}/references`, {
+            method: "POST",
+            body: JSON.stringify({ asset_ids: [id], view, outfit }),
+          });
+          take.textContent = "Взето"; // the list reloads on "Готово", so the other candidates stay on screen
+        } catch (err) {
+          take.disabled = false;
+          alert(`Грешка: ${err.message}`);
+        }
+      });
+      row.append(img, take);
+    }
+    status.append(row);
+  }
+  const done = document.createElement("button");
+  done.type = "button";
+  done.textContent = "Готово";
+  done.addEventListener("click", () => loadConsistency());
+  status.append(done);
+  if (errors.length) {
+    const note = document.createElement("div");
+    note.textContent = `Пропуснати: ${errors.length} (${errors[0]})`;
+    status.append(note);
+  }
 }
 
 function mountCharacterGenerator() {
@@ -1445,6 +1614,55 @@ function renderMontageHero(hero) {
   `;
 }
 
+async function loadMontageCast(projectName) {
+  const box = $("mt-cast");
+  if (!box) return;
+  const base = `/api/projects/${encodeURIComponent(projectName)}/cast`;
+  let data;
+  try {
+    data = await api(base);
+  } catch (err) {
+    box.hidden = true;
+    return;
+  }
+  if (!state.characters.length) await loadConsistency();
+  box.hidden = false;
+  box.innerHTML = `<h3>Герои в епизода</h3>`;
+  const save = async (ids) => {
+    try {
+      await api(base, { method: "PUT", body: JSON.stringify({ cast: ids, confirm: true }) });
+    } catch (err) {
+      alert(err.message);
+    }
+    await loadMontageCast(projectName);
+  };
+  const ids = data.cast.map((m) => m.id);
+  if (!data.cast.length) {
+    const hero = (data.effective || [])[0];
+    box.insertAdjacentHTML("beforeend", `<p class="meta">${hero ? `Само водещият герой (${escapeHtml(hero)}).` : "Няма избрани герои."} Добави герои, за да се рисуват заедно.</p>`);
+  }
+  for (const member of data.cast) {
+    const row = document.createElement("div");
+    row.className = "cast-member";
+    const thumbs = member.image_urls.map((url, i) => {
+      const view = (member.views[i] || {}).view || "any";
+      return `<figure><img src="${url}" alt="" /><figcaption>${VIEW_LABELS[view] || view}</figcaption></figure>`;
+    }).join("");
+    row.innerHTML = `<strong>${escapeHtml(member.name || member.id)}</strong><div class="thumbs">${thumbs}</div>`;
+    row.append(actionButton("Премахни", () => save(ids.filter((id) => id !== member.id))));
+    box.appendChild(row);
+  }
+  const free = state.characters.filter((c) => !ids.includes(c.id));
+  if (free.length) {
+    const add = document.createElement("div");
+    add.className = "cast-add";
+    const select = document.createElement("select");
+    select.innerHTML = free.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
+    add.append(select, actionButton("Добави герой", () => save([...new Set([...(ids.length ? ids : data.effective || []), select.value])])));
+    box.appendChild(add);
+  }
+}
+
 function applyProject(project, hero) {
   if (!project) return;
   state.montage.project = project;
@@ -1453,6 +1671,7 @@ function applyProject(project, hero) {
   $("mt-current").textContent = `Отворен проект: ${project.name}`;
   $("mt-current").classList.add("is-open");
   if (hero !== undefined) renderMontageHero(hero);
+  if (project.name) loadMontageCast(project.name);
   $("mt_name").value = project.name || "";
   $("mt_script").value = project.script || "";
   $("mt_engine").value = project.engine || $("mt_engine").value;
@@ -1515,6 +1734,139 @@ function renderScenes(scenes) {
   }
 }
 
+// Several candidate stills per beat: a row of thumbnails, the chosen one bordered; a click picks it.
+const BEAT_FLAG_NOTES = {
+  refs_trimmed: "Не всички герои/фонът са подадени като снимка (лимит на модела).",
+  cast_unknown: "Сценарият посочи непознат герой.",
+};
+
+function beatFlagNote(beat) {
+  const notes = (beat.flags || []).map((flag) => BEAT_FLAG_NOTES[flag]).filter(Boolean);
+  if (!notes.length) return null;
+  const note = document.createElement("div");
+  note.className = "hint beat-flag-note";
+  note.textContent = notes.join(" ");
+  return note;
+}
+
+function candidatePicker(beat, candidates) {
+  const wrap = document.createElement("div");
+  wrap.className = "beat-candidates";
+  wrap.innerHTML = `<span class="meta">Избери кадър</span>`;
+  const row = document.createElement("div");
+  row.className = "beat-candidate-row";
+  for (const id of candidates) {
+    const asset = (state.assets || []).find((a) => a.id === id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "beat-candidate" + (id === beat.asset_id ? " is-chosen" : "");
+    btn.title = id === beat.asset_id ? "Избран кадър" : "Избери този кадър";
+    btn.innerHTML = `<img src="${escapeHtml(asset ? asset.file_url : `/api/assets/${encodeURIComponent(id)}/file`)}" alt="" />`;
+    btn.addEventListener("click", async () => {
+      const name = state.montage.project && state.montage.project.name;
+      if (!name || id === beat.asset_id) return;
+      try {
+        const data = await api(`/api/projects/${encodeURIComponent(name)}/beats/${encodeURIComponent(beat.id)}/media`, {
+          method: "PUT",
+          body: JSON.stringify({ asset_id: id }),
+        });
+        applyProject(data.project);
+      } catch (err) {
+        $("mt-error").hidden = false;
+        $("mt-error").textContent = err.message;
+      }
+    });
+    row.appendChild(btn);
+  }
+  wrap.appendChild(row);
+  return wrap;
+}
+
+// One beat's still on a cloud model: pick provider/model, see the price, then confirm (a paid call).
+function cloudStillPicker(beat) {
+  const wrap = document.createElement("div");
+  wrap.className = "beat-cloud";
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "btn-link beat-cloud-open";
+  open.textContent = "Направи в облака";
+  wrap.appendChild(open);
+  const panel = document.createElement("div");
+  panel.className = "beat-cloud-panel";
+  panel.hidden = true;
+  panel.innerHTML = `
+    <select class="cloud-provider"></select>
+    <select class="cloud-model"></select>
+    <button type="button" class="cloud-estimate">Покажи цена</button>
+    <span class="meta cloud-result"></span>
+    <button type="button" class="cloud-confirm" hidden>Потвърди</button>`;
+  wrap.appendChild(panel);
+  const providerSel = panel.querySelector(".cloud-provider");
+  const modelSel = panel.querySelector(".cloud-model");
+  const result = panel.querySelector(".cloud-result");
+  const confirmBtn = panel.querySelector(".cloud-confirm");
+  const lastUsed = () => ((state.montage.project && state.montage.project.extra) || {}).cloud_image;
+  const url = () => `/api/projects/${encodeURIComponent(state.montage.project.name)}/beats/${encodeURIComponent(beat.id)}/still`;
+  const body = (confirm) => ({ provider: providerSel.value, model: modelSel.value, confirm });
+  const fail = (err) => { result.textContent = err.message; confirmBtn.hidden = true; };
+
+  async function loadModels() {
+    confirmBtn.hidden = true;
+    result.textContent = "";
+    modelSel.innerHTML = "";
+    try {
+      const data = await api(`/api/image-models?provider=${encodeURIComponent(providerSel.value)}`);
+      const cloud = (data.models || []).filter((m) => m.source !== "local");
+      for (const model of cloud) {
+        const opt = document.createElement("option");
+        opt.value = model.id;
+        opt.textContent = model.name ? `${model.name} (${model.id})` : model.id;
+        modelSel.appendChild(opt);
+      }
+      if (!cloud.length) result.textContent = "Няма облачни модели при този доставчик.";
+      const last = lastUsed();
+      if (last && last.provider === providerSel.value && cloud.some((m) => m.id === last.model)) modelSel.value = last.model;
+    } catch (err) { fail(err); }
+  }
+
+  open.addEventListener("click", async () => {
+    panel.hidden = !panel.hidden;
+    if (panel.hidden || providerSel.options.length) return;
+    for (const provider of (state.imageProviders || []).filter((p) => p.id !== "comfyui")) {
+      const opt = document.createElement("option");
+      opt.value = provider.id;
+      opt.textContent = provider.display_name;
+      providerSel.appendChild(opt);
+    }
+    const last = lastUsed();
+    if (last && [...providerSel.options].some((o) => o.value === last.provider)) providerSel.value = last.provider;
+    await loadModels();
+  });
+  providerSel.addEventListener("change", loadModels);
+  modelSel.addEventListener("change", () => { confirmBtn.hidden = true; result.textContent = ""; });
+  panel.querySelector(".cloud-estimate").addEventListener("click", async () => {
+    if (!modelSel.value) return;
+    try {
+      const data = await api(url(), { method: "POST", body: JSON.stringify(body(false)) });
+      const est = data.estimate || {};
+      result.textContent = est.known && est.amount_usd != null
+        ? `Цена: ~$${Number(est.amount_usd).toFixed(3)} за кадъра`
+        : "Цената не е известна за този модел.";
+      confirmBtn.hidden = false;
+    } catch (err) { fail(err); }
+  });
+  confirmBtn.addEventListener("click", async () => {
+    confirmBtn.disabled = true;
+    result.textContent = "Генерира се…";
+    try {
+      const data = await api(url(), { method: "POST", body: JSON.stringify(body(true)) });
+      applyProject(data.project);
+    } catch (err) { fail(err); }
+    confirmBtn.disabled = false;
+  });
+  return wrap;
+}
+
 function renderBeats(beats) {
   const box = $("mt-beats");
   if (!box) return;
@@ -1549,6 +1901,11 @@ function renderBeats(beats) {
       <td><input class="beat-overlay" type="text" value="${escapeHtml(overlay)}" /></td>
       <td><select class="beat-media">${mediaOptions.join("")}</select></td>
     `;
+    const candidates = beat.candidates || [];
+    if (candidates.length > 1) tr.querySelector(".beat-media").parentElement.appendChild(candidatePicker(beat, candidates));
+    tr.querySelector(".beat-media").parentElement.appendChild(cloudStillPicker(beat));
+    const flagNote = beatFlagNote(beat);
+    if (flagNote) tr.querySelector(".beat-media").parentElement.appendChild(flagNote);
     body.appendChild(tr);
   }
   table.appendChild(body);
