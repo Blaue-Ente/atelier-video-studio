@@ -155,3 +155,42 @@ def test_picking_a_candidate_is_followed_by_reusing_beats(montage_client, cast_p
     assert montage_client.put("/api/projects/cand/beats/a/media", json={"asset_id": c2}).status_code == 200
     got = {b.id: b.asset_id for s in m.store.load("cand").scenes for b in s.beats}
     assert got == {"a": c2, "b": c2, "c": c2, "d": x, "e": c2}
+
+
+async def _cap_after_first(m, monkeypatch):
+    from app.errors import SpendCapExceeded
+
+    calls = []
+
+    async def fake_generate(payload):
+        calls.append(payload)
+        if len(calls) == 2:
+            raise SpendCapExceeded("cap reached")
+        return {"assets": [{"id": f"a{len(calls)}"}], "actual_cost": 0.02}
+
+    monkeypatch.setattr(m.images, "generate", fake_generate)
+    return calls
+
+
+async def test_cap_error_keeps_the_paid_candidate_in_frames(cast_project, monkeypatch):
+    from app.errors import SpendCapExceeded
+
+    m = cast_project.montage
+    calls = await _cap_after_first(m, monkeypatch)
+    with pytest.raises(SpendCapExceeded):
+        await m.generate_beat_frames("cand", confirm=True, candidates=2)
+    beats = {b.id: b for s in m.store.load("cand").scenes for b in s.beats}
+    assert beats["b1"].asset_id == "a1" and beats["b1"].candidates == ["a1"]
+    assert beats["b2"].asset_id is None
+    assert len(calls) == 2  # nothing generated after the cap
+
+
+async def test_cap_error_keeps_the_paid_candidate_in_a_single_still(cast_project, monkeypatch):
+    from app.errors import SpendCapExceeded
+
+    m = cast_project.montage
+    await _cap_after_first(m, monkeypatch)
+    with pytest.raises(SpendCapExceeded):
+        await m.generate_beat_still("cand", "b1", provider="fake-image", model="fake/image", candidates=2, confirm=True)
+    beat = m.store.load("cand").scenes[0].beats[0]
+    assert beat.asset_id == "a1" and beat.candidates == ["a1"]

@@ -518,19 +518,28 @@ class MontageService:
             if beat.asset_id:
                 continue
             payload = self._beat_image_payload(project, beat, beats)
-            made, last_error, trimmed, cost = await self._make_candidates(
+            made, last_error, trimmed, cost, stopped = await self._make_candidates(
                 payload, candidates_for(beat, candidates)
             )
             spent += cost
             if trimmed and "refs_trimmed" not in beat.flags:
                 beat.flags.append("refs_trimmed")
             if not made:
+                if stopped is not None:
+                    apply_reuse_assets(beats)
+                    self.store.save(project)
+                    raise stopped
                 failed.append({"beat_id": beat.id, "error": last_error or "The image model returned no image."})
                 continue
             beat.candidates = made  # a re-run replaces the earlier set
             beat.asset_id = made[0]
             assets = [{"id": made[0]}]
             self.store.save(project)  # keep paid stills even if a later step stops the run
+            if stopped is not None:
+                # A spend cap (or similar) stopped the beat after some candidates were paid: keep them, then stop.
+                apply_reuse_assets(beats)
+                self.store.save(project)
+                raise stopped
             hero = animate or beat.motion == "i2v" or "hero" in (beat.flags or [])
             if hero and project.video_model and assets:
                 duration = int(max(4, min(8, round(beat.duration or 5))))
@@ -560,27 +569,32 @@ class MontageService:
 
     async def _make_candidates(
         self, payload: dict[str, Any], count: int
-    ) -> tuple[list[str], str, bool, float]:
-        """Generate `count` candidate stills: (asset ids made, last error, refs trimmed, spent USD).
+    ) -> tuple[list[str], str, bool, float, AtelierError | None]:
+        """Generate `count` candidate stills: (asset ids made, last error, refs trimmed, spent USD, stopped).
 
         Candidate k uses a random base seed + k (never the character seed). A refused candidate is skipped so it
-        cannot cost the ones already made.
+        cannot cost the ones already made. Any other AtelierError (a spend cap, say) stops the beat: no more
+        candidates are made and the error comes back as `stopped` so the caller can link what was paid, then raise.
         """
         base_seed = random.randrange(1, 2**31 - 1)
         made: list[str] = []
         last_error = ""
         trimmed = False
         spent = 0.0
+        stopped: AtelierError | None = None
         for k in range(count):
             try:
                 image = await self.images.generate({**payload, "seed": base_seed + k})
             except ProviderError as exc:
                 last_error = getattr(exc, "message", None) or str(exc)
                 continue
+            except AtelierError as exc:
+                stopped = exc
+                break
             trimmed = trimmed or bool(image.get("refs_trimmed"))
             spent += float(image.get("actual_cost") or 0)
             made.extend(a["id"] for a in (image.get("assets") or [])[:1])
-        return made, last_error, trimmed, spent
+        return made, last_error, trimmed, spent, stopped
 
     async def _cloud_still_request(
         self, name: str, beat_id: str, provider: str | None, model: str | None, candidates: int | None
@@ -622,8 +636,10 @@ class MontageService:
         if not confirm:
             return await self.estimate_beat_still(name, beat_id, provider=provider, model=model, candidates=candidates)
         project, beat, payload, count, cost = await self._cloud_still_request(name, beat_id, provider, model, candidates)
-        made, last_error, trimmed, spent = await self._make_candidates(payload, count)
+        made, last_error, trimmed, spent, stopped = await self._make_candidates(payload, count)
         if not made:
+            if stopped is not None:
+                raise stopped
             raise ProviderError(last_error or "The image model returned no image.")
         if trimmed and "refs_trimmed" not in beat.flags:
             beat.flags.append("refs_trimmed")
@@ -636,6 +652,8 @@ class MontageService:
         extra["cloud_image"] = {"provider": provider, "model": model}
         project.extra = extra
         self.store.save(project)
+        if stopped is not None:
+            raise stopped  # what was made is linked and saved above
         return {"project": self.store.load(name).to_dict(), "beat_id": beat.id, "asset_id": beat.asset_id,
                 "candidates": beat.candidates, "spent_usd": spent, "estimate": cost}
 
