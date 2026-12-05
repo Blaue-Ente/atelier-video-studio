@@ -93,24 +93,41 @@ def legacy_cast(beat, hero_id: str, hero_names: set[str]) -> list[dict]:
 
 
 def beat_cast(project, beat, consistency) -> list[dict]:
-    """The cast of a beat: its stored cast, else (hero-only projects) the old subject matching."""
+    """The cast of a beat: its stored cast, else the old subject matching.
+
+    The matching runs for the hero of a hero-only project, and for every member of the project cast when the
+    beat has no cast of its own (a character added after the storyboard was made must not vanish from stills).
+    """
     if beat.cast:
         return list(beat.cast)
-    if project.cast or not project.character_id:
+    if project.cast:
+        member_ids = [str(cid) for cid in project.cast]
+    elif project.character_id:
+        member_ids = [project.character_id]
+    else:
         return []
-    try:
-        hero = consistency.resolve_character(project.character_id, project.name)
-    except Exception:
-        return []
-    return legacy_cast(beat, project.character_id, hero_name_set(project.character_id, hero.name))
+    entries: list[dict] = []
+    for member_id in member_ids:
+        try:
+            member = consistency.resolve_character(member_id, project.name)
+        except Exception:
+            continue
+        entries.extend(legacy_cast(beat, member_id, hero_name_set(member_id, member.name)))
+    # Only the first entry is "nearest" for an over-the-shoulder shot; the legacy default says nearest.
+    for position, entry in enumerate(entries):
+        if position:
+            entry["view"] = default_view(beat.shot_type, nearest=False)
+    return entries
 
 
 def camera_anchor(beats: list, beat):
-    """The first beat of the same scene and camera, unless that is `beat` itself (or it has no camera)."""
+    """The first generated beat of the same scene and camera, unless that is `beat` itself (or it has no camera)."""
     if beat.camera is None:
         return None
     scene = scene_id_from_beat_id(beat.id)
     for other in beats:
+        if other.reuse_of:
+            continue  # a reusing beat is never generated, so it cannot be the anchor (its asset may be from elsewhere)
         if other.camera == beat.camera and scene_id_from_beat_id(other.id) == scene:
             return None if other is beat else other
     return None

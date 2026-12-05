@@ -279,3 +279,15 @@ def test_storyboard_keeps_and_normalizes_llm_beat_cast(cast_runtime):
     # cast survives a save/load round trip
     again = cast_runtime.montage.store.load("sb3")
     assert [b.cast for s in again.scenes for b in s.beats][0] == beats[0].cast
+
+
+def test_beat_cast_cast_project_with_empty_beat_cast_matches_subject_names(cast_runtime):
+    """A character added to a legacy project after the storyboard: the beat still names them."""
+    project = _make_project(cast_runtime, "bc6", cast=["axiom", "wren"])
+    beat = Beat(id="s1b1", text="x", subject=["WREN"])
+    assert [e["id"] for e in beat_cast(project, beat, cast_runtime.consistency)] == ["wren"]
+    both = Beat(id="s1b2", text="x", subject=["Axiom", "Wren"])
+    assert [e["id"] for e in beat_cast(project, both, cast_runtime.consistency)] == ["axiom", "wren"]
+    assert beat_cast(project, Beat(id="s1b3", text="x", subject=["Nobody"]), cast_runtime.consistency) == []
+    by_line = Beat(id="s1b4", text="Then Wren ran.", subject=["crowd"])
+    assert [e["id"] for e in beat_cast(project, by_line, cast_runtime.consistency)] == ["wren"]

@@ -226,3 +226,19 @@ async def test_prepare_ignores_camera_asset_without_cast(cam_runtime):
     base, _m, _c = await rt.image_service.prepare(payload)
     other, _m, _c = await rt.image_service.prepare({**payload, "camera_asset_id": still.id})
     assert other.input_images == base.input_images and other.prompt == base.prompt
+
+
+def test_anchor_skips_a_reusing_first_beat():
+    """First run: the reusing beat has no still; re-run: its asset came from another scene. Neither is an anchor."""
+    beats = [
+        Beat(id="s1b1", text="a", camera=1, reuse_of="s0b9", asset_id="from-another-scene"),
+        Beat(id="s1b2", text="b", camera=1),
+        Beat(id="s1b3", text="c", camera=1),
+    ]
+    assert camera_anchor(beats, beats[1]) is None  # the first generated beat of the camera is its own anchor
+    assert camera_anchor(beats, beats[2]) is beats[1]
+
+
+def test_anchor_none_when_only_reusing_beats_precede():
+    beats = [Beat(id="s1b1", text="a", camera=1, reuse_of="s0b9", asset_id="x"), Beat(id="s1b2", text="b", camera=1)]
+    assert camera_anchor(beats, beats[1]) is None
