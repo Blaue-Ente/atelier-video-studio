@@ -137,3 +137,27 @@ def test_ui_shows_a_note_for_trimmed_and_unknown_cast_flags(montage_client):
     js = montage_client.get("/static/app.js").text
     assert "Не всички герои/фонът са подадени като снимка (лимит на модела)." in js
     assert "Сценарият посочи непознат герой." in js
+
+
+async def test_video_character_id_for_a_legacy_hero_project(cast_runtime, monkeypatch):
+    """Hero-only project: a beat naming the hero animates with the hero; a beat naming someone else with nobody."""
+    m = cast_runtime.montage
+    project = _make_project(cast_runtime, "vidlegacy", hero="axiom")
+    project.image_provider, project.image_model = "comfyui", "flux2-klein-4b"
+    project.video_provider, project.video_model = "fake", "fake/demo"
+    assert project.cast == []
+    _with_beats(m, project, [
+        Beat(id="b1", text="Hi.", prompt="the hero", subject=["AXIOM"]),
+        Beat(id="b2", text="Bye.", prompt="someone else", subject=["Wren"]),
+    ])
+    seen = {}
+
+    async def lenient_prepare(payload):
+        seen[payload["prompt"]] = payload["character_id"]
+        from app.schemas import CostEstimate
+
+        return None, None, CostEstimate(known=True, amount_usd=0.0)
+
+    monkeypatch.setattr(m.jobs, "prepare_request", lenient_prepare)
+    await m.estimate_beat_frames("vidlegacy", animate=True)
+    assert seen == {"the hero": "axiom", "someone else": None}
