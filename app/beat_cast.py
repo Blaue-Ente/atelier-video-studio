@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.beats import scene_id_from_beat_id
 from app.character_views import DEFAULT_OUTFIT, DEFAULT_VIEW, VIEWS
 
 POSITIONS: tuple[str, ...] = ("left", "center", "right", "foreground", "background")
@@ -102,3 +103,35 @@ def beat_cast(project, beat, consistency) -> list[dict]:
     except Exception:
         return []
     return legacy_cast(beat, project.character_id, hero_name_set(project.character_id, hero.name))
+
+
+def camera_anchor(beats: list, beat):
+    """The first beat of the same scene and camera, unless that is `beat` itself (or it has no camera)."""
+    if beat.camera is None:
+        return None
+    scene = scene_id_from_beat_id(beat.id)
+    for other in beats:
+        if other.camera == beat.camera and scene_id_from_beat_id(other.id) == scene:
+            return None if other is beat else other
+    return None
+
+
+def camera_first_order(beats: list) -> list:
+    """Within each scene the first beat of every camera comes before the rest, so its still exists as an anchor.
+
+    Scenes keep their order and so do beats inside each group.
+    """
+    ordered: list = []
+    scenes: dict[str, list] = {}
+    for beat in beats:
+        scenes.setdefault(scene_id_from_beat_id(beat.id), []).append(beat)
+    for group in scenes.values():
+        firsts: list = []
+        seen: set[int] = set()
+        for beat in group:
+            if beat.camera is not None and beat.camera not in seen:
+                seen.add(beat.camera)
+                firsts.append(beat)
+        ordered.extend(firsts)
+        ordered.extend(beat for beat in group if not any(beat is first for first in firsts))
+    return ordered

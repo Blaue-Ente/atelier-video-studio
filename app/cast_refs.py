@@ -78,11 +78,14 @@ def build_cast_references(
     location_image: str | None,
     limit: int,
     style_text: str = "",
+    camera_image: str | None = None,
 ) -> CastRefs:
     """One reference image per visible character, numbered in a prompt that says who is who.
 
     Characters keep the order of `entries`. Over the limit the location is dropped first, then the
-    last characters, who are described by text only. `style_text` goes after the numbered sentences.
+    last characters, who are described by text only. `camera_image` (the first still of this beat's camera)
+    sits after the characters and before the location, so over the limit the location goes first and then it.
+    `style_text` goes after the numbered sentences.
     """
     refs = CastRefs()
     sentences: list[str] = []
@@ -111,6 +114,12 @@ def build_cast_references(
             refs.text_only.append(entity.id)
         sentence = f"{head} ({description})" if description else head
         sentences.append(f"{sentence} {position}".rstrip() + ".")
+    if camera_image:
+        if len(refs.images) < limit:
+            refs.images.append(camera_image)
+            sentences.append(f"Same camera as image {len(refs.images)}: keep the background, layout and light.")
+        else:
+            refs.trimmed = True
     if location_image:
         if len(refs.images) < limit:
             refs.images.append(location_image)

@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from app.beat_cast import beat_cast, hero_name_set, legacy_cast
+from app.beat_cast import beat_cast, camera_anchor, camera_first_order, hero_name_set, legacy_cast
 from app.beats import flatten_beats
 from app.db import Database, dump_params, utcnow
 from app.errors import AtelierError, ProviderError, ValidationFailed
@@ -502,10 +502,10 @@ class MontageService:
         filled = []
         failed = []
         spent = 0.0
-        for beat in unique_image_beats(beats):
+        for beat in camera_first_order(unique_image_beats(beats)):
             if beat.asset_id:
                 continue
-            payload = self._beat_image_payload(project, beat)
+            payload = self._beat_image_payload(project, beat, beats)
             made, last_error, trimmed, cost = await self._make_candidates(
                 payload, candidates_for(beat, candidates)
             )
@@ -627,7 +627,7 @@ class MontageService:
         return {"project": self.store.load(name).to_dict(), "beat_id": beat.id, "asset_id": beat.asset_id,
                 "candidates": beat.candidates, "spent_usd": spent, "estimate": cost}
 
-    def _beat_image_payload(self, project: MontageProject, beat) -> dict[str, Any]:
+    def _beat_image_payload(self, project: MontageProject, beat, beats: list | None = None) -> dict[str, Any]:
         refs = []
         bible = (project.extra or {}).get("bible") or {}
         loc = (bible.get("locations") or {}).get(beat.location_id or "")
@@ -653,6 +653,9 @@ class MontageService:
         cast = beat_cast(project, beat, self.images.consistency)
         if cast:
             payload["cast"] = cast
+            anchor = camera_anchor(beats if beats is not None else flatten_beats(project.scenes), beat)
+            if anchor is not None and anchor.asset_id:
+                payload["camera_asset_id"] = anchor.asset_id
         return payload
 
     async def review(self, name: str, *, model: str | None = None, confirm: bool = False, lint_only: bool = False) -> dict[str, Any]:

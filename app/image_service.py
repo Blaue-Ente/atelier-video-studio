@@ -75,8 +75,18 @@ class ImageService:
                         continue  # a deleted character: Task 4 already flagged it on the beat
             entries = [e for e in cast if isinstance(e, dict) and str(e.get("id") or "") in characters]
             limit = effective_limit(model)
+            camera_image = None
+            if payload.get("camera_asset_id"):
+                try:
+                    camera_image = self.gallery.data_url(self.gallery.get(str(payload["camera_asset_id"])))
+                except Exception:
+                    camera_image = None  # a deleted still: the beat is made without the camera reference
             refs = build_cast_references(
-                entries, characters, location_image=asset_urls[0] if asset_urls else None, limit=limit
+                entries,
+                characters,
+                location_image=asset_urls[0] if asset_urls else None,
+                limit=limit,
+                camera_image=camera_image,
             )
             beat_prompt = str(payload.get("prompt") or "").strip()
             style_block = compose_prompt("", style=style)

@@ -100,6 +100,7 @@ class Beat:
     is_hook: bool = False
     cast: list[dict] = field(default_factory=list)
     candidates: list[str] = field(default_factory=list)  # asset ids of the stills offered for this beat
+    camera: int | None = None  # beats of one scene with the same number are shot from the same camera
 
     @property
     def duration(self) -> float:
@@ -148,6 +149,7 @@ class Beat:
             candidates=[str(x) for x in (data.get("candidates") or []) if x]
             if isinstance(data.get("candidates"), list)
             else [],
+            camera=(data["camera"] if isinstance(data.get("camera"), int) and not isinstance(data.get("camera"), bool) else None),
         )
 
 

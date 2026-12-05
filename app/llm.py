@@ -71,6 +71,7 @@ class BeatLLM(BaseModel):
     reuse_of: str | None = None
     is_hook: bool = False
     cast: list[dict] = Field(default_factory=list)
+    camera: int | None = None
 
     # Side fields are often loosely typed by the model (a sentence for sfx, a name for subject).
     # Coerce them instead of rejecting the whole storyboard over a sound-effect note.
@@ -90,6 +91,11 @@ class BeatLLM(BaseModel):
     @classmethod
     def _cast_list(cls, value: Any) -> list:
         return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+    @field_validator("camera", mode="before")
+    @classmethod
+    def _camera_int(cls, value: Any) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
 
     @field_validator("overlay", mode="before")
     @classmethod

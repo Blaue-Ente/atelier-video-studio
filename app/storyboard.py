@@ -35,6 +35,7 @@ No two equal shot_type in a row. Character face in 30–50% of beats (subject li
 prompt describes only what the camera sees (people by appearance, place, light, action). Never copy narration sentences or quoted dialogue into it, and never name an art style: the project style sets the look.
 subject lists only who is visible in the shot. Use character_id for the hero only when the hero is on screen; anyone else by name.
 For each beat list the cast members visible on screen in `cast` with id, view (front|three_quarter|side|back|closeup), outfit and position. Never put someone in a beat they are not in. Put the outfit of each member per scene in `bible.wardrobe`.
+Within a scene give each beat an integer `camera` (1, 2, ...): beats filmed from the same spot, with the same background and layout, share a number. Use a new number when the camera moves to another side of the room or to another place.
 """
 
 NEGATIVE_STILL = "text, letters, watermark, logo, extra fingers"
@@ -100,6 +101,8 @@ def merge_llm_beats(base: list[Beat], patches: list[Any]) -> list[Beat]:
             beat.subject = [str(x) for x in patch["subject"] if x]
         if patch.get("cast"):
             beat.cast = [dict(x) for x in patch["cast"] if isinstance(x, dict)]
+        if isinstance(patch.get("camera"), int) and not isinstance(patch["camera"], bool):
+            beat.camera = patch["camera"]
         if patch.get("overlay"):
             beat.overlay = patch["overlay"]
         if patch.get("sfx"):
