@@ -116,3 +116,35 @@ def test_route_estimate_confirm_and_404(cast_project, montage_client, monkeypatc
     assert beat["asset_id"] == "cloud1"
     local = montage_client.post(url, json={"provider": "comfyui", "model": "flux2-klein-4b", "confirm": True})
     assert local.status_code == 422 or local.status_code == 400
+
+
+def test_route_confirm_must_be_the_boolean_true(cast_project, montage_client, monkeypatch):
+    """"false" or "yes" strings are truthy in Python: only JSON true may spend."""
+    calls = _forbid_generate(cast_project.montage, monkeypatch)
+    url = "/api/projects/cloud/beats/b1/still"
+    for bad in ("false", "true", 1, "yes"):
+        r = montage_client.post(url, json={"provider": "fake-image", "model": "fake/image", "confirm": bad})
+        assert r.status_code == 200 and r.json()["confirm_required"] is True
+    assert calls == []
+
+
+def test_route_rejects_a_non_numeric_candidates_count(cast_project, montage_client, monkeypatch):
+    calls = _forbid_generate(cast_project.montage, monkeypatch)
+    body = {"provider": "fake-image", "model": "fake/image", "candidates": "abc"}
+    r = montage_client.post("/api/projects/cloud/beats/b1/still", json=body)
+    assert 400 <= r.status_code < 500
+    assert 400 <= montage_client.post("/api/projects/cloud/frames/estimate", json={"candidates": "abc"}).status_code < 500
+    assert 400 <= montage_client.post("/api/projects/cloud/frames", json={"candidates": "abc", "confirm": True}).status_code < 500
+    assert calls == []
+    ok = montage_client.post("/api/projects/cloud/beats/b1/still", json={**body, "candidates": "2"})
+    assert ok.status_code == 200 and ok.json()["candidates"] == 2
+
+
+def test_parse_candidates():
+    from app.montage import parse_candidates
+
+    assert parse_candidates(None) is None and parse_candidates("") is None
+    assert parse_candidates("3") == 3 and parse_candidates(2) == 2
+    for bad in ("abc", [], True):
+        with pytest.raises(ValidationFailed):
+            parse_candidates(bad)

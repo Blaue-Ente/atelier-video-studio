@@ -39,6 +39,18 @@ from app.tts.defaults import tts_defaults_public
 from app.tts.registry import TTSRegistry
 
 
+def parse_candidates(value: Any) -> int | None:
+    """The candidates count from a request: None when absent, an int otherwise; anything non-numeric is a 4xx."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValidationFailed("Броят кандидати трябва да е число от 1 до 3.")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationFailed("Броят кандидати трябва да е число от 1 до 3.") from exc
+
+
 def candidates_for(beat, requested: int | None) -> int:
     """How many candidate stills a beat gets: the request clamped to 1-3, else 2 for cast beats, 1 otherwise."""
     if requested is None:

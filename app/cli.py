@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from app.montage import parse_candidates
 from app.redact import configure_logging
 from app.runtime import build_runtime
 
@@ -752,6 +753,7 @@ async def _async_cmd(args: argparse.Namespace) -> int:
                     print(f"vision    confirm required (estimate ${est})")
             return 0
         if args.command == "stills":
+            args.candidates = parse_candidates(args.candidates)
             if not args.confirm:
                 result = await rt.montage.estimate_beat_frames(
                     args.project, animate=bool(args.animate), candidates=args.candidates

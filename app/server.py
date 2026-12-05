@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.errors import AtelierError, ValidationFailed
 from app.folder import open_folder
+from app.montage import parse_candidates
 from app.storyboard import follow_reuse
 from app.assist.client import require_assist, suggest
 from app.characters.generator import generate_portraits, generate_profile
@@ -873,8 +874,8 @@ def create_app(
             beat_id,
             provider=payload.get("provider"),
             model=payload.get("model"),
-            candidates=payload.get("candidates"),
-            confirm=bool(payload.get("confirm")),
+            candidates=parse_candidates(payload.get("candidates")),
+            confirm=payload.get("confirm") is True,
         )
 
     @app.post("/api/join")
@@ -1002,7 +1003,7 @@ def create_app(
     async def frames_estimate(request: Request, name: str) -> dict[str, Any]:
         payload = await _json_or_empty(request)
         return await _rt(request).montage.estimate_beat_frames(
-            name, animate=bool(payload.get("animate")), candidates=payload.get("candidates")
+            name, animate=bool(payload.get("animate")), candidates=parse_candidates(payload.get("candidates"))
         )
 
     @app.post("/api/montage/{name}/frames")
@@ -1013,7 +1014,7 @@ def create_app(
             name,
             confirm=bool(payload.get("confirm")),
             animate=bool(payload.get("animate")),
-            candidates=payload.get("candidates"),
+            candidates=parse_candidates(payload.get("candidates")),
         )
 
     @app.get("/api/montage/{name}/packaging")
